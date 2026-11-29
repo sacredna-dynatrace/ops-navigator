@@ -114,7 +114,9 @@ for (const set of sets) {
     const briefing = report.buildBriefing(byName, window, language, "https://example.apps.dynatrace.com");
     const text = [briefing.top, briefing.kpi, "## Candidates", briefing.candidates.map((line, index) => index + 1 + ". " + line).join("\n"), ...briefing.sections.map((section) => section.title + "\n\n" + section.body)].join("\n\n");
     writeFileSync(join(work, `${set}-${language}.md`), text);
-    const bad = ["undefined", "NaN", "[object Object]", "Infinity"].filter((word) => text.includes(word));
+    // Browser error messages quote "undefined" themselves ("Cannot read properties of undefined").
+    const scrubbed = text.replace(/`[^`\n]*`/g, "").replace(/\b(of|is|be) undefined\b/g, "");
+    const bad = ["undefined", "NaN", "[object Object]", "Infinity"].filter((word) => scrubbed.includes(word));
     if (bad.length > 0) fail(`${set} (${language}): the briefing shows ${bad.join(", ")}`);
     else ok(`${set} (${language}): ${briefing.candidates.length} candidates, five sections (tmp/morning-check/${set}-${language}.md)`);
   }
@@ -137,6 +139,40 @@ console.log("Signals meeting (synthetic)");
   else fail("the problem and the crash on k8s-w1 did not meet:\n" + briefing.top);
   if (briefing.level === "critical") ok("a crash makes the call 'act now'");
   else fail(`a crash gave the call ${briefing.level}`);
+}
+
+// 3c. Users: the error rate leaves out other domains' requests (65% of tenant B's errors were analytics
+// beacons), a bot-protection script's random path is one kind whatever release it comes from, and an
+// own API failing for the first time is a new kind.
+console.log("Users (synthetic)");
+{
+  const window = { day: "2026-11-28", from: "2026-11-27T15:00:00Z", to: "2026-11-28T15:00:00Z", sampling: 100, baseSampling: 1000 };
+  const app = "shop.example.com";
+  const byName = {
+    problems: [], problem_history: [], services: [], log_levels: [{ total: 10, error: 0, warn: 0 }], log_errors: [], log_baseline: [{ total: 70, error: 0 }], log_error_baseline: [],
+    host_cpu: [], process_events: [], davis_events: [], deployments: [], bizevents: [],
+    rum: [{ application: app, requests: 100000, errors: 300, third_party_errors: 50000, users: 5000, sessions: 6000, satisfied: 800, tolerating: 150, frustrated: 50,
+      hourly_requests: Array(24).fill(100000 / 24), hourly_errors: Array(24).fill(300 / 24),
+      prev_requests: 100000, prev_errors: 300, prev_users: 5000, prev_sessions: 6000, prev_satisfied: 800, prev_tolerating: 150, prev_frustrated: 50 }],
+    rum_segments: [],
+    rum_vitals: [],
+    rum_errors: [
+      { application: app, period: "current", type: "request", provider: "third_party", reason: "abort", message: "analytics.google.com/g/collect", count: 500, pages: 9, page: "/", sampling: 100 },
+      { application: app, period: "current", type: "request", provider: "first_party", reason: "-", message: "shop.example.com/H#xIOqKfnl/#QfuGXYQp#m/FQI", count: 20, pages: 1, page: "/", sampling: 100 },
+      { application: app, period: "previous", type: "request", provider: "first_party", reason: "-", message: "shop.example.com/Ab#cDef/Gh#IjK/XYZ", count: 20, pages: 1, page: "/", sampling: 100 },
+      { application: app, period: "current", type: "request", provider: "first_party", reason: "-", message: "shop.example.com/api/cart/checkout", count: 5, pages: 2, page: "/cart", sampling: 100 },
+    ],
+  };
+  const briefing = report.buildBriefing(byName, window, "Korean", "");
+  const users = briefing.sections.find((section) => section.key === "users").body;
+  if (briefing.kpi.includes("| RUM 오류율 (자사) | 0.3% |")) ok("the own error rate leaves out the other domains' 50,000 errors");
+  else fail("the RUM error rate counted other domains:\n" + briefing.kpi);
+  if (briefing.candidates.some((line) => line.includes("새 오류") && line.includes("api/cart/checkout"))) ok("an own API failing for the first time is a new error kind");
+  else fail("the new checkout error was not raised:\n" + briefing.candidates.join("\n"));
+  if (!briefing.candidates.some((line) => line.includes("H#xIOqKfnl")) && users.includes("shop.example.com/*")) ok("a random script path is one kind across releases");
+  else fail("the random path made a new kind:\n" + users);
+  if (!briefing.candidates.some((line) => line.includes("analytics.google.com"))) ok("other domains' errors raise nothing");
+  else fail("an analytics beacon was raised as a finding");
 }
 
 // 4. The AI summary check.

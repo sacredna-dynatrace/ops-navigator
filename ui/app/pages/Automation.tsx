@@ -392,7 +392,7 @@ const MorningBriefingCard = () => {
         )}
 
         <FormField>
-          <Label>로그 샘플링</Label>
+          <Label>로그·RUM 이벤트 샘플링</Label>
           <ToggleButtonGroup value={String(sampling)} onChange={(value: string) => setSampling(Number(value) || 100)}>
             {LOG_SAMPLINGS.map((value) => <ToggleButtonGroup.Item key={value} value={String(value)}>{SAMPLING_LABELS[value]}</ToggleButtonGroup.Item>)}
           </ToggleButtonGroup>
@@ -400,6 +400,7 @@ const MorningBriefingCard = () => {
         <p className="automation-note">
           로그 쿼리는 어제 하루치와, 비교용으로 지난 7일치(10배 더 성기게)를 읽습니다. 로그가 많은 환경은 비용이 큽니다.
           한 환경은 하루 로그가 126GB인데, 1/100이면 네 쿼리를 합쳐 약 6.5GB였습니다. 1/100에서도 건수 추정치는 전수와 1% 안쪽으로 맞았습니다. 로그가 적으면 <b>전체</b>를 고르세요.
+          같은 비율로 RUM 이벤트(user.events)에서 Web Vitals와 오류 유형을 어제와 지난주 같은 요일 이틀치 읽습니다. 사용자 66만 명인 환경에서 1/100이면 약 1.6GB였고, 오류 건수 추정치는 지표의 정확한 값과 4% 안쪽으로 맞았습니다.
         </p>
 
         <FormField>
@@ -459,10 +460,11 @@ const MorningBriefingCard = () => {
           <li>저장한 workflow는 <b>Draft</b>입니다. <b>Run</b>으로 한 번 시험한 뒤 <b>Deploy</b>하세요. Draft로는 스케줄이 동작하지 않습니다.</li>
           <li>지난 날짜를 다시 보려면 Run할 때 Input의 <code>date</code>에 <code>2026-11-28</code>처럼 KST 날짜를 넣으세요. 비워 두면 어제입니다. 쿼리가 절대 시각으로 고정되어 있어 다시 실행해도 같은 숫자가 나옵니다.</li>
           <li><b>평소와 비교</b>: Problem은 제목과 대상(근본 원인)으로 묶어 지난 7일과 비교합니다. 지난 7일에 없던 것은 <b>새 유형</b>, 평소의 3배 이상이면 <b>급증</b>, 7일 중 5일 이상 나온 것은 <b>만성</b>입니다. ERROR 로그 유형도 같은 방식으로 나눕니다. 서비스는 지난주 같은 요일보다 실패율이 2%p 이상 오르거나 응답이 1.5배 이상 느려지면 <b>나빠진 서비스</b>로 봅니다.</li>
+          <li><b>사용자(RUM)</b>: 실사용자만 셉니다. 오류율은 자사 도메인 요청 오류와 스크립트 예외만 보고, 광고·분석 스크립트 같은 외부 도메인 요청의 오류는 따로 셉니다. 지난주 같은 요일과 비교해 사용자가 30% 이상 줄거나, 자사 오류율이 2배(0.2%p 이상) 오르거나, 불만(frustrated) 비율이 5%p 이상 오르거나, Core Web Vitals(LCP·INP·CLS p75)가 한 등급 나빠지거나 25% 이상 느려지면 주의입니다. 처음 나온 자사 오류 유형과 3배 이상 늘어난 유형, 지난주보다 1.5배(1초 이상) 느려진 페이지, 앱 평균보다 오류율이 2배이거나 불만 비율이 10%p 높은 기기·브라우저·OS·국가도 보여 줍니다.</li>
           <li><b>판단</b>: 프로세스 크래시, 7일 이상 열린 Problem, 평균 CPU 70% 초과 호스트, 새로 5% 이상 실패하기 시작한 서비스가 있으면 위험입니다. 평소와 다른 항목이 있으면 주의, 없으면 정상입니다. 만성 알림처럼 평소대로인 것은 따로 &quot;평소대로인 것&quot;에 모읍니다.</li>
           <li>고정 기준: 호스트 평균 CPU 30% 미만 정상, 30~70% 주의, 70% 초과 위험 · ERROR 로그 비율 0.1% 초과 주목(50% 넘으면 로그 레벨 설정 점검) · 같은 프로세스 재시작 10회 이상 · 요청·비즈니스 이벤트가 지난주 같은 요일보다 50% 이상 변하면 특이 변동.</li>
           <li>오류의 원인은 단정하지 않습니다. 코드 버그일 수도, 인증서·설정·외부 연동 문제일 수도 있습니다.</li>
-          <li>전달 방식·언어·수신자·로그 샘플링은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>logSampling</code>)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
+          <li>전달 방식·언어·수신자·로그 샘플링은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>logSampling</code> - RUM 이벤트에도 같이 씀)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
           <li>Authorization settings를 맞춤 선택으로 제한했다면 다음 권한을 허용하세요: <code>{MB_WORKFLOW_PERMISSIONS.join(", ")}</code>.</li>
         </ol>
       </details>

@@ -1,21 +1,38 @@
 timeseries {
     requests = sum(dt.frontend.request.count, default: 0, scalar: true),
-    duration = avg(dt.frontend.request.duration, scalar: true),
-    users = countDistinct(dt.frontend.user.active.estimated_count, scalar: true)
-  }, by: { dt.rum.application.entity }, from: "{FROM}", to: "{TO}"
+    errors = sum(dt.frontend.error.count, default: 0, scalar: true),
+    users = countDistinct(dt.frontend.user.active.estimated_count, scalar: true),
+    sessions = countDistinct(dt.frontend.session.active.estimated_count, scalar: true),
+    hourly_requests = sum(dt.frontend.request.count, default: 0),
+    hourly_errors = sum(dt.frontend.error.count, default: 0)
+  }, by: { dt.rum.application.entity }, from: "{FROM}", to: "{TO}", interval: 1h,
+  filter: dt.rum.user_type == "real_user" and (isNull(url.provider) or url.provider != "third_party")
 | filter isNotNull(dt.rum.application.entity) and requests > 0
 | lookup [
-    timeseries errors = sum(dt.frontend.error.count, default: 0, scalar: true), by: { dt.rum.application.entity }, from: "{FROM}", to: "{TO}"
-  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { errors }
+    timeseries third_party_errors = sum(dt.frontend.error.count, default: 0, scalar: true), by: { dt.rum.application.entity }, from: "{FROM}", to: "{TO}",
+      filter: dt.rum.user_type == "real_user" and url.provider == "third_party"
+  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { third_party_errors }
+| lookup [
+    timeseries weight = sum(dt.frontend.experience.weight, default: 0, scalar: true), by: { dt.rum.application.entity, experience.level }, from: "{FROM}", to: "{TO}",
+      filter: dt.rum.user_type == "real_user"
+    | summarize { satisfied = sum(if(experience.level == "satisfied", weight, else: 0)), tolerating = sum(if(experience.level == "tolerating", weight, else: 0)), frustrated = sum(if(experience.level == "frustrated", weight, else: 0)) }, by: { dt.rum.application.entity }
+  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { satisfied, tolerating, frustrated }
 | lookup [
     timeseries {
         prev_requests = sum(dt.frontend.request.count, default: 0, scalar: true),
         prev_errors = sum(dt.frontend.error.count, default: 0, scalar: true),
-        prev_duration = avg(dt.frontend.request.duration, scalar: true)
-      }, by: { dt.rum.application.entity }, from: "{PREV_FROM}", to: "{PREV_TO}"
-  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { prev_requests, prev_errors, prev_duration }
+        prev_users = countDistinct(dt.frontend.user.active.estimated_count, scalar: true),
+        prev_sessions = countDistinct(dt.frontend.session.active.estimated_count, scalar: true)
+      }, by: { dt.rum.application.entity }, from: "{PREV_FROM}", to: "{PREV_TO}",
+      filter: dt.rum.user_type == "real_user" and (isNull(url.provider) or url.provider != "third_party")
+  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { prev_requests, prev_errors, prev_users, prev_sessions }
+| lookup [
+    timeseries weight = sum(dt.frontend.experience.weight, default: 0, scalar: true), by: { dt.rum.application.entity, experience.level }, from: "{PREV_FROM}", to: "{PREV_TO}",
+      filter: dt.rum.user_type == "real_user"
+    | summarize { prev_satisfied = sum(if(experience.level == "satisfied", weight, else: 0)), prev_tolerating = sum(if(experience.level == "tolerating", weight, else: 0)), prev_frustrated = sum(if(experience.level == "frustrated", weight, else: 0)) }, by: { dt.rum.application.entity }
+  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { prev_satisfied, prev_tolerating, prev_frustrated }
 | fields application = entityName(dt.rum.application.entity, type: "dt.entity.application"), application_id = dt.rum.application.entity,
-    requests, errors, users, duration_ms = round(duration, decimals: 0),
-    prev_requests, prev_errors, prev_duration_ms = round(prev_duration, decimals: 0)
+    requests, errors, third_party_errors, users, sessions, satisfied, tolerating, frustrated, hourly_requests, hourly_errors,
+    prev_requests, prev_errors, prev_users, prev_sessions, prev_satisfied, prev_tolerating, prev_frustrated
 | sort requests desc
 | limit 50

@@ -25,6 +25,9 @@ export const QUERY_NAMES = [
   "davis_events",
   "deployments",
   "rum",
+  "rum_segments",
+  "rum_vitals",
+  "rum_errors",
   "bizevents",
 ];
 

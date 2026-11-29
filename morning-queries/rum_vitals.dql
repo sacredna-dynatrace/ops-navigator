@@ -1,0 +1,20 @@
+fetch user.events, from: "{FROM}", to: "{TO}", samplingRatio: {SAMPLING}
+  | filter characteristics.has_page_summary == true and dt.rum.user_type == "real_user"
+  | fieldsAdd scope = array(coalesce(page.name, "-"), "*")
+  | expand scope
+  | summarize { views = count(), lcp = percentile(web_vitals.largest_contentful_paint, 75), inp = percentile(web_vitals.interaction_to_next_paint, 75), cls = percentile(web_vitals.cumulative_layout_shift, 75) }, by: { app = dt.rum.application.entity, page = scope }
+  | fieldsAdd period = "current"
+| append [
+    fetch user.events, from: "{PREV_FROM}", to: "{PREV_TO}", samplingRatio: {SAMPLING}
+  | filter characteristics.has_page_summary == true and dt.rum.user_type == "real_user"
+  | fieldsAdd scope = array(coalesce(page.name, "-"), "*")
+  | expand scope
+  | summarize { views = count(), lcp = percentile(web_vitals.largest_contentful_paint, 75), inp = percentile(web_vitals.interaction_to_next_paint, 75), cls = percentile(web_vitals.cumulative_layout_shift, 75) }, by: { app = dt.rum.application.entity, page = scope }
+  | fieldsAdd period = "previous"
+  ]
+| filter page == "*" or views >= 20
+| fields application = entityName(app, type: "dt.entity.application"), page, period, views,
+    lcp_ms = round(toDouble(lcp) / 1000000, decimals: 0), inp_ms = round(toDouble(inp) / 1000000, decimals: 0), cls = round(cls, decimals: 3)
+| sort views desc
+| limit 600
+| fieldsAdd sampling = {SAMPLING}

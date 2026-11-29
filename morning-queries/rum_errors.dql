@@ -1,0 +1,20 @@
+fetch user.events, from: "{FROM}", to: "{TO}", samplingRatio: {SAMPLING}
+  | filter characteristics.has_error == true and dt.rum.user_type == "real_user"
+  | fieldsAdd message = if(error.type == "request", concat(coalesce(url.domain, "-"), coalesce(url.path, "")), else: arrayFirst(splitString(coalesce(error.name, "-"), "\n")))
+  | fieldsAdd message = substring(replacePattern(replacePattern(message, "[a-fA-F0-9-]{12,}", "#"), "DIGIT+", "#"), from: 0, to: 120)
+  | summarize { count = count(), pages = countDistinct(page.name), page = takeAny(page.name) }, by: { app = dt.rum.application.entity, type = error.type, provider = coalesce(url.provider, "-"), reason = coalesce(error.reason, "-"), message }
+  | sort count desc
+  | limit 200
+  | fieldsAdd period = "current"
+| append [
+    fetch user.events, from: "{PREV_FROM}", to: "{PREV_TO}", samplingRatio: {SAMPLING}
+  | filter characteristics.has_error == true and dt.rum.user_type == "real_user"
+  | fieldsAdd message = if(error.type == "request", concat(coalesce(url.domain, "-"), coalesce(url.path, "")), else: arrayFirst(splitString(coalesce(error.name, "-"), "\n")))
+  | fieldsAdd message = substring(replacePattern(replacePattern(message, "[a-fA-F0-9-]{12,}", "#"), "DIGIT+", "#"), from: 0, to: 120)
+  | summarize { count = count(), pages = countDistinct(page.name), page = takeAny(page.name) }, by: { app = dt.rum.application.entity, type = error.type, provider = coalesce(url.provider, "-"), reason = coalesce(error.reason, "-"), message }
+  | sort count desc
+  | limit 2000
+  | fieldsAdd period = "previous"
+  ]
+| fields application = entityName(app, type: "dt.entity.application"), period, type, provider, reason, message, count, pages, page
+| fieldsAdd sampling = {SAMPLING}

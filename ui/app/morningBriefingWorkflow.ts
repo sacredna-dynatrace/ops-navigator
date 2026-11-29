@@ -26,7 +26,15 @@ import { answerLanguageLine } from "./problemAnalysis";
  * row of a table in v1); services, CPU, RUM and Davis events against the same weekday last week or the
  * 7-day average. Three new queries: problem_history, log_baseline, log_error_baseline.
  */
-export const MB_TEMPLATE_VERSION = 2;
+/**
+ * v3: the Users section says what users went through, not one row per app. Real users only; the error
+ * rate leaves out requests to other domains (65% of the errors on tenant B were ad and analytics beacons
+ * cut off as the page moved on); satisfied / tolerating / frustrated shares and the worst error hour;
+ * Core Web Vitals p75 by app and page from sampled page views (the metrics' percentiles are bucketed);
+ * the segments - device, browser, OS, country - far worse than their app; error kinds new or tripled
+ * against the same weekday last week. Three new queries: rum_segments, rum_vitals, rum_errors.
+ */
+export const MB_TEMPLATE_VERSION = 3;
 export const MB_WORKFLOW_TITLE = "[Ops Navigator] Morning Briefing";
 export const MB_WORKFLOW_SEARCH = "Morning Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -66,7 +74,7 @@ const SECTION_QUERIES: Record<string, MbQueryName[]> = {
   problems: ["problems", "problem_history"],
   services: ["services", "log_levels", "log_errors", "log_baseline", "log_error_baseline"],
   infrastructure: ["host_cpu", "process_events", "davis_events", "deployments"],
-  users: ["rum"],
+  users: ["rum", "rum_segments", "rum_vitals", "rum_errors"],
   changes: ["services", "bizevents"],
 };
 
@@ -82,7 +90,10 @@ const QUERY_TITLES: Record<MbQueryName, Record<MbLanguage, string>> = {
   process_events: { Korean: "프로세스 재시작·크래시", English: "Process restarts and crashes" },
   davis_events: { Korean: "Davis 이벤트 분포", English: "Davis events by type" },
   deployments: { Korean: "배포 이벤트", English: "Deployment events" },
-  rum: { Korean: "RUM 애플리케이션", English: "RUM applications" },
+  rum: { Korean: "RUM 애플리케이션 (실사용자, 지난주 같은 요일 포함)", English: "RUM applications (real users, with the same weekday last week)" },
+  rum_segments: { Korean: "RUM 기기·브라우저·OS·국가별 오류와 불만 비율", English: "RUM errors and frustration by device, browser, OS, country" },
+  rum_vitals: { Korean: "Core Web Vitals p75 (페이지뷰 표본, 앱·페이지별)", English: "Core Web Vitals p75 (sampled page views, by app and page)" },
+  rum_errors: { Korean: "RUM 오류 유형 (표본, 지난주 같은 요일 포함)", English: "RUM error kinds (sampled, with the same weekday last week)" },
   bizevents: { Korean: "비즈니스 이벤트 (지난주 같은 요일 대비)", English: "Business events (against the same weekday last week)" },
 };
 
@@ -100,7 +111,7 @@ const FAIL_MIN = 100;
 // Against the environment's own usual, not only fixed limits: "usual" spans the same weekday last week
 // and the 7-day average, so a weekly rhythm is not a change (diw85600 had 81 problems against 79 a
 // week before and 62.9 on average - usual). A kind seen on 5 of the 7 days is chronic.
-const RULES = { above: 1.5, aboveMin: 10, spike: 3, spikeMin: 100, newMin: 100, chronicDays: 5, failUp: 2, slower: 1.5, slowerMs: 50, cpuJump: 20, rumErrorUp: 2, rumSlower: 1.5, rumSlowerMs: 200, eventsUp: 2, eventsMin: 10 };
+const RULES = { above: 1.5, aboveMin: 10, spike: 3, spikeMin: 100, newMin: 100, chronicDays: 5, failUp: 2, slower: 1.5, slowerMs: 50, cpuJump: 20, rumErrorUp: 2, rumErrorUpMin: 0.2, rumUsersDrop: 30, rumUsersMin: 1000, rumFrustratedUp: 5, rumFrustratedHigh: 20, rumPeak: 3, rumPageSlower: 1.5, rumPageSlowerMs: 1000, rumVitalWorse: 1.25, segmentShare: 5, segmentErrors: 2, segmentFrustrated: 10, eventsUp: 2, eventsMin: 10 };
 
 const TEXT = {
   Korean: {
@@ -123,7 +134,7 @@ const TEXT = {
     footer: "모든 시각은 KST(UTC+9)입니다. 쿼리는 기준일의 절대 시각으로 고정되어 있어 다시 실행해도 같은 숫자가 나옵니다.",
     mailFooter: "쿼리와 원본 데이터는 함께 만든 노트북에 있습니다.", mailFooterNoNotebook: "쿼리를 다시 실행하려면 workflow의 전달 방식에 노트북을 추가하세요.",
     notebook: "노트북", notebookLink: "노트북에서 보기",
-    kpi: { problems: "새 Problem", openAtEnd: "24:00에 열린 Problem", requests: "서비스 요청", errorRatio: "ERROR 로그 비율", hosts: "CPU 주의 이상 호스트", restarts: "크래시·재시작 10회 이상", rumErrors: "RUM 오류율" },
+    kpi: { problems: "새 Problem", openAtEnd: "24:00에 열린 Problem", requests: "서비스 요청", errorRatio: "ERROR 로그 비율", hosts: "CPU 주의 이상 호스트", restarts: "크래시·재시작 10회 이상", rumErrors: "RUM 오류율 (자사)", rumUsers: "RUM 사용자", rumFrustrated: "RUM 불만 비율", rumLcp: "LCP p75 (가장 큰 앱)" },
     sections: { problems: "## 1. Problem", services: "## 2. 서비스와 로그", infrastructure: "## 3. 인프라", users: "## 4. 사용자 (RUM)", changes: "## 5. 특이 변동" },
     sub: { kinds: "### 유형별 (제목의 호스트 이름 등은 *로 묶음)", check: "### 확인할 Problem", services: "### 서비스", worse: "#### 나빠진 서비스 (지난주 같은 요일 대비)", failing: "#### 실패율 상위", logs: "### 로그", logKinds: "#### ERROR 로그 유형", hosts: "### 호스트 CPU", processes: "### 프로세스 재시작·크래시", events: "### Davis 이벤트", deployments: "### 배포", serviceChanges: "### 서비스 요청량 변화", bizevents: "### 비즈니스 이벤트" },
     problemTotals: (n, lw, avg) => "어제 새로 열린 Problem은 " + fmt(n) + "건으로, 지난주 같은 요일 " + fmt(lw) + "건, 지난 7일 평균 " + fmt(avg) + "건과 비교해 ",
@@ -165,8 +176,34 @@ const TEXT = {
     noDeployments: "배포 이벤트가 없습니다.",
     deployNote: (n) => "어제 배포가 " + fmt(n) + "건 있었습니다. 나빠진 서비스가 있다면 배포 시각과 맞춰 보세요.",
     deploymentHeaders: ["시각 (KST)", "유형", "이름", "대상"],
-    rumLine: (n, users, errors) => "RUM 애플리케이션 " + fmt(n) + "개에서 사용자 약 " + fmt(users) + "명, 오류 " + fmt(errors) + "건이 있었습니다.",
-    rumHeaders: ["애플리케이션", "요청", "오류율 % (지난주 → 어제)", "평균 응답 ms (지난주 → 어제)", "사용자"],
+    rum: {
+      scope: "실사용자만 셉니다(합성 모니터링 제외). 오류율은 자사 도메인 요청 오류와 스크립트 예외를 자사 요청 수로 나눈 값이고, 광고·분석 스크립트 같은 외부 도메인 요청의 오류는 따로 셉니다.",
+      apps: "### 애플리케이션",
+      appsLine: (n, users, prevUsers, sessions) => "RUM 애플리케이션 " + fmt(n) + "개, 사용자 약 " + fmt(users) + "명" + (prevUsers > 0 ? "(지난주 같은 요일 " + fmt(prevUsers) + "명)" : "") + ", 세션 약 " + fmt(sessions) + "개입니다.",
+      appHeaders: ["애플리케이션", "사용자 (지난주 → 어제)", "오류율 % (지난주 → 어제)", "외부 도메인 오류", "만족 / 허용 / 불만 %", "불만 % (지난주 → 어제)", "오류율 최고 시각 (KST)"],
+      experienceNote: "만족·허용·불만은 Dynatrace가 사용자 행동마다 속도와 오류로 매기는 체감 등급입니다.",
+      hour: (h, r) => String(h).padStart(2, "0") + ":00 (" + r + "%)",
+      even: "고름",
+      vitals: "### 체감 성능 (Core Web Vitals p75)",
+      vitalsNote: (s) => "페이지뷰 표본(1/" + fmt(s) + ")의 75번째 백분위입니다. 기준: LCP 2.5초 이하 좋음·4초 초과 나쁨, INP 200ms·500ms, CLS 0.1·0.25.",
+      vitalHeaders: ["애플리케이션", "LCP ms (지난주 → 어제)", "INP ms (지난주 → 어제)", "CLS (지난주 → 어제)", "판정", "페이지뷰 (추정)"],
+      noVitals: "페이지뷰 표본이 없어 Web Vitals를 계산하지 않았습니다.",
+      pages: "#### 느린 페이지 (LCP 나쁨이거나 지난주보다 느려진 곳)",
+      pageHeaders: ["페이지", "애플리케이션", "페이지뷰 (추정)", "LCP ms (지난주 → 어제)", "INP ms", "CLS"],
+      noPages: "LCP가 나쁘거나 느려진 페이지(표본 20개 이상)는 없습니다.",
+      grades: { good: "좋음", fair: "개선 필요", poor: "나쁨", none: "-" },
+      segments: "### 문제가 몰린 곳 (기기·브라우저·OS·국가)",
+      segmentsNote: "앱 평균보다 오류율이 2배 이상이거나 불만 비율이 10%p 이상 높은 구간입니다(앱 트래픽의 5% 이상인 구간만).",
+      segmentHeaders: ["애플리케이션", "구분", "값", "트래픽 비중 %", "오류율 % (앱 평균)", "불만 % (앱 평균)"],
+      noSegments: "앱 평균과 크게 다른 구간은 없습니다.",
+      dims: { device: "기기", browser: "브라우저", os: "OS", country: "국가" },
+      errors: "### 오류 유형 (자사 도메인 요청과 스크립트 예외)",
+      errorsLine: (n, fresh, spike) => "어제 자사 오류 상위 " + fmt(n) + "개 유형 중 새 유형 " + fmt(fresh) + "개, 지난주 같은 요일보다 3배 이상 늘어난 유형 " + fmt(spike) + "개입니다. 건수는 표본에서 추정한 값입니다.",
+      thirdLine: (count, share, abort, top) => "외부 도메인 요청 오류는 " + fmt(count) + "건으로 전체 오류의 " + fmt(share) + "%이고, 표본 기준 " + fmt(abort) + "%가 abort(페이지 이동 등으로 요청이 끊김)입니다. 주로 " + top + " - 외부 스크립트의 요청이므로 자사 오류율에서 뺐습니다.",
+      errorHeaders: ["애플리케이션", "종류", "메시지 / URL (숫자는 #)", "어제 (추정)", "지난주 같은 요일", "분류", "페이지 수", "예시 페이지"],
+      types: { request: "요청", exception: "예외", csp: "CSP" },
+      noErrors: "자사 오류 기록이 없습니다.",
+    },
     changesLine: (n) => "지난주 같은 요일보다 요청이 " + THRESHOLDS.changePercent + "% 이상 바뀐 서비스(지난주 " + fmt(CHANGE_MIN) + "건 이상)는 " + fmt(n) + "개입니다.",
     newServices: (n) => " 지난주에는 요청이 없다가 어제 " + fmt(CHANGE_MIN) + "건 이상 받은 서비스는 " + fmt(n) + "개입니다.",
     changeHeaders: ["서비스", "지난주 같은 요일", "어제", "변화 (%)"],
@@ -191,8 +228,16 @@ const TEXT = {
       logSpike: (s, m, n, avg) => "[로그] ERROR 급증 " + s + ": '" + m + "' 어제 " + fmt(n) + "건, 평소 하루 " + fmt(avg) + "건",
       failUp: (s, a, b, n) => "[서비스] " + s + " 실패율 " + a + "% -> " + b + "% (요청 " + fmt(n) + "건)",
       slower: (s, a, b) => "[서비스] " + s + " 평균 응답 " + fmt(a) + " -> " + fmt(b) + " ms",
-      rumErrors: (a, x, y) => "[사용자] " + a + " 오류율 " + x + "% -> " + y + "%",
-      rumSlower: (a, x, y) => "[사용자] " + a + " 평균 응답 " + fmt(x) + " -> " + fmt(y) + " ms",
+      rumUsers: (a, x, y, c) => "[사용자] " + a + " 사용자 " + fmt(x) + " -> " + fmt(y) + "명 (" + signed(c) + "%)",
+      rumErrors: (a, x, y) => "[사용자] " + a + " 자사 오류율 " + x + "% -> " + y + "%",
+      rumFrustrated: (a, x, y) => "[사용자] " + a + " 불만 비율 " + x + "% -> " + y + "%",
+      rumFrustratedUsual: (a, x, y) => "[사용자] " + a + " 불만 비율 " + y + "% - 지난주 같은 요일도 " + x + "%로 평소대로 높음 (체감 성능 개선 후보)",
+      rumVital: (a, name, x, y) => "[사용자] " + a + " " + name + " p75 " + x + " -> " + y,
+      rumVitalUsual: (a, list) => "[사용자] " + a + " " + list + " - 지난주에도 '나쁨' 구간",
+      rumPage: (a, p, x, y) => "[사용자] " + a + " " + p + " 페이지 LCP p75 " + fmt(x) + " -> " + fmt(y) + " ms",
+      rumPeak: (a, h, r, d) => "[사용자] " + a + " " + String(h).padStart(2, "0") + "시 오류율 " + r + "% (하루 평균 " + d + "%)",
+      rumErrorNew: (a, m, n) => "[사용자] " + a + " 새 오류: " + m + " - 어제 약 " + fmt(n) + "건",
+      rumErrorSpike: (a, m, p, n) => "[사용자] " + a + " 오류 급증: " + m + " - 약 " + fmt(p) + " -> " + fmt(n) + "건",
       eventsUp: (type, n, avg) => "[이벤트] " + type + " 어제 " + fmt(n) + "건, 평소 하루 " + fmt(avg) + "건",
       volume: (s, a, b, c) => "[서비스] " + s + " 요청 " + fmt(a) + " -> " + fmt(b) + "건 (" + signed(c) + "%)",
       biz: (tp, a, b, c) => "[비즈니스] " + tp + " " + fmt(a) + " -> " + fmt(b) + "건 (" + signed(c) + "%)",
@@ -225,7 +270,7 @@ const TEXT = {
     footer: "All times are KST (UTC+9). The queries are fixed to the day's absolute times, so a rerun gives the same numbers.",
     mailFooter: "The queries and raw data are in the notebook made with this run.", mailFooterNoNotebook: "Add the notebook to the workflow's delivery to rerun the queries.",
     notebook: "Notebook", notebookLink: "Open in the notebook",
-    kpi: { problems: "New problems", openAtEnd: "Problems open at 24:00", requests: "Service requests", errorRatio: "ERROR log share", hosts: "Hosts at CPU caution+", restarts: "Crashes, 10+ restarts", rumErrors: "RUM error rate" },
+    kpi: { problems: "New problems", openAtEnd: "Problems open at 24:00", requests: "Service requests", errorRatio: "ERROR log share", hosts: "Hosts at CPU caution+", restarts: "Crashes, 10+ restarts", rumErrors: "RUM error rate (own)", rumUsers: "RUM users", rumFrustrated: "RUM frustrated share", rumLcp: "LCP p75 (largest app)" },
     sections: { problems: "## 1. Problems", services: "## 2. Services and logs", infrastructure: "## 3. Infrastructure", users: "## 4. Users (RUM)", changes: "## 5. Notable changes" },
     sub: { kinds: "### By title (host names etc. folded into *)", check: "### Problems to check", services: "### Services", worse: "#### Worse than the same weekday last week", failing: "#### Highest failure rates", logs: "### Logs", logKinds: "#### ERROR log kinds", hosts: "### Host CPU", processes: "### Process restarts and crashes", events: "### Davis events", deployments: "### Deployments", serviceChanges: "### Service volume changes", bizevents: "### Business events" },
     problemTotals: (n, lw, avg) => fmt(n) + " problems opened yesterday, against " + fmt(lw) + " the same weekday last week and " + fmt(avg) + " a day over the 7 days before - ",
@@ -267,8 +312,34 @@ const TEXT = {
     noDeployments: "No deployment events.",
     deployNote: (n) => fmt(n) + " deployments yesterday. Match their times against any service that got worse.",
     deploymentHeaders: ["Time (KST)", "Type", "Name", "Target"],
-    rumLine: (n, users, errors) => fmt(n) + " RUM applications, about " + fmt(users) + " users and " + fmt(errors) + " errors.",
-    rumHeaders: ["Application", "Requests", "Error % (last week -> yesterday)", "Avg response ms (last week -> yesterday)", "Users"],
+    rum: {
+      scope: "Real users only (synthetic monitors left out). The error rate is own-domain request errors and script exceptions over own-domain requests; errors of requests to other domains - ad and analytics scripts - are counted apart.",
+      apps: "### Applications",
+      appsLine: (n, users, prevUsers, sessions) => fmt(n) + " RUM applications, about " + fmt(users) + " users" + (prevUsers > 0 ? " (" + fmt(prevUsers) + " the same weekday last week)" : "") + " and " + fmt(sessions) + " sessions.",
+      appHeaders: ["Application", "Users (last week -> yesterday)", "Error % (last week -> yesterday)", "Other-domain errors", "Satisfied / tolerating / frustrated %", "Frustrated % (last week -> yesterday)", "Worst error hour (KST)"],
+      experienceNote: "Satisfied, tolerating and frustrated are Dynatrace's grades of each user action by its speed and errors.",
+      hour: (h, r) => String(h).padStart(2, "0") + ":00 (" + r + "%)",
+      even: "even",
+      vitals: "### Experienced performance (Core Web Vitals p75)",
+      vitalsNote: (s) => "75th percentile of a 1/" + fmt(s) + " sample of page views. Good up to / poor over: LCP 2.5 s / 4 s, INP 200 / 500 ms, CLS 0.1 / 0.25.",
+      vitalHeaders: ["Application", "LCP ms (last week -> yesterday)", "INP ms (last week -> yesterday)", "CLS (last week -> yesterday)", "Grade", "Page views (est.)"],
+      noVitals: "No page views in the sample, so no Web Vitals.",
+      pages: "#### Slow pages (poor LCP, or slower than last week)",
+      pageHeaders: ["Page", "Application", "Page views (est.)", "LCP ms (last week -> yesterday)", "INP ms", "CLS"],
+      noPages: "No page (20+ samples) with a poor or slower LCP.",
+      grades: { good: "good", fair: "needs improvement", poor: "poor", none: "-" },
+      segments: "### Where it concentrates (device, browser, OS, country)",
+      segmentsNote: "Segments with twice the app's error rate or 10 points more frustrated (segments with 5%+ of the app's traffic).",
+      segmentHeaders: ["Application", "By", "Value", "Traffic share %", "Error % (app)", "Frustrated % (app)"],
+      noSegments: "No segment far from its app's average.",
+      dims: { device: "device", browser: "browser", os: "OS", country: "country" },
+      errors: "### Error kinds (own-domain requests and script exceptions)",
+      errorsLine: (n, fresh, spike) => "Of yesterday's top " + fmt(n) + " own error kinds, " + fmt(fresh) + " are new and " + fmt(spike) + " tripled against the same weekday last week. Counts are estimated from the sample.",
+      thirdLine: (count, share, abort, top) => "Errors of requests to other domains: " + fmt(count) + ", " + fmt(share) + "% of all errors; " + fmt(abort) + "% of the sampled ones are aborts (the request cut off, as by leaving the page). Mostly " + top + " - other parties' scripts, so they are kept out of the own error rate.",
+      errorHeaders: ["Application", "Type", "Message / URL (digits as #)", "Yesterday (est.)", "Same weekday last week", "Kind", "Pages", "Example page"],
+      types: { request: "request", exception: "exception", csp: "CSP" },
+      noErrors: "No own errors recorded.",
+    },
     changesLine: (n) => fmt(n) + " services changed their requests by " + THRESHOLDS.changePercent + "% or more against the same weekday last week (" + fmt(CHANGE_MIN) + "+ then).",
     newServices: (n) => " " + fmt(n) + " had no requests then and " + fmt(CHANGE_MIN) + "+ yesterday.",
     changeHeaders: ["Service", "Same weekday last week", "Yesterday", "Change (%)"],
@@ -293,8 +364,16 @@ const TEXT = {
       logSpike: (s, m, n, avg) => "[Logs] ERROR spike in " + s + ": '" + m + "' " + fmt(n) + " yesterday, " + fmt(avg) + " a day usually",
       failUp: (s, a, b, n) => "[Services] " + s + " failure rate " + a + "% -> " + b + "% (" + fmt(n) + " requests)",
       slower: (s, a, b) => "[Services] " + s + " average response " + fmt(a) + " -> " + fmt(b) + " ms",
-      rumErrors: (a, x, y) => "[Users] " + a + " error rate " + x + "% -> " + y + "%",
-      rumSlower: (a, x, y) => "[Users] " + a + " average response " + fmt(x) + " -> " + fmt(y) + " ms",
+      rumUsers: (a, x, y, c) => "[Users] " + a + " users " + fmt(x) + " -> " + fmt(y) + " (" + signed(c) + "%)",
+      rumErrors: (a, x, y) => "[Users] " + a + " own error rate " + x + "% -> " + y + "%",
+      rumFrustrated: (a, x, y) => "[Users] " + a + " frustrated share " + x + "% -> " + y + "%",
+      rumFrustratedUsual: (a, x, y) => "[Users] " + a + " frustrated share " + y + "% - " + x + "% the same weekday last week, high as usual (a candidate for performance work)",
+      rumVital: (a, name, x, y) => "[Users] " + a + " " + name + " p75 " + x + " -> " + y,
+      rumVitalUsual: (a, list) => "[Users] " + a + " " + list + " - poor last week too",
+      rumPage: (a, p, x, y) => "[Users] " + a + " page " + p + " LCP p75 " + fmt(x) + " -> " + fmt(y) + " ms",
+      rumPeak: (a, h, r, d) => "[Users] " + a + " error rate " + r + "% at " + String(h).padStart(2, "0") + ":00 (" + d + "% over the day)",
+      rumErrorNew: (a, m, n) => "[Users] " + a + " new error: " + m + " - about " + fmt(n) + " yesterday",
+      rumErrorSpike: (a, m, p, n) => "[Users] " + a + " error spike: " + m + " - about " + fmt(p) + " -> " + fmt(n),
       eventsUp: (type, n, avg) => "[Events] " + type + " " + fmt(n) + " yesterday, " + fmt(avg) + " a day usually",
       volume: (s, a, b, c) => "[Services] " + s + " requests " + fmt(a) + " -> " + fmt(b) + " (" + signed(c) + "%)",
       biz: (tp, a, b, c) => "[Business] " + tp + " " + fmt(a) + " -> " + fmt(b) + " (" + signed(c) + "%)",
@@ -621,27 +700,191 @@ function buildBriefing(byName, window, language, environmentUrl) {
     add("note", 26, t.f.deploy(deployments.length));
   }
 
-  // 4. Users
+  // 4. Users - real users only. The error rate leaves out requests to other domains: on tenant B, 65% of
+  // the errors were ad and analytics beacons cut off as the page moved on, and they hid the site's own.
   const userParts = [];
+  const r = t.rum;
   const rum = rowsOf("rum");
+  const pct = (part, whole) => num(whole) > 0 ? round1(num(part) * 100 / num(whole)) : null;
+  const experience = (row, prefix) => {
+    const s = num(row[prefix + "satisfied"]), m = num(row[prefix + "tolerating"]), f = num(row[prefix + "frustrated"]);
+    const total = s + m + f;
+    return total > 0 ? { satisfied: pct(s, total), tolerating: pct(m, total), frustrated: pct(f, total), total } : null;
+  };
   if (!rum) userParts.push(t.failed);
   else if (rum.length === 0) { userParts.push(t.noData); kpi.push([t.kpi.rumErrors, "-", "-", "-", t.noData]); }
   else {
-    const rate = (errors, requests) => num(requests) > 0 ? round1(num(errors) * 100 / num(requests)) : null;
+    userParts.push(r.scope);
     const users = rum.reduce((sum, row) => sum + num(row.users), 0);
+    const prevUsers = rum.reduce((sum, row) => sum + num(row.prev_users), 0);
+    const sessions = rum.reduce((sum, row) => sum + num(row.sessions), 0);
     const errorsTotal = rum.reduce((sum, row) => sum + num(row.errors), 0);
     const requestsTotal = rum.reduce((sum, row) => sum + num(row.requests), 0);
     const prevErrors = rum.reduce((sum, row) => sum + num(row.prev_errors), 0);
     const prevRequests = rum.reduce((sum, row) => sum + num(row.prev_requests), 0);
-    userParts.push(t.rumLine(rum.length, users, errorsTotal));
-    userParts.push(table(t.rumHeaders, rum.slice(0, 10).map((row) => [row.application, fmt(row.requests), fmt(rate(row.prev_errors, row.prev_requests)) + " → " + fmt(rate(row.errors, row.requests)), fmt(row.prev_duration_ms) + " → " + fmt(row.duration_ms), fmt(row.users)])));
-    let call = t.usual.usual;
-    for (const row of rum) {
-      const now = rate(row.errors, row.requests), before = rate(row.prev_errors, row.prev_requests);
-      if (now !== null && before !== null && now - before >= RULES.rumErrorUp && num(row.errors) >= 100) { add("warning", 7, t.f.rumErrors(row.application, fmt(before), fmt(now))); call = t.usual.above; }
-      if (num(row.prev_duration_ms) > 0 && num(row.duration_ms) >= RULES.rumSlower * num(row.prev_duration_ms) && num(row.duration_ms) - num(row.prev_duration_ms) >= RULES.rumSlowerMs) add("warning", 8, t.f.rumSlower(row.application, num(row.prev_duration_ms), num(row.duration_ms)));
+    const apps = rum.map((row) => {
+      const hours = Array.isArray(row.hourly_requests) ? row.hourly_requests.map((requests, hour) => ({ hour, requests: num(requests), errors: num((row.hourly_errors || [])[hour]) })) : [];
+      // The worst hour among the busy ones: a quiet 4 a.m. with 3 errors in 20 requests is no peak.
+      const busy = hours.filter((item) => item.requests >= num(row.requests) / 96);
+      const peak = busy.length > 0 ? busy.reduce((best, item) => item.errors * best.requests > best.errors * item.requests ? item : best) : null;
+      return { row, rate: pct(row.errors, row.requests), before: pct(row.prev_errors, row.prev_requests), now: experience(row, ""), was: experience(row, "prev_"), peak };
+    });
+    userParts.push(r.apps + NL + NL + r.appsLine(rum.length, users, prevUsers, sessions) + " " + r.experienceNote + NL + NL
+      + table(r.appHeaders, apps.slice(0, 10).map((app) => [app.row.application,
+        (num(app.row.prev_users) > 0 ? fmt(app.row.prev_users) : "-") + " → " + fmt(app.row.users),
+        fmt(app.before) + " → " + fmt(app.rate),
+        fmt(app.row.third_party_errors || 0),
+        app.now ? fmt(app.now.satisfied) + " / " + fmt(app.now.tolerating) + " / " + fmt(app.now.frustrated) : "-",
+        (app.was ? fmt(app.was.frustrated) : "-") + " → " + (app.now ? fmt(app.now.frustrated) : "-"),
+        app.peak && app.rate > 0 && pct(app.peak.errors, app.peak.requests) >= 1.5 * app.rate ? r.hour(app.peak.hour, fmt(pct(app.peak.errors, app.peak.requests))) : app.peak ? r.even : "-"])));
+    let errorCall = t.usual.usual, usersCall = t.usual.usual, frustratedCall = t.usual.usual;
+    for (const app of apps) {
+      const row = app.row, name = row.application;
+      if (num(row.prev_users) >= RULES.rumUsersMin && change(num(row.users), num(row.prev_users)) <= -RULES.rumUsersDrop) {
+        add("warning", 7, t.f.rumUsers(name, num(row.prev_users), num(row.users), change(num(row.users), num(row.prev_users))));
+        usersCall = t.usual.below;
+      }
+      if (app.rate !== null && app.before !== null && num(row.errors) >= 100 && app.rate >= RULES.rumErrorUp * app.before && app.rate - app.before >= RULES.rumErrorUpMin) {
+        add("warning", 7, t.f.rumErrors(name, fmt(app.before), fmt(app.rate)));
+        errorCall = t.usual.above;
+      }
+      if (app.now && app.was && app.now.total >= 100) {
+        if (app.now.frustrated - app.was.frustrated >= RULES.rumFrustratedUp) { add("warning", 8, t.f.rumFrustrated(name, fmt(app.was.frustrated), fmt(app.now.frustrated))); frustratedCall = t.usual.above; }
+        else if (app.now.frustrated >= RULES.rumFrustratedHigh && app.was.frustrated >= RULES.rumFrustratedHigh) add("note", 25, t.f.rumFrustratedUsual(name, fmt(app.was.frustrated), fmt(app.now.frustrated)));
+      }
+      const day = pct(row.errors, row.requests);
+      if (app.peak && day !== null && app.peak.errors >= 100) {
+        const peakRate = pct(app.peak.errors, app.peak.requests);
+        if (peakRate >= RULES.rumPeak * day && peakRate - day >= RULES.rumErrorUpMin) add("warning", 9, t.f.rumPeak(name, app.peak.hour, fmt(peakRate), fmt(day)));
+      }
     }
-    kpi.push([t.kpi.rumErrors, fmt(rate(errorsTotal, requestsTotal)) + "%", prevRequests > 0 ? fmt(rate(prevErrors, prevRequests)) + "%" : "-", "-", call]);
+    const nowExperience = experience(rum.reduce((sum, row) => ({ satisfied: sum.satisfied + num(row.satisfied), tolerating: sum.tolerating + num(row.tolerating), frustrated: sum.frustrated + num(row.frustrated) }), { satisfied: 0, tolerating: 0, frustrated: 0 }), "");
+    const wasExperience = experience(rum.reduce((sum, row) => ({ satisfied: sum.satisfied + num(row.prev_satisfied), tolerating: sum.tolerating + num(row.prev_tolerating), frustrated: sum.frustrated + num(row.prev_frustrated) }), { satisfied: 0, tolerating: 0, frustrated: 0 }), "");
+    kpi.push([t.kpi.rumUsers, fmt(users), prevUsers > 0 ? fmt(prevUsers) : "-", "-", prevUsers > 0 ? usersCall : "-"]);
+    kpi.push([t.kpi.rumErrors, fmt(pct(errorsTotal, requestsTotal)) + "%", prevRequests > 0 ? fmt(pct(prevErrors, prevRequests)) + "%" : "-", "-", errorCall]);
+    if (nowExperience) kpi.push([t.kpi.rumFrustrated, fmt(nowExperience.frustrated) + "%", wasExperience ? fmt(wasExperience.frustrated) + "%" : "-", "-", frustratedCall]);
+
+    // Core Web Vitals from a sample of page views: the metrics' own percentiles came out bucketed
+    // (CLS 2004 for 0.087 on tenant B), so they are worked out from the page summaries.
+    const vitals = rowsOf("rum_vitals");
+    const GRADE = { lcp_ms: [2500, 4000], inp_ms: [200, 500], cls: [0.1, 0.25] };
+    const vitalName = { lcp_ms: "LCP", inp_ms: "INP", cls: "CLS" };
+    const WORSE_BY = { lcp_ms: 500, inp_ms: 100, cls: 0.05 };
+    const gradeOf = (key, value) => !isNum(value) ? null : num(value) <= GRADE[key][0] ? "good" : num(value) <= GRADE[key][1] ? "fair" : "poor";
+    const RANK = { good: 0, fair: 1, poor: 2 };
+    const vitalText = (key, value) => !isNum(value) ? "-" : key === "cls" ? String(Math.round(num(value) * 1000) / 1000) : fmt(value);
+    const both = (key, now, was) => (was ? vitalText(key, was[key]) : "-") + " → " + vitalText(key, now[key]);
+    userParts.push(r.vitals);
+    if (!vitals) userParts.push(t.failed);
+    else {
+      const vitalSampling = num((vitals[0] || {}).sampling) || sampling;
+      const at = (app, page, period) => vitals.find((row) => row.application === app && row.page === page && row.period === period);
+      const appRows = vitals.filter((row) => row.page === "*" && row.period === "current").sort((a, b) => num(b.views) - num(a.views));
+      if (appRows.length === 0) userParts.push(r.noVitals);
+      else {
+        userParts.push(r.vitalsNote(vitalSampling) + NL + NL + table(r.vitalHeaders, appRows.slice(0, 10).map((row) => {
+          const was = at(row.application, "*", "previous");
+          const worst = ["lcp_ms", "inp_ms", "cls"].map((key) => gradeOf(key, row[key])).filter(Boolean).sort((a, b) => RANK[b] - RANK[a])[0];
+          return [row.application, both("lcp_ms", row, was), both("inp_ms", row, was), both("cls", row, was), r.grades[worst || "none"], fmt(num(row.views) * vitalSampling)];
+        })));
+        for (const row of appRows) {
+          if (num(row.views) < 20) continue;
+          const was = at(row.application, "*", "previous");
+          const poorNow = [];
+          for (const key of ["lcp_ms", "inp_ms", "cls"]) {
+            const now = gradeOf(key, row[key]), before = was && num(was.views) >= 20 ? gradeOf(key, was[key]) : null;
+            if (!now || !before) continue;
+            const worse = num(row[key]) >= RULES.rumVitalWorse * num(was[key]) && num(row[key]) - num(was[key]) >= WORSE_BY[key];
+            if (RANK[now] > RANK[before] || (now !== "good" && worse)) add("warning", 8, t.f.rumVital(row.application, vitalName[key], vitalText(key, was[key]), vitalText(key, row[key]) + (key === "cls" ? "" : " ms")));
+            else if (now === "poor" && before === "poor") poorNow.push(vitalName[key] + " " + vitalText(key, row[key]) + (key === "cls" ? "" : " ms"));
+          }
+          if (poorNow.length > 0) add("note", 25, t.f.rumVitalUsual(row.application, poorNow.join(", ")));
+        }
+        const top = appRows[0];
+        kpi.push([t.kpi.rumLcp, vitalText("lcp_ms", top.lcp_ms) + " ms", (() => { const was = at(top.application, "*", "previous"); return was ? vitalText("lcp_ms", was.lcp_ms) + " ms" : "-"; })(), "-", r.grades[gradeOf("lcp_ms", top.lcp_ms) || "none"]]);
+        // Slow pages: a poor LCP, or one that slowed against last week, among pages with 20+ samples.
+        const pages = vitals.filter((row) => row.page !== "*" && row.period === "current" && num(row.views) >= 20).map((row) => {
+          const was = at(row.application, row.page, "previous");
+          const slower = was && num(was.views) >= 20 && num(row.lcp_ms) >= RULES.rumPageSlower * num(was.lcp_ms) && num(row.lcp_ms) - num(was.lcp_ms) >= RULES.rumPageSlowerMs;
+          return { row, was, slower, poor: gradeOf("lcp_ms", row.lcp_ms) === "poor" };
+        }).filter((item) => item.slower || item.poor).sort((a, b) => (Number(b.slower) - Number(a.slower)) || (num(b.row.views) - num(a.row.views)));
+        userParts.push(r.pages + NL + NL + (pages.length === 0 ? r.noPages : table(r.pageHeaders, pages.slice(0, 10).map((item) => [short(item.row.page, 60), item.row.application, fmt(num(item.row.views) * vitalSampling), (item.was ? fmt(item.was.lcp_ms) : "-") + " → " + fmt(item.row.lcp_ms), vitalText("inp_ms", item.row.inp_ms), vitalText("cls", item.row.cls)]))));
+        for (const item of pages.filter((entry) => entry.slower).slice(0, 2)) add("warning", 9, t.f.rumPage(item.row.application, short(item.row.page, 50), num(item.was.lcp_ms), num(item.row.lcp_ms)));
+      }
+    }
+
+    // Where it concentrates: a segment far worse than its own app.
+    const segments = rowsOf("rum_segments");
+    userParts.push(r.segments);
+    if (!segments) userParts.push(t.failed);
+    else {
+      const appOf = new Map(apps.map((app) => [app.row.application, app]));
+      const outliers = segments.map((row) => {
+        const app = appOf.get(row.application);
+        if (!app) return null;
+        const share = pct(row.requests, app.row.requests);
+        const weightShare = app.now ? pct(row.weight, app.now.total) : null;
+        const rate = pct(row.errors, row.requests);
+        const frustrated = num(row.weight) > 0 ? pct(row.frustrated, row.weight) : null;
+        const errorHigh = share >= RULES.segmentShare && num(row.errors) >= 100 && app.rate > 0 && rate >= RULES.segmentErrors * app.rate;
+        const frustratedHigh = weightShare !== null && weightShare >= RULES.segmentShare && num(row.weight) >= 100 && app.now && frustrated - app.now.frustrated >= RULES.segmentFrustrated;
+        if (!errorHigh && !frustratedHigh) return null;
+        const score = (errorHigh ? rate / app.rate : 0) + (frustratedHigh ? (frustrated - app.now.frustrated) / 10 : 0);
+        return { row, app, share, rate, frustrated, score };
+      }).filter(Boolean).sort((a, b) => b.score - a.score);
+      userParts.push(r.segmentsNote + NL + NL + (outliers.length === 0 ? r.noSegments : table(r.segmentHeaders, outliers.slice(0, 8).map((item) => [item.row.application, r.dims[item.row.dimension] || item.row.dimension, item.row.value, fmt(item.share), fmt(item.rate) + " (" + fmt(item.app.rate) + ")", (item.frustrated === null ? "-" : fmt(item.frustrated)) + " (" + (item.app.now ? fmt(item.app.now.frustrated) : "-") + ")"]))));
+    }
+
+    // Error kinds against the same weekday last week, own domain and exceptions apart from other domains.
+    const rumErrors = rowsOf("rum_errors");
+    userParts.push(r.errors);
+    if (!rumErrors) userParts.push(t.failed);
+    else {
+      const errorSampling = num((rumErrors[0] || {}).sampling) || sampling;
+      // Bot-protection scripts load from random paths that change with each release ("/H#xIOqKfnl.../FQI/tanJNH#"
+      // on tenant B): a path with two or more mixed-case segments carrying a digit is one kind, "domain/*".
+      const randomSegment = (segment) => segment.includes("#") && /[a-z]/.test(segment) && /[A-Z]/.test(segment);
+      const pathKind = (message) => { const parts = String(message || "").split("/"); return parts.slice(1).filter(randomSegment).length >= 2 ? parts[0] + "/*" : String(message || ""); };
+      const key = (row) => [row.application, row.type, row.provider, row.reason, pathKind(row.message).replace(/[A-Za-z0-9_#-]*#[A-Za-z0-9_#-]*/g, "#")].join("|");
+      const fold = (rows) => {
+        const merged = new Map();
+        for (const row of rows) {
+          const entry = merged.get(key(row));
+          if (entry) { entry.count += num(row.count); entry.pages = Math.max(entry.pages, num(row.pages)); }
+          else merged.set(key(row), { ...row, message: pathKind(row.message), count: num(row.count), pages: num(row.pages) });
+        }
+        return merged;
+      };
+      const own = (row) => row.provider !== "third_party";
+      const current = rumErrors.filter((row) => row.period === "current");
+      const past = fold(rumErrors.filter((row) => row.period === "previous" && own(row)));
+      const ORDER = { new: 0, spike: 1, usual: 2, rare: 3 };
+      const kinds = [...fold(current.filter(own)).values()].map((row) => {
+        const before = past.get(key(row));
+        const count = row.count * errorSampling, previous = before ? before.count * errorSampling : 0;
+        const kind = !before ? (count >= RULES.newMin && row.count >= 3 ? "new" : "rare")
+          : row.count >= 3 && count >= RULES.spike * previous && count - previous >= RULES.spikeMin ? "spike" : "usual";
+        return { row, count, previous, kind };
+      }).sort((a, b) => (ORDER[a.kind] - ORDER[b.kind]) || (b.count - a.count));
+      const counted = (kind) => kinds.filter((item) => item.kind === kind).length;
+      const third = current.filter((row) => !own(row));
+      const thirdSampled = third.reduce((sum, row) => sum + num(row.count), 0);
+      const lines = [];
+      const thirdCount = rum.reduce((sum, row) => sum + num(row.third_party_errors), 0);
+      if (thirdCount > 0 && thirdSampled > 0) {
+        const domains = new Map();
+        for (const row of third) { const domain = String(row.message || "-").split("/")[0]; domains.set(domain, (domains.get(domain) || 0) + num(row.count)); }
+        const top = [...domains.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([domain]) => domain).join(", ");
+        const aborts = third.filter((row) => row.reason === "abort").reduce((sum, row) => sum + num(row.count), 0);
+        lines.push(r.thirdLine(thirdCount, pct(thirdCount, thirdCount + errorsTotal), pct(aborts, thirdSampled), top));
+      }
+      if (kinds.length === 0) lines.push(r.noErrors);
+      else lines.push(r.errorsLine(kinds.length, counted("new"), counted("spike")) + NL + NL
+        + table(r.errorHeaders, kinds.slice(0, 12).map((item) => [item.row.application, r.types[item.row.type] || item.row.type, code(short(item.row.message, 110)), fmt(item.count), fmt(item.previous), t.kindLabels[item.kind], fmt(item.row.pages), short(item.row.page, 40)])));
+      userParts.push(lines.join(NL + NL));
+      for (const item of kinds.filter((entry) => entry.kind === "spike").slice(0, 2)) add("warning", 7, t.f.rumErrorSpike(item.row.application, short(item.row.message, 90), item.previous, item.count));
+      for (const item of kinds.filter((entry) => entry.kind === "new").slice(0, 2)) add("warning", 7, t.f.rumErrorNew(item.row.application, short(item.row.message, 90), item.count));
+    }
   }
 
   // 5. Notable changes
@@ -1016,7 +1259,7 @@ export const morningBriefingWorkflow = (input: MbInput, time: string) => ({
  */
 export const MB_WORKFLOW_PERMISSIONS = [
   "storage:buckets:read", "storage:events:read", "storage:logs:read", "storage:bizevents:read", "storage:metrics:read",
-  "storage:entities:read", "davis-copilot:conversations:execute", "email:emails:send", "document:documents:write", "automation:workflows:read",
+  "storage:entities:read", "storage:user.events:read", "davis-copilot:conversations:execute", "email:emails:send", "document:documents:write", "automation:workflows:read",
 ];
 
 /** A saved workflow's settings in one line for the Automation page, or null when not this template's shape. */

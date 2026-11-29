@@ -1,0 +1,42 @@
+timeseries { requests = sum(dt.frontend.request.count, default: 0, scalar: true), errors = sum(dt.frontend.error.count, default: 0, scalar: true) }, by: { dt.rum.application.entity, device.type }, from: "{FROM}", to: "{TO}",
+    filter: dt.rum.user_type == "real_user" and (isNull(url.provider) or url.provider != "third_party")
+  | fieldsAdd key = concat(dt.rum.application.entity, "|", device.type)
+  | lookup [
+      timeseries weight = sum(dt.frontend.experience.weight, default: 0, scalar: true), by: { dt.rum.application.entity, device.type, experience.level }, from: "{FROM}", to: "{TO}", filter: dt.rum.user_type == "real_user"
+      | summarize { frustrated = sum(if(experience.level == "frustrated", weight, else: 0)), weight = sum(weight) }, by: { key = concat(dt.rum.application.entity, "|", device.type) }
+    ], sourceField: key, lookupField: key, fields: { frustrated, weight }
+  | fieldsAdd dimension = "device", value = device.type
+| append [
+    timeseries { requests = sum(dt.frontend.request.count, default: 0, scalar: true), errors = sum(dt.frontend.error.count, default: 0, scalar: true) }, by: { dt.rum.application.entity, browser.name }, from: "{FROM}", to: "{TO}",
+    filter: dt.rum.user_type == "real_user" and (isNull(url.provider) or url.provider != "third_party")
+  | fieldsAdd key = concat(dt.rum.application.entity, "|", browser.name)
+  | lookup [
+      timeseries weight = sum(dt.frontend.experience.weight, default: 0, scalar: true), by: { dt.rum.application.entity, browser.name, experience.level }, from: "{FROM}", to: "{TO}", filter: dt.rum.user_type == "real_user"
+      | summarize { frustrated = sum(if(experience.level == "frustrated", weight, else: 0)), weight = sum(weight) }, by: { key = concat(dt.rum.application.entity, "|", browser.name) }
+    ], sourceField: key, lookupField: key, fields: { frustrated, weight }
+  | fieldsAdd dimension = "browser", value = browser.name
+  ]
+| append [
+    timeseries { requests = sum(dt.frontend.request.count, default: 0, scalar: true), errors = sum(dt.frontend.error.count, default: 0, scalar: true) }, by: { dt.rum.application.entity, os.name }, from: "{FROM}", to: "{TO}",
+    filter: dt.rum.user_type == "real_user" and (isNull(url.provider) or url.provider != "third_party")
+  | fieldsAdd key = concat(dt.rum.application.entity, "|", os.name)
+  | lookup [
+      timeseries weight = sum(dt.frontend.experience.weight, default: 0, scalar: true), by: { dt.rum.application.entity, os.name, experience.level }, from: "{FROM}", to: "{TO}", filter: dt.rum.user_type == "real_user"
+      | summarize { frustrated = sum(if(experience.level == "frustrated", weight, else: 0)), weight = sum(weight) }, by: { key = concat(dt.rum.application.entity, "|", os.name) }
+    ], sourceField: key, lookupField: key, fields: { frustrated, weight }
+  | fieldsAdd dimension = "os", value = os.name
+  ]
+| append [
+    timeseries { requests = sum(dt.frontend.request.count, default: 0, scalar: true), errors = sum(dt.frontend.error.count, default: 0, scalar: true) }, by: { dt.rum.application.entity, geo.country.iso_code }, from: "{FROM}", to: "{TO}",
+    filter: dt.rum.user_type == "real_user" and (isNull(url.provider) or url.provider != "third_party")
+  | fieldsAdd key = concat(dt.rum.application.entity, "|", geo.country.iso_code)
+  | lookup [
+      timeseries weight = sum(dt.frontend.experience.weight, default: 0, scalar: true), by: { dt.rum.application.entity, geo.country.iso_code, experience.level }, from: "{FROM}", to: "{TO}", filter: dt.rum.user_type == "real_user"
+      | summarize { frustrated = sum(if(experience.level == "frustrated", weight, else: 0)), weight = sum(weight) }, by: { key = concat(dt.rum.application.entity, "|", geo.country.iso_code) }
+    ], sourceField: key, lookupField: key, fields: { frustrated, weight }
+  | fieldsAdd dimension = "country", value = geo.country.iso_code
+  ]
+| filter isNotNull(value) and requests > 0
+| fields application = entityName(dt.rum.application.entity, type: "dt.entity.application"), dimension, value, requests, errors, frustrated, weight
+| sort requests desc
+| limit 400
