@@ -1,0 +1,140 @@
+---
+name: dynatrace-morning-briefing
+description: Dynatrace 환경의 전날(KST) 상황을 모닝 브리핑으로 보여 주는 스킬. "아침 브리핑", "모닝 브리핑", "어제 시스템 현황", "daily briefing", "yesterday summary", "시스템 요약해줘", "전날 상태 알려줘", "11월 27일 브리핑" 등의 요청 시 반드시 이 스킬을 사용할 것. 직접 쿼리하지 않고, 그 tenant에 만들어 둔 Ops Navigator 모닝 브리핑 workflow를 dtctl로 노트북 전달로 실행한 뒤, 노트북 링크와 맨 위 판단을 채팅에 옮긴다.
+---
+
+# Dynatrace 모닝 브리핑 스킬
+
+브리핑 내용은 **Ops Navigator 앱의 모닝 브리핑 workflow**가 만든다. 이 스킬은 그 workflow를 실행하고 결과를 전달할 뿐이다.
+
+- 숫자와 판단은 workflow의 쿼리와 스크립트가 정한다. 이 스킬은 숫자를 새로 계산하거나 덧붙이지 않는다.
+- 그래서 채팅 브리핑, 매일 아침 오는 메일, 노트북의 숫자가 항상 같다.
+
+예전 방식처럼 `now()-48h ~ now()-24h`로 직접 쿼리하면 안 된다. 다음 문제가 확인되었다.
+
+- 실행 시각에 따라 범위가 움직인다.
+- `dt.davis.problems`는 Problem마다 마지막 상태만 갖는다.
+- 로그를 전수로 읽으면 하루 126GB가 될 수 있다.
+- 메시지를 숫자 마스킹 전에 자르면 가짜 급증이 생긴다.
+- 이벤트를 `count()`로 세면 부풀려진다.
+- 평소와 비교하는 기준이 없다.
+
+---
+
+## Step 1 — 대상 tenant 확인
+
+1. `dtctl config current-context`와 `dtctl config view`로 현재 컨텍스트와 그 environment URL을 확인한다.
+2. 사용자가 tenant를 말했으면 해당 컨텍스트를 `--context <이름>`으로 쓴다. 말하지 않았으면 현재 컨텍스트를 쓰고, 브리핑 첫 줄에 tenant URL을 밝힌다.
+3. 컨텍스트 이름만 믿지 말고 **URL을 확인**한다. 이름이 다른 tenant로 바뀌어 있던 적이 있다.
+4. 토큰이 만료됐다는 오류(`invalid_grant`, `User session is no longer active`)가 나오면 사용자에게 다시 로그인을 요청한다.
+   - `dtctl auth login --context <이름> --environment <URL>`을 실행하면 브라우저가 열린다.
+   - 로그인한 뒤에는 원래 쓰던 컨텍스트로 `dtctl config use-context <이전 이름>` 하여 되돌린다.
+
+## Step 2 — 브리핑할 날짜 정하기
+
+- 기본값은 **어제 KST**다(오늘 KST 날짜에서 하루 전, `YYYY-MM-DD`).
+- 사용자가 날짜를 말했으면 그 날짜를 쓴다(예: "11월 27일" → `2026-11-27`).
+- 오늘 날짜는 하루가 끝나지 않아 맞지 않는다고 안내하고, 어제를 제안한다.
+- 날짜만 넘긴다. KST 자정부터 자정까지의 UTC 범위, 지난주 같은 요일, 지난 7일은 workflow가 계산한다.
+
+## Step 3 — workflow 찾기
+
+```bash
+dtctl get workflows -o json --context <ctx>
+```
+
+- 제목에 `[Ops Navigator] Morning Briefing`이 들어간 workflow를 찾는다.
+- 목록의 각 항목에 `tasks`가 들어 있다. 템플릿 버전은 `tasks.time_window.input.script` 안의 `ops-navigator morning-briefing template vN`에서 확인한다.
+- **v4 이상만 실행한다.** v3 이하는 실행 params를 무시하고 workflow에 저장된 전달 방식(이메일 포함)대로 실행된다. 그러면 채팅에서 브리핑을 요청할 때마다 고객에게 메일이 나간다.
+- 여러 개면 다음 순서로 하나를 고른다.
+  1. 버전이 가장 높은 것
+  2. 그중 스케줄이 켜진 것(`trigger.schedule.isActive: true`), 곧 고객이 매일 받는 그 workflow
+  3. 그래도 여럿이면 아무거나 하나. 설정이 달라도 params가 날짜와 전달 방식을 정하므로 결과는 같다.
+
+없거나 v3 이하만 있으면 실행하지 말고 다음처럼 안내한 뒤 멈춘다.
+
+> 이 tenant에는 모닝 브리핑 workflow(v4 이상)가 없습니다. Ops Navigator 앱의 Automation 화면에서 "모닝 브리핑" 카드로 만들어 주세요(이전 버전이 있으면 "다시 만들기").
+
+workflow를 직접 만들지 않는다. API로 만든 workflow는 바로 Deploy되어 스케줄이 켜진다.
+
+## Step 4 — 노트북 전달로 실행
+
+```bash
+dtctl exec workflow <id> --context <ctx> \
+  --params date=<YYYY-MM-DD> --params delivery=notebook \
+  --wait --timeout 15m --show-results -o json
+```
+
+- `delivery=notebook`은 항상 넣는다. 그래야 고객에게 메일이 나가지 않는다.
+  - 사용자가 "메일로도 보내 줘"라고 명시적으로 요청했을 때만 `delivery=both`를 쓴다.
+  - 그때도 workflow에 저장된 수신자에게 메일이 간다고 먼저 확인받는다.
+- 영어 리포트를 원하면 `--params language=English`를 더한다.
+- 로그가 아주 많거나 적은 환경에서 사용자가 원할 때만 `--params logSampling=<1|10|100|1000>`을 쓴다. 기본값은 workflow 설정을 따르고, 보통 1/100이다.
+- 실행에는 보통 1~3분이 걸린다.
+- 실행 후 `time_window` 태스크의 결과에서 `delivery`가 `notebook`인지, `day`가 요청한 날짜인지 확인한다. 다르면 사용자에게 그대로 알린다.
+
+## Step 5 — 결과 읽기
+
+1. `publish_notebook` 태스크 결과의 `url`과 `notebookId`를 얻는다.
+2. `dtctl get notebook <notebookId> -o json --context <ctx>`으로 노트북을 읽는다.
+3. `content.sections[]`의 앞 네 개(markdown)를 가져온다.
+   1. 헤더(`# 📊 …`): 환경, 기준일, 기간, 비교 기준, 샘플링 표
+   2. `## 🧭 오늘의 판단`: 🔴 위험 / 🟡 주의 / 🟢 정상과 항목 수. 이 섹션에는 다음 두 부분이 있을 때만 들어 있다.
+      - `### ⚡ 특이 변동 요약`: 구분 / 내용 / 심각도 표. 🔴 위험, 🟠 평소와 다름, 🔵 평소대로.
+      - `### 🔗 신호가 모인 곳`
+   3. `## 🔢 한눈에 보기`: KPI 표(상태 이모지 포함)
+   4. `## 🛠️ 조치 권고`: 우선순위 / 대상 / 권고 조치 / 기대 효과 표. AI 요약을 받았으면 그 아래 `### 🤖 AI가 정리한 핵심 조치`가 이어진다.
+4. 그 뒤 섹션은 다섯 섹션의 본문과 DQL 셀이다. 각 섹션은 `> 💡 주목:` 한 줄로 시작한다.
+5. 영문 리포트(`language=English`)는 제목이 `Today's call`, `What stands out`, `At a glance`, `Recommended actions`이다.
+
+## Step 6 — 채팅 출력
+
+```
+## 📋 [날짜] 모닝 브리핑 · {tenant URL}
+
+{🧭 오늘의 판단 줄}
+
+### ⚡ 특이 변동 요약
+{노트북의 표 그대로. 없으면 생략}
+
+### 🔗 신호가 모인 곳
+{있을 때만, 노트북 그대로}
+
+### 🔢 한눈에 보기
+{KPI 표 그대로}
+
+### 🛠️ 조치 권고
+{노트북의 표 그대로. "확인할 항목이 없습니다"이면 그 한 줄만}
+
+📓 전체 리포트와 쿼리: {노트북 URL}
+```
+
+- 노트북의 문장과 숫자를 **그대로** 옮긴다. 숫자를 바꾸거나, 합치거나, 새로 추정하지 않는다.
+- 원인을 단정하지 않는다. 노트북에 없는 해석을 붙여야 한다면 "추정"이라고 밝힌다.
+- 다섯 섹션(Problem, 서비스와 로그, 인프라, 사용자, 특이 변동)의 표는 노트북에 있다. 채팅에는 요약만 쓰고 링크를 준다.
+- 마지막에 이렇게 안내한다.
+  > 특정 항목을 더 보려면 말씀해 주세요. 노트북의 쿼리 셀은 그날의 절대 시각으로 고정되어 있어 다시 실행해도 같은 숫자가 나옵니다.
+
+## 후속 질문
+
+사용자가 특정 항목을 더 파고들면:
+
+- 노트북의 해당 섹션 DQL 셀을 출발점으로 삼는다. 이 셀들은 절대 시각으로 고정되어 있다.
+- 쿼리를 바꿔 실행할 때는 workflow와 같은 원칙을 지킨다.
+  - 시간 범위는 절대 시각으로 쓴다.
+  - Problem은 `event.start`/`event.end`로 판단한다.
+  - 로그는 `samplingRatio`를 쓴다.
+  - 메시지는 숫자를 마스킹한 뒤 자른다.
+  - 이벤트는 `countDistinct(event.id)`로 센다.
+- 특정 Problem의 근본 원인은 dynatrace-problem-analysis 스킬로 넘긴다.
+
+## 에러 처리
+
+| 상황 | 대처 |
+|---|---|
+| 토큰 만료 | Step 1처럼 재로그인을 요청한다. 다른 방법으로 우회하지 않는다. |
+| workflow 없음 / v3 이하 | Step 3의 안내를 하고 멈춘다. 직접 쿼리해서 대신 브리핑하지 않는다. |
+| 실행 `ERROR` | 실패한 태스크 이름과 오류를 그대로 보여 준다. 쿼리 하나가 실패해도 그 섹션만 "가져오지 못했습니다"로 나오므로, 노트북이 만들어졌으면 링크는 준다. |
+| `--wait` 시간 초과 | 실행 ID를 알려 주고 `dtctl get wfe <실행 ID>`로 상태를 다시 확인한다. 다시 실행하면 노트북이 두 개 생기므로 바로 재실행하지 않는다. |
+| `publish_notebook` 건너뜀 | `time_window` 결과의 `delivery`가 `notebook`이 아니면 params가 적용되지 않은 것이다(v3 이하). 메일이 나갔을 수 있다고 사용자에게 알린다. |
+| 수집 없음 섹션 | 노트북에 "수집 없음"으로 나온다. 그대로 전한다(예: RUM이 없는 tenant). |
