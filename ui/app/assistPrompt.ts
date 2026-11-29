@@ -90,12 +90,20 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
  * The SRE agent's verdict, short enough for an Assist prompt: the paragraph after the Verdict heading,
  * markdown stripped, IPv4 addresses masked - Assist's PII blocking rejected a whole prompt over an
  * address before (see the notes) - and cut at 600 characters.
+ *
+ * Links go too, keeping their text: the stored report carries the page's entity links, and Assist
+ * rejected the prompt over one of them ("URL_PARAM_VALUE: 'performance'" - the services link's
+ * `?perspective=performance`, tenant B). A bare URL keeps its path but loses the query and fragment.
  */
 export const agentVerdict = (report: string): string => {
   const lines = report.split("\n").map((line) => line.trim());
   const heading = lines.findIndex((line) => /^#+\s*.*(판정|Verdict)/i.test(line) || /^\*\*(판정|Verdict)/i.test(line));
   const after = (heading >= 0 ? lines.slice(heading + 1) : lines).filter((line) => line && !/^(#|---|\|)/.test(line));
-  const verdict = (after[0] ?? "").replace(/\*\*/g, "").replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, "[IP]");
+  const verdict = (after[0] ?? "")
+    .replace(/\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)/g, "$1")
+    .replace(/https?:\/\/[^\s)>\]]+/g, (url) => url.replace(/[?#].*$/, ""))
+    .replace(/\*\*/g, "")
+    .replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, "[IP]");
   return verdict.length > 600 ? `${verdict.slice(0, 599)}…` : verdict;
 };
 

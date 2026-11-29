@@ -563,7 +563,10 @@ only opens inside the Dynatrace shell, so check it on a deployed build, not the 
 The prompt (`ui/app/assistPrompt.ts`) carries what the page knows: the problem window in UTC, the
 origin as the page reads it (root / self / concurrent events), and up to 10 affected entities **by
 id only**. Entity names are free text: "Netty on 0:0:0:0:0:0:0:0:*" made Assist reject the whole
-prompt under its PII blocking (IP_ADDRESS). Problem titles still go in; custom-alert titles can
+prompt under its PII blocking (IP_ADDRESS). URL query values are blocked as well: a follow-up prompt
+carrying the SRE agent's verdict with its entity link was rejected for "URL_PARAM_VALUE: 'performance'"
+(`?perspective=performance`, tenant B), so `agentVerdict` keeps link text and drops URLs' queries.
+Problem titles still go in; custom-alert titles can
 name hosts ("(ec2-…) Host Memory …") - not blocked so far, but the same kind of risk. With only the display id, Assist first searched the last 72 hours, found nothing and searched
 again. It asks for logs, metrics, traces and events from 30 minutes before the start to the end -
 bounded on purpose, since an unbounded "all relevant data" invites broad log scans - and for a
