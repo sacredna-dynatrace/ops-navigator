@@ -14,7 +14,9 @@
     "help": "dt-app help",
     "lint": "eslint .",
     "test:infra": "node scripts/infra-check.mjs",
-    "gen:infra-queries": "node scripts/gen-infra-queries.mjs"
+    "gen:infra-queries": "node scripts/gen-infra-queries.mjs",
+    "test:morning": "node scripts/morning-check.mjs",
+    "gen:morning-queries": "node scripts/gen-morning-queries.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

@@ -174,6 +174,10 @@ scripts/infra-check.mjs             # npm run test:infra - checks the infra temp
 infra-tests/                        # Synthetic sets and number-check cases (committed); fixtures/ holds tenant results (ignored)
 ui/app/automationWorkflows.ts       # Automation page: create intent, finding workflows this app made
 ui/app/githubIssueWorkflow.ts       # Problem → GitHub Issue template: SRE agent report + error logs filed as an issue, one per problem
+ui/app/morningBriefingWorkflow.ts   # Morning Briefing template: yesterday (KST) in five sections, daily schedule, notebook/email
+ui/app/morningBriefingQueries.ts    # Its DQL as generated JSON strings - do not edit; generated from morning-queries/*.dql
+morning-queries/*.dql               # The briefing's queries with {FROM} {TO} {PREV_FROM} {PREV_TO} {SAMPLING} (npm run gen:morning-queries)
+scripts/morning-check.mjs           # npm run test:morning [-- --live <ctx> --day YYYY-MM-DD] - renders saved tenant results (morning-tests/fixtures, ignored)
 ```
 
 ## ESLint Enforcement

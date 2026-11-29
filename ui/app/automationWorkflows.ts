@@ -25,6 +25,15 @@ import {
   summarizeGithubTasks,
   type GithubIssueInput,
 } from "./githubIssueWorkflow";
+import {
+  MB_MARKER_PATTERN,
+  MB_TEMPLATE_VERSION,
+  MB_WORKFLOW_SEARCH,
+  WINDOW_TASK,
+  morningBriefingWorkflow,
+  summarizeMorningWorkflow,
+  type MbInput,
+} from "./morningBriefingWorkflow";
 
 /**
  * The Automation page's workflows. Like the Analyze Problem ones (analyzeWorkflow.ts) the app cannot
@@ -41,6 +50,10 @@ export const createInfraWorkflowLink = (input: InfraOptimizationInput) =>
 /** The same, for the Problem → GitHub Issue workflow. */
 export const createGithubWorkflowLink = (input: GithubIssueInput) =>
   getIntentLink(githubIssueWorkflow(input), "dynatrace.automations", "create-workflow");
+
+/** The same, for the Morning Briefing workflow - its schedule time (KST) goes into the trigger. */
+export const createMorningWorkflowLink = (input: MbInput, time: string) =>
+  getIntentLink(morningBriefingWorkflow(input, time), "dynatrace.automations", "create-workflow");
 
 const base = () => getEnvironmentUrl().replace(/\/$/, "");
 /** A run in the Workflows app. */
@@ -158,6 +171,35 @@ export const findGithubWorkflows = async (): Promise<CreatedWorkflow[]> => {
       triggerType: full.triggerType,
       settings: summarizeGithubTasks(full.tasks as Record<string, { input?: unknown }> | undefined),
       lastRun: last ? await issueRunOf(last) : null,
+    });
+  }
+  return found.sort((a, b) => b.version - a.version);
+};
+
+/**
+ * The Morning Briefing workflows this app made, by the marker in time_window; newest template first.
+ * The last run's notebook comes from publish_notebook, as for the infrastructure workflow.
+ */
+export const findMorningWorkflows = async (): Promise<CreatedWorkflow[]> => {
+  const list = await workflowsClient.getWorkflows({ search: MB_WORKFLOW_SEARCH, limit: 50 });
+  const found: CreatedWorkflow[] = [];
+  for (const workflow of list.results) {
+    const full = await workflowsClient.getWorkflow({ id: workflow.id });
+    const script = (full.tasks?.[WINDOW_TASK]?.input as { script?: string } | undefined)?.script ?? "";
+    const match = MB_MARKER_PATTERN.exec(script);
+    if (!match) continue;
+    const version = Number(match[1]);
+    const last = full.lastExecution;
+    found.push({
+      id: full.id,
+      title: full.title,
+      version,
+      outdated: version < MB_TEMPLATE_VERSION,
+      isPrivate: full.isPrivate === true,
+      deployed: full.isDeployed === true,
+      triggerType: full.triggerType,
+      settings: summarizeMorningWorkflow(full.input, full.trigger),
+      lastRun: last ? await lastRunOf(last) : null,
     });
   }
   return found.sort((a, b) => b.version - a.version);

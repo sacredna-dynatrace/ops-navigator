@@ -1,0 +1,9 @@
+fetch events, from: "{FROM}", to: "{TO}"
+| filter contains(event.type, "DEPLOYMENT") or event.kind == "SDLC_EVENT"
+| summarize {
+    start = takeFirst(event.start),
+    name = takeFirst(event.name),
+    entity = takeFirst(coalesce(dt.entity.service.name, dt.entity.process_group.name, dt.entity.host.name, dt.entity.kubernetes_cluster.name))
+  }, by: { event.id, event.type }
+| sort start desc
+| limit 50

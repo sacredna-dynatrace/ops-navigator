@@ -1,0 +1,8 @@
+fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {SAMPLING}
+| filter status == "ERROR"
+| fieldsAdd source = coalesce(k8s.workload.name, entityName(dt.entity.process_group), log.source),
+    message = replacePattern(substring(content, from: 0, to: 140), "DIGIT+", "#")
+| summarize { count = count(), host = takeAny(host.name) }, by: { source, message }
+| sort count desc
+| limit 20
+| fieldsAdd sampling = {SAMPLING}

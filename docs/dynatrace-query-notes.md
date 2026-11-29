@@ -265,6 +265,16 @@ enough. An alert raised against an OS service names the custom device, not the h
 `dt.davis.events` carries `dt.entity.host` alongside `affected_entity_ids`, and the union of the two
 is what matches the host rows in the Infrastructure app.
 
+### A problem's state at a past moment comes from its start and end, not its records
+
+For "open at midnight yesterday" the record history does not help: on tenant A, diw85600 and
+tenant B (2026-11-29) each problem had **one** record, its latest state, written after the fact -
+P-26111188 closed at 19:07Z with its only record at 19:09Z. `fetch dt.davis.problems, to: <T>`
+still returned it for a window ending at 15:00Z (the window is matched against the problem's
+lifetime, not the record time), with `event.status == "CLOSED"` - today's state. Filtering records to
+`timestamp <= T` dropped it altogether. What works: take the latest record per `display_id` and judge
+from `event.start < T` and `isNull(event.end) or event.end > T` (morning-queries/problems.dql).
+
 Also filter to `event.status == "ACTIVE"` — a problem that opened and closed inside the window is
 history, not current impact.
 

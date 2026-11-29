@@ -41,3 +41,4 @@ Thumbs.db
 
 # Infra check: saved query results are tenant data
 /infra-tests/fixtures/
+/morning-tests/fixtures/

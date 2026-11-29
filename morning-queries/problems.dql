@@ -1,0 +1,19 @@
+fetch dt.davis.problems, from: toTimestamp("{FROM}") - 30d, to: "{TO}"
+| filter dt.davis.is_duplicate == false
+| sort timestamp asc
+| summarize {
+    start = takeLast(event.start),
+    end = takeLast(event.end),
+    category = takeLast(event.category),
+    title = takeLast(event.name),
+    root_cause = takeLast(root_cause_entity_name),
+    affected_entities = takeLast(arraySize(affected_entity_ids)),
+    affected_users = takeLast(affected_users_count),
+    event_id = takeLast(event.id)
+  }, by: { display_id }
+| filter start < toTimestamp("{TO}") and (isNull(end) or end >= toTimestamp("{FROM}"))
+| fieldsAdd open_at_end = isNull(end) or end > toTimestamp("{TO}"),
+    opened_in_window = start >= toTimestamp("{FROM}")
+| fieldsAdd duration_minutes = round(toDouble(if(open_at_end, toTimestamp("{TO}"), else: end) - start) / 60000000000.0, decimals: 0)
+| sort start desc
+| limit 500

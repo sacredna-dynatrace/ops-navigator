@@ -1,0 +1,12 @@
+timeseries {
+    requests = sum(dt.frontend.request.count, default: 0, scalar: true),
+    duration = avg(dt.frontend.request.duration, scalar: true),
+    users = countDistinct(dt.frontend.user.active.estimated_count, scalar: true)
+  }, by: { dt.rum.application.entity }, from: "{FROM}", to: "{TO}"
+| filter isNotNull(dt.rum.application.entity) and requests > 0
+| lookup [
+    timeseries errors = sum(dt.frontend.error.count, default: 0, scalar: true), by: { dt.rum.application.entity }, from: "{FROM}", to: "{TO}"
+  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { errors }
+| fields application = entityName(dt.rum.application.entity, type: "dt.entity.application"), application_id = dt.rum.application.entity, requests, errors, users, duration_ms = round(duration, decimals: 0)
+| sort requests desc
+| limit 50

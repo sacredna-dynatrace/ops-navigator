@@ -1,0 +1,3 @@
+fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {SAMPLING}
+| summarize { total = count(), error = countIf(status == "ERROR"), warn = countIf(status == "WARN") }
+| fieldsAdd sampling = {SAMPLING}

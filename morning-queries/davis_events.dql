@@ -1,0 +1,5 @@
+fetch dt.davis.events, from: "{FROM}", to: "{TO}"
+| filter event.type != "PROBLEM_UPDATE"
+| summarize events = countDistinct(event.id), by: { event.type }
+| sort events desc
+| limit 30

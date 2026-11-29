@@ -4,7 +4,18 @@ import { Chip } from "@dynatrace/strato-components/content";
 import { Checkbox, FieldSet, FormField, Label, TextInput, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { ExternalLinkIcon } from "@dynatrace/strato-icons";
 import { workflowLink } from "../analyzeWorkflow";
-import { INFRA_WORKFLOW_PERMISSIONS, checkInfraData, createGithubWorkflowLink, createInfraWorkflowLink, executionLink, findGithubWorkflows, findInfraWorkflows, type CreatedWorkflow, type InfraDataAvailability, type LastRun } from "../automationWorkflows";
+import { INFRA_WORKFLOW_PERMISSIONS, checkInfraData, createGithubWorkflowLink, createInfraWorkflowLink, createMorningWorkflowLink, executionLink, findGithubWorkflows, findInfraWorkflows, findMorningWorkflows, type CreatedWorkflow, type InfraDataAvailability, type LastRun } from "../automationWorkflows";
+import {
+  DEFAULT_MB_INPUT,
+  DEFAULT_MB_TIME,
+  LOG_SAMPLINGS,
+  MB_TEMPLATE_VERSION,
+  MB_WORKFLOW_PERMISSIONS,
+  MB_WORKFLOW_TITLE,
+  TIME_PATTERN,
+  type MbDelivery,
+  type MbLanguage,
+} from "../morningBriefingWorkflow";
 import {
   DEFAULT_GITHUB_INPUT,
   GITHUB_TEMPLATE_VERSION,
@@ -296,6 +307,167 @@ const InfraOptimizationCard = () => {
   );
 };
 
+const MORNING_NOTES: RowNotes = {
+  outdated: (version) => <>이전 템플릿(v{version})입니다. v{MB_TEMPLATE_VERSION}를 만든 뒤 이 workflow는 Workflows 앱에서 끄거나 지우세요. 둘 다 켜 두면 브리핑이 두 번 옵니다.</>,
+  draft: <>Draft 상태입니다. Run으로 시험할 수 있지만, 정한 시각에 매일 실행하려면 Workflows 앱에서 <b>Deploy</b>하세요.</>,
+};
+
+const SAMPLING_LABELS: Record<number, string> = { 1: "전체", 10: "1/10", 100: "1/100", 1000: "1/1000" };
+
+/**
+ * Morning Briefing: yesterday (KST) in five sections every day at the time the customer picks, as a
+ * notebook and/or an email. The time goes into the schedule trigger; everything else into the input.
+ */
+const MorningBriefingCard = () => {
+  const { found, reload } = useCreatedWorkflows(findMorningWorkflows);
+  const [time, setTime] = useState(DEFAULT_MB_TIME);
+  const [byEmail, setByEmail] = useState(DEFAULT_MB_INPUT.delivery !== "notebook");
+  const [byNotebook, setByNotebook] = useState(DEFAULT_MB_INPUT.delivery !== "email");
+  const delivery: MbDelivery | null = byEmail && byNotebook ? "both" : byEmail ? "email" : byNotebook ? "notebook" : null;
+  const [language, setLanguage] = useState<MbLanguage>(DEFAULT_MB_INPUT.language);
+  const [sampling, setSampling] = useState<number>(DEFAULT_MB_INPUT.logSampling);
+  const [to, setTo] = useState("");
+  const [cc, setCc] = useState("");
+  const [bcc, setBcc] = useState("");
+
+  const workflows = found.kind === "ready" ? found.workflows : [];
+  const hasCurrent = workflows.some((workflow) => !workflow.outdated);
+  const recipients = useMemo(() => ({ to: parseRecipients(to), cc: parseRecipients(cc), bcc: parseRecipients(bcc) }), [to, cc, bcc]);
+  const invalid = [...recipients.to, ...recipients.cc, ...recipients.bcc].filter((address) => !isEmailAddress(address));
+  const problems = [
+    !TIME_PATTERN.test(time.trim()) && "실행 시각을 HH:MM 형식(예: 08:00)으로 입력하세요.",
+    delivery === null && "결과 전달 방식을 하나 이상 고르세요.",
+    byEmail && recipients.to.length === 0 && "받는 사람(To)을 한 명 이상 입력하세요.",
+    byEmail && invalid.length > 0 && `이메일 주소 형식이 아닙니다: ${invalid.join(", ")}`,
+  ].filter((problem): problem is string => typeof problem === "string");
+
+  const createLink = useMemo(
+    () => createMorningWorkflowLink(
+      { delivery: delivery ?? "notebook", language, emails: byEmail ? recipients : { to: [], cc: [], bcc: [] }, date: "", logSampling: sampling },
+      TIME_PATTERN.test(time.trim()) ? time.trim() : DEFAULT_MB_TIME,
+    ),
+    [delivery, language, byEmail, recipients, sampling, time],
+  );
+
+  const form = (
+    <>
+      <div className="automation-form">
+        <FormField>
+          <Label>실행 시각 (KST, 매일)</Label>
+          <TextInput value={time} onChange={setTime} placeholder="08:00" />
+        </FormField>
+        <p className="automation-note">매일 이 시각에 <b>어제(KST 00:00~24:00)</b>를 브리핑합니다. 시각은 나중에 Workflows 앱의 트리거에서 바꿀 수 있습니다.</p>
+
+        <FieldSet>
+          <FieldSet.Legend>결과 전달 (하나 이상)</FieldSet.Legend>
+          <div className="automation-scope">
+            <div>
+              <Checkbox id="morning-delivery-email" name="morning-delivery-email" value={byEmail} onChange={(checked: boolean) => setByEmail(checked)}>이메일</Checkbox>
+              <span className="automation-note">다섯 섹션과 핵심 조치를 담은 메일 한 통. 제목 앞에 tenant ID가 붙습니다.</span>
+            </div>
+            <div>
+              <Checkbox id="morning-delivery-notebook" name="morning-delivery-notebook" value={byNotebook} onChange={(checked: boolean) => setByNotebook(checked)}>노트북 생성</Checkbox>
+              <span className="automation-note">같은 내용과, 그날의 절대 시각으로 고정된 쿼리를 담은 노트북 하나.</span>
+            </div>
+          </div>
+          {byEmail && byNotebook && <p className="automation-note">둘 다 고르면 노트북을 먼저 만들고, 메일 맨 위에 그 노트북 링크를 넣습니다.</p>}
+        </FieldSet>
+
+        {byEmail && (
+          <div className="automation-emails">
+            <FormField>
+              <Label>받는 사람 (To)</Label>
+              <TextInput value={to} onChange={setTo} placeholder="ops@example.com, sre@example.com" />
+            </FormField>
+            <FormField>
+              <Label>참조 (CC)</Label>
+              <TextInput value={cc} onChange={setCc} />
+            </FormField>
+            <FormField>
+              <Label>숨은 참조 (BCC)</Label>
+              <TextInput value={bcc} onChange={setBcc} />
+            </FormField>
+            <p className="automation-note">여러 명은 쉼표로 구분합니다.</p>
+          </div>
+        )}
+
+        <FormField>
+          <Label>로그 샘플링</Label>
+          <ToggleButtonGroup value={String(sampling)} onChange={(value: string) => setSampling(Number(value) || 100)}>
+            {LOG_SAMPLINGS.map((value) => <ToggleButtonGroup.Item key={value} value={String(value)}>{SAMPLING_LABELS[value]}</ToggleButtonGroup.Item>)}
+          </ToggleButtonGroup>
+        </FormField>
+        <p className="automation-note">
+          로그 두 쿼리는 하루치 로그를 읽습니다. 로그가 많은 환경은 비용이 큽니다(한 환경은 하루 126GB, 1/100이면 1.3GB).
+          1/100에서도 건수 추정치는 전수와 1% 안쪽으로 맞았습니다. 로그가 적으면 <b>전체</b>를 고르세요.
+        </p>
+
+        <FormField>
+          <Label>리포트 언어</Label>
+          <ToggleButtonGroup value={language} onChange={(value: string) => setLanguage(value === "English" ? "English" : "Korean")}>
+            <ToggleButtonGroup.Item value="Korean">한국어</ToggleButtonGroup.Item>
+            <ToggleButtonGroup.Item value="English">English</ToggleButtonGroup.Item>
+          </ToggleButtonGroup>
+        </FormField>
+      </div>
+
+      {problems.length > 0 && <ul className="automation-problems">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
+
+      <div className="automation-actions">
+        {problems.length > 0
+          ? <Button variant={hasCurrent ? "default" : "emphasized"} color="primary" disabled>{hasCurrent ? "하나 더 만들기" : "워크플로 만들기"}</Button>
+          : <Button as="a" href={createLink} target="_blank" rel="noopener noreferrer" variant={hasCurrent ? "default" : "emphasized"} color="primary">
+              {hasCurrent ? "하나 더 만들기" : workflows.length > 0 ? `v${MB_TEMPLATE_VERSION}로 다시 만들기` : "워크플로 만들기"}
+              <Button.Suffix><ExternalLinkIcon /></Button.Suffix>
+            </Button>}
+        <span className="automation-note">Workflows 앱이 새 탭에서 열립니다. 저장한 뒤 <b>Deploy</b>해야 매일 실행됩니다.</span>
+      </div>
+    </>
+  );
+
+  return (
+    <article className="automation-card">
+      <header className="automation-card-header">
+        <div>
+          <h2>{MB_WORKFLOW_TITLE}</h2>
+          <p className="automation-note">
+            매일 정한 시각에 어제 하루(KST)를 Problem, 서비스와 로그, 인프라, 사용자, 특이 변동 다섯 섹션으로 정리하고, Dynatrace 생성형 AI가 핵심 조치를 고릅니다.
+            문장과 표는 쿼리 결과와 고정 기준으로 만들고, 변화는 지난주 같은 요일과 비교합니다. 노트북과 이메일로 받습니다.
+          </p>
+        </div>
+        <span className="automation-card-status"><StatusChip found={found} /></span>
+      </header>
+
+      <section className={`automation-banner automation-banner-${hasCurrent ? "ok" : workflows.length > 0 ? "old" : "none"}`}>
+        {found.kind === "loading" && <span>이 환경에 만들어져 있는지 확인하는 중…</span>}
+        {found.kind === "unknown" && <span>workflow 목록을 읽지 못했습니다 ({found.message}). 만들기는 그대로 쓸 수 있습니다.</span>}
+        {found.kind === "ready" && workflows.length === 0 && <span>아직 이 환경에 만들어지지 않았습니다. 아래에서 시각과 전달 방식을 정하고 만드세요.</span>}
+        {hasCurrent && <strong className="automation-banner-title">✓ 이 환경에 만들어져 있습니다</strong>}
+        {workflows.map((workflow) => <CreatedRow key={workflow.id} workflow={workflow} notes={MORNING_NOTES} />)}
+        <div className="automation-banner-footer">
+          <Button size="condensed" onClick={reload}>새로 고침</Button>
+        </div>
+      </section>
+
+      {hasCurrent
+        ? <details className="automation-more"><summary>다른 설정으로 하나 더 만들기</summary>{form}</details>
+        : form}
+
+      <details className="automation-details">
+        <summary>만든 뒤 할 일과 판단 기준</summary>
+        <ol>
+          <li>저장한 workflow는 <b>Draft</b>입니다. <b>Run</b>으로 한 번 시험한 뒤 <b>Deploy</b>하세요. Draft로는 스케줄이 동작하지 않습니다.</li>
+          <li>지난 날짜를 다시 보려면 Run할 때 Input의 <code>date</code>에 <code>2026-11-28</code>처럼 KST 날짜를 넣으세요. 비워 두면 어제입니다. 쿼리가 절대 시각으로 고정되어 있어 다시 실행해도 같은 숫자가 나옵니다.</li>
+          <li>판단 기준: 호스트 평균 CPU 30% 미만 정상, 30~70% 주의, 70% 초과 위험 · ERROR 로그 비율 0.1% 초과 주목(50% 넘으면 로그 레벨 설정 점검) · 프로세스 크래시 1건 이상 즉시 조사 · 같은 프로세스 재시작 10회 이상 구조적 문제 의심 · 7일 이상 열린 Problem 심각도 높음 · 요청·비즈니스 이벤트가 지난주 같은 요일보다 50% 이상 변하면 특이 변동.</li>
+          <li>반복 오류는 원인을 단정하지 않습니다. 코드 버그일 수도, 인증서·설정·외부 연동 문제일 수도 있습니다.</li>
+          <li>전달 방식·언어·수신자·로그 샘플링은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>logSampling</code>)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
+          <li>Authorization settings를 맞춤 선택으로 제한했다면 다음 권한을 허용하세요: <code>{MB_WORKFLOW_PERMISSIONS.join(", ")}</code>.</li>
+        </ol>
+      </details>
+    </article>
+  );
+};
+
 /**
  * Problem → GitHub Issue: the repository the issues go to, their labels and the report language. The
  * GitHub connection is picked in the Workflows editor - the app cannot list connections.
@@ -420,6 +592,7 @@ export const Automation = () => (
     <div className="automation-list">
       <InfraOptimizationCard />
       <GithubIssueCard />
+      <MorningBriefingCard />
     </div>
   </main>
 );

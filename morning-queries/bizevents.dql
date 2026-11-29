@@ -1,0 +1,9 @@
+fetch bizevents, from: "{FROM}", to: "{TO}"
+| fieldsAdd day = "current"
+| append [
+    fetch bizevents, from: "{PREV_FROM}", to: "{PREV_TO}"
+    | fieldsAdd day = "previous"
+  ]
+| summarize { current = countIf(day == "current"), previous = countIf(day == "previous") }, by: { event.provider, event.type }
+| sort current desc
+| limit 30

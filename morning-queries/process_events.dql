@@ -1,0 +1,9 @@
+fetch dt.davis.events, from: "{FROM}", to: "{TO}"
+| filter event.type == "PROCESS_RESTART" or event.type == "PGI_CRASHED_INFO"
+| summarize {
+    events = countDistinct(event.id),
+    process = takeLast(dt.entity.process_group_instance.name),
+    host = takeLast(dt.entity.host.name)
+  }, by: { event.type, dt.entity.process_group_instance }
+| sort events desc
+| limit 50
