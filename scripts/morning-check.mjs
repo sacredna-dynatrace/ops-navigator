@@ -112,7 +112,7 @@ for (const set of sets) {
   }
   for (const language of ["Korean", "English"]) {
     const briefing = report.buildBriefing(byName, window, language, "https://example.apps.dynatrace.com");
-    const text = [briefing.top, briefing.kpi, "## Candidates", briefing.candidates.map((line, index) => index + 1 + ". " + line).join("\n"), ...briefing.sections.map((section) => section.title + "\n\n" + section.body)].join("\n\n");
+    const text = [briefing.top, briefing.kpi, briefing.actions, "## Candidates", briefing.candidates.map((line, index) => index + 1 + ". " + line).join("\n"), ...briefing.sections.map((section) => section.title + "\n\n" + section.body)].join("\n\n");
     writeFileSync(join(work, `${set}-${language}.md`), text);
     // Browser error messages quote "undefined" themselves ("Cannot read properties of undefined").
     const scrubbed = text.replace(/`[^`\n]*`/g, "").replace(/\b(of|is|be) undefined\b/g, "");

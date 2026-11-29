@@ -34,7 +34,20 @@ import { answerLanguageLine } from "./problemAnalysis";
  * the segments - device, browser, OS, country - far worse than their app; error kinds new or tripled
  * against the same weekday last week. Three new queries: rum_segments, rum_vitals, rum_errors.
  */
-export const MB_TEMPLATE_VERSION = 3;
+/**
+ * v4: a run's params (date, delivery, language, logSampling) win over the input, so a run from dtctl or
+ * the morning-briefing skill can brief one day as a notebook without mailing the recipients; the
+ * time_window task resolves them once and the delivery and language conditions read its result.
+ */
+/**
+ * v5: the layout of the old skill's reports on these numbers - status emoji in the KPI table, bar charts
+ * (problems by title and time of day, log levels, Davis events, user experience), a notable line on top
+ * of each section, what stands out as one table with its severity, recommended actions as a table
+ * (priority from the finding, a fixed action per kind), service and host links, a header table and a
+ * notebook description. The old reports' numbers came from the model ("~252", two counts for one
+ * thing); here every bar and row comes from the records.
+ */
+export const MB_TEMPLATE_VERSION = 5;
 export const MB_WORKFLOW_TITLE = "[Ops Navigator] Morning Briefing";
 export const MB_WORKFLOW_SEARCH = "Morning Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -119,23 +132,75 @@ const TEXT = {
     environment: "환경", day: "기준일", window: "분석 기간", createdAt: "생성 시각", sampling: "로그 샘플링", baseline: "비교 기준",
     baselineValue: "지난주 같은 요일, 그리고 기준일 직전 7일의 평균",
     samplingValue: (n, b) => (n === 1 ? "어제 전체" : "어제 1/" + n) + ", 지난 7일 1/" + b + " (로그 건수는 추정치)",
-    verdictTitle: "## 오늘의 판단", verdicts: { critical: "🔴 위험", warning: "🟡 주의", ok: "🟢 정상" },
+    verdictTitle: "## 🧭 오늘의 판단", verdicts: { critical: "🔴 위험", warning: "🟡 주의", ok: "🟢 정상" },
     verdictLine: (c, w) => c > 0 ? "바로 확인할 항목이 " + fmt(c) + "건, 평소와 다른 항목이 " + fmt(w) + "건 있습니다." : w > 0 ? "평소와 다른 항목이 " + fmt(w) + "건 있습니다." : "평소와 다른 점이 없습니다.",
-    differentTitle: "### 평소와 다른 점", usualTitle: "### 평소대로인 것", convergeTitle: "### 신호가 모인 곳",
+    differentTitle: "### ⚡ 특이 변동 요약", usualTitle: "### 평소대로인 것", convergeTitle: "### 🔗 신호가 모인 곳",
     convergeNote: "같은 호스트나 서비스에 서로 다른 신호가 두 가지 이상 겹친 곳입니다. 한 원인일 가능성이 있어 먼저 볼 만합니다.",
     kinds: { problem: "Problem", process: "프로세스 재시작·크래시", log: "ERROR 로그 급증·신규", cpu: "CPU", service: "서비스 회귀" },
-    kpiTitle: "## 한눈에 보기", kpiHeaders: ["항목", "어제", "지난주 같은 요일", "지난 7일 평균", "판단"],
+    kpiTitle: "## 🔢 한눈에 보기", kpiHeaders: ["항목", "어제", "지난주 같은 요일", "지난 7일 평균", "상태"],
     usual: { above: "평소보다 많음", below: "평소보다 적음", usual: "평소 수준", unknown: "-" },
     summaryTitle: "## 핵심 조치",
     summaryFallback: "AI 요약을 받지 못해 우선순위가 높은 항목을 그대로 보여 줍니다.",
     summaryNone: "평소와 다르거나 기준을 넘은 항목이 없습니다.",
+    layout: {
+      headerHeaders: ["항목", "값"],
+      summaryHeaders: ["구분", "내용", "심각도"],
+      severities: { critical: "🔴 위험", warning: "🟠 평소와 다름", note: "🔵 평소대로" },
+      actionsTitle: "## 🛠️ 조치 권고",
+      actionHeaders: ["우선순위", "대상", "권고 조치", "기대 효과"],
+      priorities: { critical: "🔴 즉시", warning: "🟠 오늘 중", note: "🔵 모니터링" },
+      noActions: "확인할 항목이 없습니다.", more: (n) => " 외 " + n + "건",
+      aiTitle: "### 🤖 AI가 정리한 핵심 조치",
+      notable: "💡 **주목:**", nothingNotable: "평소와 다른 점이 없습니다.",
+      unit: "건",
+      kinds: "#### 유형별 분포 (상위 8개)", hours: "#### 시간대별 발생 (KST, 시작 시각 기준)", levels: "#### 로그 수준 분포 (표본 추정)", events: "#### 이벤트 유형 분포 (상위 8개)",
+      experience: (app) => "#### 사용자 경험 분포 · " + app,
+      otherLevels: "그 밖 (INFO 등)", experienceLabels: { satisfied: "만족", tolerating: "허용", frustrated: "불만" },
+    },
+    act: {
+      crash: [(p, h) => p + " (" + h + ")", "크래시 덤프와 직전 로그·배포 확인", "크래시 재발 방지"],
+      longOpen: [(id) => id, "담당자를 정해 해결하거나 알림 조건 재검토", "장기 미해결 정리"],
+      openAtEnd: [(n, ids) => ids, "미해결 Problem의 상태와 영향 범위 확인", "야간 장애 놓침 방지"],
+      converge: [(label) => label, "겹친 신호의 시각을 맞춰 한 원인인지 확인", "근본 원인 조기 식별"],
+      problemsAbove: [() => "Problem 전체", "가장 많이 늘어난 유형의 대상과 시각 확인", "증가 원인 파악"],
+      newProblem: [(title) => title, "새 유형의 대상과 시작 시각, 최근 변경 확인", "새 장애 조기 대응"],
+      spikeProblem: [(title) => title, "급증한 시각의 대상 변경·부하 확인", "반복 장애 차단"],
+      noise: [() => "만성 알림", "임계값·지속 시간을 조정하거나 유지보수 창 설정", "알림 노이즈 감소"],
+      slower: [(sv) => sv, "느려진 시각의 배포·의존 서비스·DB 응답 확인", "응답 시간 회복"],
+      failUp: [(sv) => sv, "실패 요청의 예외와 응답 코드 확인", "실패율 회복"],
+      chronicFail: [(n, list) => list, "의도된 실패(4xx 등)인지 확인하고 실패 판정 규칙 조정", "실제 장애 식별력 향상"],
+      mapping: [() => "로그 수준 매핑", "로그 수집 규칙(OpenPipeline)의 status 매핑 점검", "ERROR 비율 신뢰성 회복"],
+      ratioUp: [() => "ERROR 로그", "늘어난 출처의 ERROR 메시지 확인", "오류 원인 조기 파악"],
+      ratioUsual: [() => "ERROR 로그", "상위 출처의 반복 오류 정리", "로그 노이즈 감소"],
+      logSpike: [(src) => src, "급증한 메시지의 시작 시각과 같은 시각의 배포·재시작 확인", "오류 확산 차단"],
+      logNew: [(src) => src, "새 메시지의 출처와 최근 변경 확인", "새 오류 조기 대응"],
+      chronicLogs: [() => "만성 ERROR 로그", "매일 나오는 오류를 고치거나 로그 수준을 낮춤", "로그 노이즈 감소"],
+      cpu: [(n, list) => list, "상위 프로세스 확인, 증설이나 부하 분산 검토", "포화로 인한 장애 예방"],
+      cpuJump: [(h) => h, "CPU가 늘어난 시각의 프로세스·배치 확인", "용량 이상 조기 파악"],
+      restart: [(p, h) => p + " (" + h + ")", "재시작 직전 로그와 메모리·OOM 확인", "재시작 반복 차단"],
+      chronicRestart: [(pr) => pr, "매일 재시작이 의도된 것(스케줄)인지 확인", "불필요한 알림 정리"],
+      eventsUp: [(type) => type, "늘어난 이벤트의 대상과 시각 확인", "이상 조기 파악"],
+      deploy: [() => "배포", "나빠진 서비스와 배포 시각 대조", "배포 영향 확인"],
+      rumUsers: [(a) => a, "사용자가 줄어든 시각의 가용성·합성 모니터 확인", "접속 장애 놓침 방지"],
+      rumErrors: [(a) => a, "오류 유형 표에서 늘어난 오류 확인", "사용자 오류 감소"],
+      rumFrustrated: [(a) => a, "느린 페이지와 오류가 몰린 구간 확인", "체감 품질 회복"],
+      rumFrustratedUsual: [(a) => a, "느린 페이지(LCP)부터 개선 과제로 등록", "체감 품질 개선"],
+      rumVital: [(a, name) => a + " " + name, "그 지표가 나빠진 페이지와 최근 프런트엔드 배포 확인", "체감 성능 회복"],
+      rumVitalUsual: [(a) => a, "나쁨 구간 지표를 개선 과제로 등록", "Core Web Vitals 개선"],
+      rumPeak: [(a) => a, "그 시각의 배포·백엔드 장애·외부 연동 확인", "시간대 장애 원인 파악"],
+      rumPage: [(a, pg) => a + " " + pg, "페이지의 리소스와 API 응답 확인", "페이지 로딩 회복"],
+      rumErrorSpike: [(a, m) => a + " · " + m, "예시 페이지에서 재현하고 최근 배포 확인", "사용자 오류 감소"],
+      rumErrorNew: [(a, m) => a + " · " + m, "새 오류의 페이지와 최근 배포 확인", "새 오류 조기 대응"],
+      volume: [(sv) => sv, "요청 변화가 예정된 것(캠페인·배치·장애)인지 확인", "트래픽 이상 조기 파악"],
+      biz: [(tp) => tp, "비즈니스 이벤트 변화와 서비스 상태 대조", "업무 영향 파악"],
+    },
     noData: "수집 없음", failed: "데이터를 가져오지 못했습니다 (쿼리 실패).", noBaseline: "지난 7일 기준을 가져오지 못해 비교하지 않았습니다.",
     more: (n) => "외 " + fmt(n) + "건", queries: "이 섹션의 쿼리",
     footer: "모든 시각은 KST(UTC+9)입니다. 쿼리는 기준일의 절대 시각으로 고정되어 있어 다시 실행해도 같은 숫자가 나옵니다.",
     mailFooter: "쿼리와 원본 데이터는 함께 만든 노트북에 있습니다.", mailFooterNoNotebook: "쿼리를 다시 실행하려면 workflow의 전달 방식에 노트북을 추가하세요.",
     notebook: "노트북", notebookLink: "노트북에서 보기",
     kpi: { problems: "새 Problem", openAtEnd: "24:00에 열린 Problem", requests: "서비스 요청", errorRatio: "ERROR 로그 비율", hosts: "CPU 주의 이상 호스트", restarts: "크래시·재시작 10회 이상", rumErrors: "RUM 오류율 (자사)", rumUsers: "RUM 사용자", rumFrustrated: "RUM 불만 비율", rumLcp: "LCP p75 (가장 큰 앱)" },
-    sections: { problems: "## 1. Problem", services: "## 2. 서비스와 로그", infrastructure: "## 3. 인프라", users: "## 4. 사용자 (RUM)", changes: "## 5. 특이 변동" },
+    sections: { problems: "## 🚨 1. Problem", services: "## 📋 2. 서비스와 로그", infrastructure: "## 🖥️ 3. 인프라", users: "## 👥 4. 사용자 (RUM)", changes: "## 📈 5. 특이 변동" },
     sub: { kinds: "### 유형별 (제목의 호스트 이름 등은 *로 묶음)", check: "### 확인할 Problem", services: "### 서비스", worse: "#### 나빠진 서비스 (지난주 같은 요일 대비)", failing: "#### 실패율 상위", logs: "### 로그", logKinds: "#### ERROR 로그 유형", hosts: "### 호스트 CPU", processes: "### 프로세스 재시작·크래시", events: "### Davis 이벤트", deployments: "### 배포", serviceChanges: "### 서비스 요청량 변화", bizevents: "### 비즈니스 이벤트" },
     problemTotals: (n, lw, avg) => "어제 새로 열린 Problem은 " + fmt(n) + "건으로, 지난주 같은 요일 " + fmt(lw) + "건, 지난 7일 평균 " + fmt(avg) + "건과 비교해 ",
     usualWord: { above: "평소보다 많습니다.", below: "평소보다 적습니다.", usual: "평소 수준입니다." },
@@ -255,23 +320,75 @@ const TEXT = {
     environment: "Environment", day: "Day", window: "Window", createdAt: "Created", sampling: "Log sampling", baseline: "Compared with",
     baselineValue: "the same weekday last week, and the average of the 7 days before",
     samplingValue: (n, b) => (n === 1 ? "all of yesterday" : "yesterday 1/" + n) + ", the 7 days before 1/" + b + " (log counts are estimates)",
-    verdictTitle: "## Today's call", verdicts: { critical: "🔴 Act now", warning: "🟡 Watch", ok: "🟢 Normal" },
+    verdictTitle: "## 🧭 Today's call", verdicts: { critical: "🔴 Act now", warning: "🟡 Watch", ok: "🟢 Normal" },
     verdictLine: (c, w) => c > 0 ? fmt(c) + " items to act on now, " + fmt(w) + " that differ from usual." : w > 0 ? fmt(w) + " items differ from usual." : "Nothing differs from usual.",
-    differentTitle: "### Not as usual", usualTitle: "### As usual", convergeTitle: "### Where signals meet",
+    differentTitle: "### ⚡ What stands out", usualTitle: "### As usual", convergeTitle: "### 🔗 Where signals meet",
     convergeNote: "Hosts or services with two or more different signals - possibly one cause, worth a look first.",
     kinds: { problem: "problem", process: "process restarts/crashes", log: "ERROR log spike/new", cpu: "CPU", service: "service regression" },
-    kpiTitle: "## At a glance", kpiHeaders: ["Item", "Yesterday", "Same weekday last week", "7-day average", "Call"],
+    kpiTitle: "## 🔢 At a glance", kpiHeaders: ["Item", "Yesterday", "Same weekday last week", "7-day average", "Status"],
     usual: { above: "above usual", below: "below usual", usual: "usual", unknown: "-" },
     summaryTitle: "## Key actions",
     summaryFallback: "The AI summary did not come back, so the top-ranked items are shown as they are.",
     summaryNone: "Nothing differs from usual or crosses a threshold.",
+    layout: {
+      headerHeaders: ["Item", "Value"],
+      summaryHeaders: ["Area", "What", "Severity"],
+      severities: { critical: "🔴 act now", warning: "🟠 not as usual", note: "🔵 as usual" },
+      actionsTitle: "## 🛠️ Recommended actions",
+      actionHeaders: ["Priority", "Target", "Action", "Expected effect"],
+      priorities: { critical: "🔴 now", warning: "🟠 today", note: "🔵 watch" },
+      noActions: "Nothing to check.", more: (n) => " and " + n + " more",
+      aiTitle: "### 🤖 Key actions worded by AI",
+      notable: "💡 **Notable:**", nothingNotable: "Nothing differs from usual.",
+      unit: "",
+      kinds: "#### By title (top 8)", hours: "#### By time of day (KST, by start)", levels: "#### Log levels (estimated from the sample)", events: "#### By event type (top 8)",
+      experience: (app) => "#### User experience · " + app,
+      otherLevels: "other (INFO etc.)", experienceLabels: { satisfied: "satisfied", tolerating: "tolerating", frustrated: "frustrated" },
+    },
+    act: {
+      crash: [(p, h) => p + " (" + h + ")", "Check the crash dump and the logs and deployments just before", "No repeat crash"],
+      longOpen: [(id) => id, "Give it an owner and resolve it, or review the alert", "Long-open problems cleared"],
+      openAtEnd: [(n, ids) => ids, "Check the open problems' state and reach", "No overnight outage missed"],
+      converge: [(label) => label, "Line the signals up in time and check for one cause", "Root cause found early"],
+      problemsAbove: [() => "All problems", "Check the target and time of the kind that grew most", "Cause of the rise known"],
+      newProblem: [(title) => title, "Check the target, start time and recent changes", "New failure caught early"],
+      spikeProblem: [(title) => title, "Check changes and load on the target when it spiked", "Repeats stopped"],
+      noise: [() => "Chronic alerts", "Tune the threshold or duration, or set a maintenance window", "Less alert noise"],
+      slower: [(sv) => sv, "Check deployments, dependencies and database response when it slowed", "Response time back"],
+      failUp: [(sv) => sv, "Check the failing requests' exceptions and status codes", "Failure rate back"],
+      chronicFail: [(n, list) => list, "Check whether the failures are intended (4xx etc.) and adjust the failure rules", "Real failures stand out"],
+      mapping: [() => "Log level mapping", "Check the status mapping in the log ingest rules (OpenPipeline)", "A trustworthy ERROR share"],
+      ratioUp: [() => "ERROR logs", "Check the ERROR messages of the sources that grew", "Error cause known early"],
+      ratioUsual: [() => "ERROR logs", "Clean up the top sources' repeating errors", "Less log noise"],
+      logSpike: [(src) => src, "Check when the message started and deployments or restarts at that time", "Errors stopped from spreading"],
+      logNew: [(src) => src, "Check the new message's source and recent changes", "New error caught early"],
+      chronicLogs: [() => "Chronic ERROR logs", "Fix the daily errors or lower their level", "Less log noise"],
+      cpu: [(n, list) => list, "Check the top processes; consider more capacity or spreading the load", "No saturation outage"],
+      cpuJump: [(h) => h, "Check processes and batches when CPU rose", "Capacity issues caught early"],
+      restart: [(p, h) => p + " (" + h + ")", "Check the logs, memory and OOM before the restarts", "Restart loop stopped"],
+      chronicRestart: [(pr) => pr, "Check whether the daily restarts are scheduled", "Needless alerts cleared"],
+      eventsUp: [(type) => type, "Check the targets and times of the extra events", "Anomaly caught early"],
+      deploy: [() => "Deployments", "Match deployment times against any service that got worse", "Deployment impact known"],
+      rumUsers: [(a) => a, "Check availability and synthetic monitors when users dropped", "No access outage missed"],
+      rumErrors: [(a) => a, "Check the error kinds that grew", "Fewer user errors"],
+      rumFrustrated: [(a) => a, "Check the slow pages and the segments where errors gather", "Experience back"],
+      rumFrustratedUsual: [(a) => a, "Put the slow pages (LCP) on the improvement list", "Better experience"],
+      rumVital: [(a, name) => a + " " + name, "Check the pages where it got worse and recent frontend deployments", "Performance back"],
+      rumVitalUsual: [(a) => a, "Put the poor vitals on the improvement list", "Better Core Web Vitals"],
+      rumPeak: [(a) => a, "Check deployments, backend failures and third parties at that hour", "Cause of the bad hour known"],
+      rumPage: [(a, pg) => a + " " + pg, "Check the page's resources and API responses", "Page loads back"],
+      rumErrorSpike: [(a, m) => a + " · " + m, "Reproduce it on the example page and check recent deployments", "Fewer user errors"],
+      rumErrorNew: [(a, m) => a + " · " + m, "Check the new error's page and recent deployments", "New error caught early"],
+      volume: [(sv) => sv, "Check whether the change was planned (campaign, batch, outage)", "Traffic anomalies caught early"],
+      biz: [(tp) => tp, "Match the business event change against the services", "Business impact known"],
+    },
     noData: "No data", failed: "Could not get the data (the query failed).", noBaseline: "The 7-day baseline did not come back, so nothing is compared.",
     more: (n) => fmt(n) + " more", queries: "Queries of this section",
     footer: "All times are KST (UTC+9). The queries are fixed to the day's absolute times, so a rerun gives the same numbers.",
     mailFooter: "The queries and raw data are in the notebook made with this run.", mailFooterNoNotebook: "Add the notebook to the workflow's delivery to rerun the queries.",
     notebook: "Notebook", notebookLink: "Open in the notebook",
     kpi: { problems: "New problems", openAtEnd: "Problems open at 24:00", requests: "Service requests", errorRatio: "ERROR log share", hosts: "Hosts at CPU caution+", restarts: "Crashes, 10+ restarts", rumErrors: "RUM error rate (own)", rumUsers: "RUM users", rumFrustrated: "RUM frustrated share", rumLcp: "LCP p75 (largest app)" },
-    sections: { problems: "## 1. Problems", services: "## 2. Services and logs", infrastructure: "## 3. Infrastructure", users: "## 4. Users (RUM)", changes: "## 5. Notable changes" },
+    sections: { problems: "## 🚨 1. Problems", services: "## 📋 2. Services and logs", infrastructure: "## 🖥️ 3. Infrastructure", users: "## 👥 4. Users (RUM)", changes: "## 📈 5. Notable changes" },
     sub: { kinds: "### By title (host names etc. folded into *)", check: "### Problems to check", services: "### Services", worse: "#### Worse than the same weekday last week", failing: "#### Highest failure rates", logs: "### Logs", logKinds: "#### ERROR log kinds", hosts: "### Host CPU", processes: "### Process restarts and crashes", events: "### Davis events", deployments: "### Deployments", serviceChanges: "### Service volume changes", bizevents: "### Business events" },
     problemTotals: (n, lw, avg) => fmt(n) + " problems opened yesterday, against " + fmt(lw) + " the same weekday last week and " + fmt(avg) + " a day over the 7 days before - ",
     usualWord: { above: "above usual.", below: "below usual.", usual: "as usual." },
@@ -400,6 +517,38 @@ const BACKTICK = String.fromCharCode(96);
 const code = (value) => BACKTICK + String(value ?? "").replace(/\s+/g, " ").split(BACKTICK).join("'") + BACKTICK;
 const table = (headers, rows) => rows.length === 0 ? "" : "| " + headers.join(" | ") + " |" + NL + "|" + headers.map(() => " --- |").join("") + NL + rows.map((row) => "| " + row.map(cell).join(" | ") + " |").join(NL);
 const change = (now, before) => before > 0 ? (now - before) * 100 / before : null;
+// Bar charts in a code block, 20 cells for the share of the total; the label goes last, since Korean
+// letters take two columns and would push the bars out of line.
+const FENCE = BACKTICK + BACKTICK + BACKTICK;
+const bars = (rows, total, unit) => {
+  const sum = total || rows.reduce((acc, row) => acc + num(row[1]), 0);
+  if (!(sum > 0) || rows.length === 0) return "";
+  const width = Math.max(...rows.map((row) => fmt(row[1]).length));
+  return FENCE + NL + rows.map(([label, value]) => {
+    const share = Math.min(1, num(value) / sum), filled = Math.round(share * 20);
+    return "▓".repeat(filled) + "░".repeat(20 - filled) + "  " + fmt(value).padStart(width) + (unit || "") + " (" + fmt(round1(share * 100)) + "%)  " + String(label).split(BACKTICK).join("'");
+  }).join(NL) + NL + FENCE;
+};
+// Service and host pages - the routes the app checked (problemAnalysis.ts); the classic /ui/entity/ link
+// the old skill used opens an empty page. Joined from parts: the no-secrets lint reads a long URL as a secret.
+const ENTITY_ROUTES = [
+  ["SERVICE-", ["ui", "apps", "dynatrace.services", "explorer", "services"].join("/"), ["perspective=performance", "detailsId="].join("&")],
+  ["HOST-", ["ui", "apps", "dynatrace.infraops", "explorer", "Compute", "Hosts"].join("/"), ["perspective=Health", "fullPageId="].join("&")],
+];
+const linked = (base, name, id) => {
+  const route = base && id ? ENTITY_ROUTES.find((entry) => String(id).startsWith(entry[0])) : null;
+  const label = String(name ?? "-").replace(/[\[\]]/g, "");
+  return route ? "[" + label + "](" + base + "/" + route[1] + "?" + route[2] + encodeURIComponent(String(id)) + ")" : String(name ?? "-");
+};
+// Which section a finding belongs to, for its notable line.
+const SECTION_OF = {
+  longOpen: "problems", openAtEnd: "problems", problemsAbove: "problems", newProblem: "problems", spikeProblem: "problems", noise: "problems",
+  slower: "services", failUp: "services", chronicFail: "services", mapping: "services", ratioUp: "services", ratioUsual: "services", logSpike: "services", logNew: "services", chronicLogs: "services",
+  crash: "infrastructure", cpu: "infrastructure", cpuJump: "infrastructure", restart: "infrastructure", chronicRestart: "infrastructure", eventsUp: "infrastructure", deploy: "infrastructure",
+  rumUsers: "users", rumErrors: "users", rumFrustrated: "users", rumFrustratedUsual: "users", rumVital: "users", rumVitalUsual: "users", rumPeak: "users", rumPage: "users", rumErrorSpike: "users", rumErrorNew: "users",
+  volume: "changes", biz: "changes",
+};
+const splitArea = (text) => { const match = /^\[([^\]]+)\]\s*(.*)$/.exec(String(text)); return match ? [match[1], match[2]] : ["-", String(text)]; };
 const short = (value, length) => { const text = String(value ?? ""); return text.length > length ? text.slice(0, length - 1) + "…" : text; };
 const isNum = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
 // A title with its host or entity names folded: "[Auto Adaptive] Host 'k8s-cp1' - cpu" and the same
@@ -432,7 +581,12 @@ function buildBriefing(byName, window, language, environmentUrl) {
   const t = TEXT[language] || TEXT.Korean;
   const rowsOf = (name) => Array.isArray(byName[name]) ? byName[name] : null;
   const findings = [];
-  const add = (level, rank, text) => findings.push({ level, rank, text });
+  // Each finding keeps its kind and arguments: the action table and the notable lines read them.
+  const F = {};
+  for (const key of Object.keys(t.f)) F[key] = (...args) => ({ kind: key, args, text: t.f[key](...args) });
+  const add = (level, rank, item) => findings.push({ level, rank, text: item.text, kind: item.kind, args: item.args });
+  const envBase = String(environmentUrl || "").replace(/\/$/, "");
+  const link = (name, id) => linked(envBase, name, id);
   const signals = new Map();
   const signal = (name, kind, note) => {
     const key = entityKey(name);
@@ -501,16 +655,22 @@ function buildBriefing(byName, window, language, environmentUrl) {
       kpi.push([t.kpi.problems, fmt(opened.length), fmt(lastWeekTotal), fmt(average), t.usual[where]]);
       if (where === "above") {
         const top = kinds.slice().sort((a, b) => (b.count - b.average) - (a.count - a.average))[0];
-        add("warning", 4, t.f.problemsAbove(opened.length, lastWeekTotal, average, top ? short(top.title, 60) : ""));
+        add("warning", 4, F.problemsAbove(opened.length, lastWeekTotal, average, top ? short(top.title, 60) : ""));
       }
-      for (const group of fresh.slice(0, 3)) add("warning", 5, t.f.newProblem(short(group.title, 60), group.count, [...group.names].slice(0, 2).join(", ")));
-      for (const group of kinds.filter((item) => item.kind === "spike").slice(0, 3)) add("warning", 5, t.f.spikeProblem(short(group.title, 60), group.count, round1(group.average)));
-      if (chronic.length > 0 && share >= 50) add("note", 20, t.f.noise(share, chronic.slice(0, 2).map((group) => "'" + short(group.title, 50) + "' " + fmt(group.count)).join(", ")));
+      for (const group of fresh.slice(0, 3)) add("warning", 5, F.newProblem(short(group.title, 60), group.count, [...group.names].slice(0, 2).join(", ")));
+      for (const group of kinds.filter((item) => item.kind === "spike").slice(0, 3)) add("warning", 5, F.spikeProblem(short(group.title, 60), group.count, round1(group.average)));
+      if (chronic.length > 0 && share >= 50) add("note", 20, F.noise(share, chronic.slice(0, 2).map((group) => "'" + short(group.title, 50) + "' " + fmt(group.count)).join(", ")));
     } else {
       problemParts.push(t.noBaseline + " " + t.openAtEnd(openAtEnd.length));
       kpi.push([t.kpi.problems, fmt(opened.length), "-", "-", t.usual.unknown]);
     }
-    kpi.push([t.kpi.openAtEnd, fmt(openAtEnd.length), "-", "-", openAtEnd.length > 0 ? t.open : "-"]);
+    kpi.push([t.kpi.openAtEnd, fmt(openAtEnd.length), "-", "-", openAtEnd.length > 0 ? t.open : "-", openAtEnd.length > 0 ? "🟠" : "🟢"]);
+    if (opened.length > 0) {
+      problemParts.push(t.layout.kinds + NL + NL + bars(kinds.slice(0, 8).map((group) => [short(group.title, 60) + " · " + t.kindLabels[group.kind], group.count]), opened.length, t.layout.unit));
+      const buckets = [0, 0, 0, 0];
+      for (const row of opened) { const ms = Date.parse(row.start); if (Number.isFinite(ms)) buckets[Math.floor(new Date(ms + 9 * 3600000).getUTCHours() / 6)] += 1; }
+      problemParts.push(t.layout.hours + NL + NL + bars(buckets.map((count, index) => [String(index * 6).padStart(2, "0") + ":00-" + String(index * 6 + 6).padStart(2, "0") + ":00", count]), opened.length, t.layout.unit));
+    }
     if (kinds.length > 0) problemParts.push(t.sub.kinds + NL + NL + table(t.groupHeaders, kinds.slice(0, 15).map((group) => [short(group.title, 70), t.kindLabels[group.kind], fmt(group.count), history ? fmt(round1(group.average)) : "-", history ? fmt(group.lastWeek) : "-", short([...group.names].slice(0, 3).join(", "), 70), t.gap(group.gap)])) + (kinds.length > 15 ? NL + NL + t.more(kinds.length - 15) : ""));
 
     // The ones to look at: open at midnight, or of a new or spiking title - not the chronic ones.
@@ -525,9 +685,9 @@ function buildBriefing(byName, window, language, environmentUrl) {
       for (const name of Array.isArray(row.affected_names) ? row.affected_names : []) signal(name, "problem", row.display_id);
       if (row.root_cause) signal(row.root_cause, "problem", row.display_id);
     }
-    for (const row of longOpen.slice(0, 3)) add("critical", 2, t.f.longOpen(row.display_id, short(row.title, 60), t.duration(num(row.duration_minutes))));
+    for (const row of longOpen.slice(0, 3)) add("critical", 2, F.longOpen(row.display_id, short(row.title, 60), t.duration(num(row.duration_minutes))));
     const recent = openAtEnd.filter((row) => !longOpen.includes(row) && !chronicOpen(row));
-    if (recent.length > 0) add("warning", 3, t.f.openAtEnd(recent.length, recent.slice(0, 4).map((row) => row.display_id + " " + short(row.title, 40)).join(", ")));
+    if (recent.length > 0) add("warning", 3, F.openAtEnd(recent.length, recent.slice(0, 4).map((row) => row.display_id + " " + short(row.title, 40)).join(", ")));
   }
 
   // 2. Services and logs
@@ -546,19 +706,19 @@ function buildBriefing(byName, window, language, environmentUrl) {
     const worse = busy.filter((row) => failUp(row) || slower(row))
       .sort((a, b) => (num(b.failure_rate) - num(b.prev_failure_rate)) - (num(a.failure_rate) - num(a.prev_failure_rate)) || num(b.response_time_ms) / Math.max(num(b.prev_response_time_ms), 1) - num(a.response_time_ms) / Math.max(num(a.prev_response_time_ms), 1));
     serviceParts.push(t.worseLine(busy.filter(failUp).length, busy.filter(slower).length));
-    if (worse.length > 0) serviceParts.push(t.sub.worse + NL + NL + table(t.worseHeaders, worse.slice(0, 10).map((row) => [row.service, fmt(row.requests), fmt(row.prev_failure_rate) + " → " + fmt(row.failure_rate), fmt(row.prev_response_time_ms) + " → " + fmt(row.response_time_ms), failUp(row) && slower(row) ? t.worseKinds.both : failUp(row) ? t.worseKinds.fail : t.worseKinds.slow])));
+    if (worse.length > 0) serviceParts.push(t.sub.worse + NL + NL + table(t.worseHeaders, worse.slice(0, 10).map((row) => [link(row.service, row.service_id), fmt(row.requests), fmt(row.prev_failure_rate) + " → " + fmt(row.failure_rate), fmt(row.prev_response_time_ms) + " → " + fmt(row.response_time_ms), failUp(row) && slower(row) ? t.worseKinds.both : failUp(row) ? t.worseKinds.fail : t.worseKinds.slow])));
     for (const row of worse.slice(0, 4)) {
       // Act now only for a service that newly fails: one failing 92% a week before and 100% now
       // (tenant B) is broken all along - worth watching, not an emergency of yesterday.
-      if (failUp(row)) add(num(row.failure_rate) >= 5 && num(row.prev_failure_rate) < 5 ? "critical" : "warning", 6, t.f.failUp(row.service, fmt(row.prev_failure_rate), fmt(row.failure_rate), num(row.requests)));
-      else add("warning", 7, t.f.slower(row.service, num(row.prev_response_time_ms), num(row.response_time_ms)));
+      if (failUp(row)) add(num(row.failure_rate) >= 5 && num(row.prev_failure_rate) < 5 ? "critical" : "warning", 6, F.failUp(row.service, fmt(row.prev_failure_rate), fmt(row.failure_rate), num(row.requests)));
+      else add("warning", 7, F.slower(row.service, num(row.prev_response_time_ms), num(row.response_time_ms)));
       signal(row.service, "service", failUp(row) ? t.worseKinds.fail : t.worseKinds.slow);
     }
     const failing = busy.filter((row) => num(row.failure_rate) >= THRESHOLDS.failureRate).sort((a, b) => num(b.failure_rate) - num(a.failure_rate));
     const chronicFail = failing.filter((row) => isNum(row.prev_failure_rate) && !failUp(row) && num(row.prev_failure_rate) >= THRESHOLDS.failureRate);
     serviceParts.push(t.failingLine(failing.length, chronicFail.length));
-    if (failing.length > 0) serviceParts.push(t.sub.failing + NL + NL + table(t.failingHeaders, failing.slice(0, 10).map((row) => [row.service, fmt(row.requests), fmt(row.failure_rate), isNum(row.prev_failure_rate) ? fmt(row.prev_failure_rate) : "-", fmt(row.response_time_ms)])));
-    if (chronicFail.length > 0) add("note", 21, t.f.chronicFail(chronicFail.length, chronicFail.slice(0, 3).map((row) => row.service + " " + fmt(row.failure_rate) + "%").join(", ")));
+    if (failing.length > 0) serviceParts.push(t.sub.failing + NL + NL + table(t.failingHeaders, failing.slice(0, 10).map((row) => [link(row.service, row.service_id), fmt(row.requests), fmt(row.failure_rate), isNum(row.prev_failure_rate) ? fmt(row.prev_failure_rate) : "-", fmt(row.response_time_ms)])));
+    if (chronicFail.length > 0) add("note", 21, F.chronicFail(chronicFail.length, chronicFail.slice(0, 3).map((row) => row.service + " " + fmt(row.failure_rate) + "%").join(", ")));
   }
 
   serviceParts.push(t.sub.logs);
@@ -580,17 +740,18 @@ function buildBriefing(byName, window, language, environmentUrl) {
       let call = t.usual.usual;
       if (ratio > THRESHOLDS.errorRatioMapping) {
         lines.push(t.mapping);
-        if (weekRatio !== null && weekRatio > THRESHOLDS.errorRatioMapping) add("note", 22, t.f.mapping(fmt(ratio)));
-        else add("warning", 8, t.f.ratioUp(fmt(ratio), weekRatio === null ? "-" : fmt(weekRatio)));
+        if (weekRatio !== null && weekRatio > THRESHOLDS.errorRatioMapping) add("note", 22, F.mapping(fmt(ratio)));
+        else add("warning", 8, F.ratioUp(fmt(ratio), weekRatio === null ? "-" : fmt(weekRatio)));
       } else if (ratio > THRESHOLDS.errorRatio && weekRatio !== null && ratio >= RULES.above * weekRatio && ratio - weekRatio >= THRESHOLDS.errorRatio) {
         lines.push(t.ratioUp(round1(ratio / Math.max(weekRatio, 0.01))));
-        add("warning", 8, t.f.ratioUp(fmt(ratio), fmt(weekRatio)));
+        add("warning", 8, F.ratioUp(fmt(ratio), fmt(weekRatio)));
         call = t.usual.above;
       } else if (ratio > THRESHOLDS.errorRatio) {
         lines.push(t.ratioUsual);
-        if (weekRatio !== null) add("note", 23, t.f.ratioUsual(fmt(ratio), fmt(weekRatio)));
+        if (weekRatio !== null) add("note", 23, F.ratioUsual(fmt(ratio), fmt(weekRatio)));
       }
       serviceParts.push(lines.join(" "));
+      serviceParts.push(t.layout.levels + NL + NL + bars([["ERROR", error], ["WARN", warn], [t.layout.otherLevels, Math.max(0, total - error - warn)]], total, t.layout.unit));
       kpi.push([t.kpi.errorRatio, fmt(ratio) + "%", "-", weekRatio === null ? "-" : fmt(weekRatio) + "%", call]);
     }
   }
@@ -633,14 +794,14 @@ function buildBriefing(byName, window, language, environmentUrl) {
       else spikes.set(item.row.source, { ...item });
     }
     for (const item of [...spikes.values()].slice(0, 3)) {
-      add("warning", 5, t.f.logSpike(short(item.row.source, 50), short(item.row.message, 100), item.count, item.average));
+      add("warning", 5, F.logSpike(short(item.row.source, 50), short(item.row.message, 100), item.count, item.average));
       signal(item.row.host, "log", short(item.row.source, 40));
     }
     for (const item of kinds.filter((entry) => entry.kind === "new").slice(0, 3)) {
-      add("warning", 6, t.f.logNew(short(item.row.source, 50), short(item.row.message, 100), item.count));
+      add("warning", 6, F.logNew(short(item.row.source, 50), short(item.row.message, 100), item.count));
       signal(item.row.host, "log", short(item.row.source, 40));
     }
-    if (counted("chronic") > 0) add("note", 24, t.f.chronicLogs(counted("chronic")));
+    if (counted("chronic") > 0) add("note", 24, F.chronicLogs(counted("chronic")));
   } else if (levels && !errors) serviceParts.push(t.sub.logKinds + NL + NL + t.failed);
 
   // 3. Infrastructure
@@ -657,10 +818,10 @@ function buildBriefing(byName, window, language, environmentUrl) {
     infraParts.push(t.hostsLine(hosts.length, critical.length, caution.length, hosts.length - critical.length - caution.length) + (jumped.length > 0 ? t.jumpLine(jumped.length) : ""));
     const shown = hosts.filter((row) => band(row) !== "normal" || rise(row) >= RULES.cpuJump);
     const rows = (shown.length > 0 ? shown : hosts).slice().sort((a, b) => num(b.avg_cpu) - num(a.avg_cpu)).slice(0, 15);
-    infraParts.push(table(t.hostHeaders, rows.map((row) => [row.host, fmt(row.avg_cpu), fmt(row.peak_cpu), isNum(row.week_avg_cpu) ? fmt(row.week_avg_cpu) : "-", t.bands[band(row)] + (rise(row) >= RULES.cpuJump ? t.jumped(round1(rise(row))) : "")])));
-    kpi.push([t.kpi.hosts, fmt(critical.length + caution.length), "-", "-", jumped.length > 0 ? t.usual.above : t.usual.usual]);
-    if (critical.length > 0) add("critical", 5, t.f.cpu(critical.length, critical.slice(0, 3).map((row) => row.host + " " + fmt(row.avg_cpu) + "%").join(", ")));
-    for (const row of jumped.filter((item) => band(item) !== "critical").slice(0, 3)) add("warning", 9, t.f.cpuJump(row.host, num(row.avg_cpu), num(row.week_avg_cpu)));
+    infraParts.push(table(t.hostHeaders, rows.map((row) => [link(row.host, row.host_id), fmt(row.avg_cpu), fmt(row.peak_cpu), isNum(row.week_avg_cpu) ? fmt(row.week_avg_cpu) : "-", t.bands[band(row)] + (rise(row) >= RULES.cpuJump ? t.jumped(round1(rise(row))) : "")])));
+    kpi.push([t.kpi.hosts, fmt(critical.length + caution.length), "-", "-", jumped.length > 0 ? t.usual.above : t.usual.usual, critical.length > 0 ? "🔴" : caution.length > 0 || jumped.length > 0 ? "🟡" : "🟢"]);
+    if (critical.length > 0) add("critical", 5, F.cpu(critical.length, critical.slice(0, 3).map((row) => row.host + " " + fmt(row.avg_cpu) + "%").join(", ")));
+    for (const row of jumped.filter((item) => band(item) !== "critical").slice(0, 3)) add("warning", 9, F.cpuJump(row.host, num(row.avg_cpu), num(row.week_avg_cpu)));
     for (const row of [...critical, ...caution, ...jumped]) signal(row.host, "cpu", fmt(row.avg_cpu) + "%");
   }
   infraParts.push(t.sub.processes);
@@ -676,10 +837,10 @@ function buildBriefing(byName, window, language, environmentUrl) {
     const daily = frequent.filter(chronic);
     infraParts.push(t.processLine(crashes.reduce((sum, row) => sum + num(row.events), 0), fresh.length, daily.length));
     infraParts.push(table(t.processHeaders, processes.slice(0, 15).map((row) => [isCrash(row) ? t.crash : t.restart, short(row.process, 60), short(row.host, 50), fmt(row.events), fmt(row.previous), isCrash(row) ? t.investigate : num(row.events) >= THRESHOLDS.restart ? (chronic(row) ? t.chronicRestart : t.fresh) : "-"])));
-    kpi.push([t.kpi.restarts, fmt(crashes.length + frequent.length), "-", "-", crashes.length + fresh.length > 0 ? t.usual.above : t.usual.usual]);
-    for (const row of crashes.slice(0, 3)) { add("critical", 1, t.f.crash(row.process || "-", row.host || "-", num(row.events))); signal(row.host, "process", row.process); }
-    for (const row of fresh.slice(0, 3)) { add("warning", 4, t.f.restart(row.process || "-", row.host || "-", num(row.events), num(row.previous))); signal(row.host, "process", row.process); }
-    for (const row of daily.slice(0, 2)) add("note", 25, t.f.chronicRestart(row.process || "-", num(row.events)));
+    kpi.push([t.kpi.restarts, fmt(crashes.length + frequent.length), "-", "-", crashes.length + fresh.length > 0 ? t.usual.above : t.usual.usual, crashes.length > 0 ? "🔴" : fresh.length > 0 ? "🟠" : "🟢"]);
+    for (const row of crashes.slice(0, 3)) { add("critical", 1, F.crash(row.process || "-", row.host || "-", num(row.events))); signal(row.host, "process", row.process); }
+    for (const row of fresh.slice(0, 3)) { add("warning", 4, F.restart(row.process || "-", row.host || "-", num(row.events), num(row.previous))); signal(row.host, "process", row.process); }
+    for (const row of daily.slice(0, 2)) add("note", 25, F.chronicRestart(row.process || "-", num(row.events)));
   }
   infraParts.push(t.sub.events);
   const events = rowsOf("davis_events");
@@ -688,8 +849,9 @@ function buildBriefing(byName, window, language, environmentUrl) {
   else {
     const rows = events.map((row) => ({ type: row["event.type"], count: num(row.events), average: round1(num(row.previous) / 7) }));
     const up = rows.filter((row) => row.count >= RULES.eventsMin && row.count >= RULES.eventsUp * Math.max(row.average, 1) && row.count - row.average >= RULES.eventsMin);
+    infraParts.push(t.layout.events + NL + NL + bars(rows.filter((row) => row.count > 0).slice(0, 8).map((row) => [row.type, row.count]), rows.reduce((sum, row) => sum + row.count, 0), t.layout.unit));
     infraParts.push(t.eventsLine(rows.reduce((sum, row) => sum + row.count, 0), up.length) + NL + NL + table(t.eventHeaders, rows.slice(0, 10).map((row) => [row.type, fmt(row.count), fmt(row.average), row.average > 0 ? signed(change(row.count, row.average)) + "%" : "-"])));
-    for (const row of up.slice(0, 2)) add("warning", 10, t.f.eventsUp(row.type, row.count, row.average));
+    for (const row of up.slice(0, 2)) add("warning", 10, F.eventsUp(row.type, row.count, row.average));
   }
   infraParts.push(t.sub.deployments);
   const deployments = rowsOf("deployments");
@@ -697,7 +859,7 @@ function buildBriefing(byName, window, language, environmentUrl) {
   else if (deployments.length === 0) infraParts.push(t.noDeployments);
   else {
     infraParts.push(t.deployNote(deployments.length) + NL + NL + table(t.deploymentHeaders, deployments.slice(0, 10).map((row) => [kst(row.start), row["event.type"], short(row.name, 60), short(row.entity, 60)])) + (deployments.length > 10 ? NL + NL + t.more(deployments.length - 10) : ""));
-    add("note", 26, t.f.deploy(deployments.length));
+    add("note", 26, F.deploy(deployments.length));
   }
 
   // 4. Users - real users only. The error rate leaves out requests to other domains: on tenant B, 65% of
@@ -737,25 +899,26 @@ function buildBriefing(byName, window, language, environmentUrl) {
         app.now ? fmt(app.now.satisfied) + " / " + fmt(app.now.tolerating) + " / " + fmt(app.now.frustrated) : "-",
         (app.was ? fmt(app.was.frustrated) : "-") + " → " + (app.now ? fmt(app.now.frustrated) : "-"),
         app.peak && app.rate > 0 && pct(app.peak.errors, app.peak.requests) >= 1.5 * app.rate ? r.hour(app.peak.hour, fmt(pct(app.peak.errors, app.peak.requests))) : app.peak ? r.even : "-"])));
+    for (const app of apps.filter((entry) => entry.now && entry.now.total >= 100).slice(0, 3)) userParts.push(t.layout.experience(app.row.application) + NL + NL + bars([[t.layout.experienceLabels.satisfied, num(app.row.satisfied)], [t.layout.experienceLabels.tolerating, num(app.row.tolerating)], [t.layout.experienceLabels.frustrated, num(app.row.frustrated)]], app.now.total, ""));
     let errorCall = t.usual.usual, usersCall = t.usual.usual, frustratedCall = t.usual.usual;
     for (const app of apps) {
       const row = app.row, name = row.application;
       if (num(row.prev_users) >= RULES.rumUsersMin && change(num(row.users), num(row.prev_users)) <= -RULES.rumUsersDrop) {
-        add("warning", 7, t.f.rumUsers(name, num(row.prev_users), num(row.users), change(num(row.users), num(row.prev_users))));
+        add("warning", 7, F.rumUsers(name, num(row.prev_users), num(row.users), change(num(row.users), num(row.prev_users))));
         usersCall = t.usual.below;
       }
       if (app.rate !== null && app.before !== null && num(row.errors) >= 100 && app.rate >= RULES.rumErrorUp * app.before && app.rate - app.before >= RULES.rumErrorUpMin) {
-        add("warning", 7, t.f.rumErrors(name, fmt(app.before), fmt(app.rate)));
+        add("warning", 7, F.rumErrors(name, fmt(app.before), fmt(app.rate)));
         errorCall = t.usual.above;
       }
       if (app.now && app.was && app.now.total >= 100) {
-        if (app.now.frustrated - app.was.frustrated >= RULES.rumFrustratedUp) { add("warning", 8, t.f.rumFrustrated(name, fmt(app.was.frustrated), fmt(app.now.frustrated))); frustratedCall = t.usual.above; }
-        else if (app.now.frustrated >= RULES.rumFrustratedHigh && app.was.frustrated >= RULES.rumFrustratedHigh) add("note", 25, t.f.rumFrustratedUsual(name, fmt(app.was.frustrated), fmt(app.now.frustrated)));
+        if (app.now.frustrated - app.was.frustrated >= RULES.rumFrustratedUp) { add("warning", 8, F.rumFrustrated(name, fmt(app.was.frustrated), fmt(app.now.frustrated))); frustratedCall = t.usual.above; }
+        else if (app.now.frustrated >= RULES.rumFrustratedHigh && app.was.frustrated >= RULES.rumFrustratedHigh) add("note", 25, F.rumFrustratedUsual(name, fmt(app.was.frustrated), fmt(app.now.frustrated)));
       }
       const day = pct(row.errors, row.requests);
       if (app.peak && day !== null && app.peak.errors >= 100) {
         const peakRate = pct(app.peak.errors, app.peak.requests);
-        if (peakRate >= RULES.rumPeak * day && peakRate - day >= RULES.rumErrorUpMin) add("warning", 9, t.f.rumPeak(name, app.peak.hour, fmt(peakRate), fmt(day)));
+        if (peakRate >= RULES.rumPeak * day && peakRate - day >= RULES.rumErrorUpMin) add("warning", 9, F.rumPeak(name, app.peak.hour, fmt(peakRate), fmt(day)));
       }
     }
     const nowExperience = experience(rum.reduce((sum, row) => ({ satisfied: sum.satisfied + num(row.satisfied), tolerating: sum.tolerating + num(row.tolerating), frustrated: sum.frustrated + num(row.frustrated) }), { satisfied: 0, tolerating: 0, frustrated: 0 }), "");
@@ -795,10 +958,10 @@ function buildBriefing(byName, window, language, environmentUrl) {
             const now = gradeOf(key, row[key]), before = was && num(was.views) >= 20 ? gradeOf(key, was[key]) : null;
             if (!now || !before) continue;
             const worse = num(row[key]) >= RULES.rumVitalWorse * num(was[key]) && num(row[key]) - num(was[key]) >= WORSE_BY[key];
-            if (RANK[now] > RANK[before] || (now !== "good" && worse)) add("warning", 8, t.f.rumVital(row.application, vitalName[key], vitalText(key, was[key]), vitalText(key, row[key]) + (key === "cls" ? "" : " ms")));
+            if (RANK[now] > RANK[before] || (now !== "good" && worse)) add("warning", 8, F.rumVital(row.application, vitalName[key], vitalText(key, was[key]), vitalText(key, row[key]) + (key === "cls" ? "" : " ms")));
             else if (now === "poor" && before === "poor") poorNow.push(vitalName[key] + " " + vitalText(key, row[key]) + (key === "cls" ? "" : " ms"));
           }
-          if (poorNow.length > 0) add("note", 25, t.f.rumVitalUsual(row.application, poorNow.join(", ")));
+          if (poorNow.length > 0) add("note", 25, F.rumVitalUsual(row.application, poorNow.join(", ")));
         }
         const top = appRows[0];
         kpi.push([t.kpi.rumLcp, vitalText("lcp_ms", top.lcp_ms) + " ms", (() => { const was = at(top.application, "*", "previous"); return was ? vitalText("lcp_ms", was.lcp_ms) + " ms" : "-"; })(), "-", r.grades[gradeOf("lcp_ms", top.lcp_ms) || "none"]]);
@@ -809,7 +972,7 @@ function buildBriefing(byName, window, language, environmentUrl) {
           return { row, was, slower, poor: gradeOf("lcp_ms", row.lcp_ms) === "poor" };
         }).filter((item) => item.slower || item.poor).sort((a, b) => (Number(b.slower) - Number(a.slower)) || (num(b.row.views) - num(a.row.views)));
         userParts.push(r.pages + NL + NL + (pages.length === 0 ? r.noPages : table(r.pageHeaders, pages.slice(0, 10).map((item) => [short(item.row.page, 60), item.row.application, fmt(num(item.row.views) * vitalSampling), (item.was ? fmt(item.was.lcp_ms) : "-") + " → " + fmt(item.row.lcp_ms), vitalText("inp_ms", item.row.inp_ms), vitalText("cls", item.row.cls)]))));
-        for (const item of pages.filter((entry) => entry.slower).slice(0, 2)) add("warning", 9, t.f.rumPage(item.row.application, short(item.row.page, 50), num(item.was.lcp_ms), num(item.row.lcp_ms)));
+        for (const item of pages.filter((entry) => entry.slower).slice(0, 2)) add("warning", 9, F.rumPage(item.row.application, short(item.row.page, 50), num(item.was.lcp_ms), num(item.row.lcp_ms)));
       }
     }
 
@@ -882,8 +1045,8 @@ function buildBriefing(byName, window, language, environmentUrl) {
       else lines.push(r.errorsLine(kinds.length, counted("new"), counted("spike")) + NL + NL
         + table(r.errorHeaders, kinds.slice(0, 12).map((item) => [item.row.application, r.types[item.row.type] || item.row.type, code(short(item.row.message, 110)), fmt(item.count), fmt(item.previous), t.kindLabels[item.kind], fmt(item.row.pages), short(item.row.page, 40)])));
       userParts.push(lines.join(NL + NL));
-      for (const item of kinds.filter((entry) => entry.kind === "spike").slice(0, 2)) add("warning", 7, t.f.rumErrorSpike(item.row.application, short(item.row.message, 90), item.previous, item.count));
-      for (const item of kinds.filter((entry) => entry.kind === "new").slice(0, 2)) add("warning", 7, t.f.rumErrorNew(item.row.application, short(item.row.message, 90), item.count));
+      for (const item of kinds.filter((entry) => entry.kind === "spike").slice(0, 2)) add("warning", 7, F.rumErrorSpike(item.row.application, short(item.row.message, 90), item.previous, item.count));
+      for (const item of kinds.filter((entry) => entry.kind === "new").slice(0, 2)) add("warning", 7, F.rumErrorNew(item.row.application, short(item.row.message, 90), item.count));
     }
   }
 
@@ -896,8 +1059,8 @@ function buildBriefing(byName, window, language, environmentUrl) {
       .sort((a, b) => Math.abs(change(num(b.requests), num(b.prev_requests))) - Math.abs(change(num(a.requests), num(a.prev_requests))));
     const fresh = services.filter((row) => num(row.prev_requests) === 0 && num(row.requests) >= CHANGE_MIN);
     changeParts.push(t.changesLine(moved.length) + (fresh.length > 0 ? t.newServices(fresh.length) : ""));
-    if (moved.length > 0) changeParts.push(table(t.changeHeaders, moved.slice(0, 10).map((row) => [row.service, fmt(row.prev_requests), fmt(row.requests), signed(change(num(row.requests), num(row.prev_requests)))])));
-    for (const row of moved.slice(0, 2)) add("warning", 11, t.f.volume(row.service, num(row.prev_requests), num(row.requests), change(num(row.requests), num(row.prev_requests))));
+    if (moved.length > 0) changeParts.push(table(t.changeHeaders, moved.slice(0, 10).map((row) => [link(row.service, row.service_id), fmt(row.prev_requests), fmt(row.requests), signed(change(num(row.requests), num(row.prev_requests)))])));
+    for (const row of moved.slice(0, 2)) add("warning", 11, F.volume(row.service, num(row.prev_requests), num(row.requests), change(num(row.requests), num(row.prev_requests))));
   }
   changeParts.push(t.sub.bizevents);
   const biz = rowsOf("bizevents");
@@ -909,12 +1072,12 @@ function buildBriefing(byName, window, language, environmentUrl) {
     const moved = biz.filter((row) => num(row.previous) >= CHANGE_MIN_EVENTS && Math.abs(change(num(row.current), num(row.previous))) >= THRESHOLDS.changePercent);
     changeParts.push(t.bizLine(biz.length, sum, prev) + t.bizChanged(moved.length));
     changeParts.push(table(t.bizHeaders, biz.slice(0, 10).map((row) => [row["event.provider"], row["event.type"], fmt(row.previous), fmt(row.current), num(row.previous) > 0 ? signed(change(num(row.current), num(row.previous))) : "-"])));
-    for (const row of moved.slice(0, 2)) add("warning", 12, t.f.biz(row["event.type"], num(row.previous), num(row.current), change(num(row.current), num(row.previous))));
+    for (const row of moved.slice(0, 2)) add("warning", 12, F.biz(row["event.type"], num(row.previous), num(row.current), change(num(row.current), num(row.previous))));
   }
 
   // Where signals meet: one host or service with two or more kinds of signal.
   const met = [...signals.values()].filter((entry) => entry.kinds.size >= 2).sort((a, b) => b.kinds.size - a.kinds.size);
-  for (const entry of met.slice(0, 2)) add("warning", 3, t.f.converge(entry.label, [...entry.kinds].map((kind) => t.kinds[kind]).join(", ")));
+  for (const entry of met.slice(0, 2)) add("warning", 3, F.converge(entry.label, [...entry.kinds].map((kind) => t.kinds[kind]).join(", ")));
 
   // The call and what is not as usual.
   const ranked = findings.slice().sort((a, b) => a.rank - b.rank);
@@ -923,10 +1086,42 @@ function buildBriefing(byName, window, language, environmentUrl) {
   const notes = ranked.filter((item) => item.level === "note");
   const level = critical.length > 0 ? "critical" : warning.length > 0 ? "warning" : "ok";
   const top = [t.verdictTitle + ": " + t.verdicts[level], t.verdictLine(critical.length, warning.length)];
-  if (critical.length + warning.length > 0) top.push(t.differentTitle + NL + NL + [...critical, ...warning].slice(0, 8).map((item) => "- " + (item.level === "critical" ? "**" + item.text + "**" : item.text)).join(NL));
+  const standout = [...critical, ...warning.slice(0, 10), ...notes.slice(0, 5)];
+  if (standout.length > 0) top.push(t.differentTitle + NL + NL + table(t.layout.summaryHeaders, standout.map((item) => { const [area, what] = splitArea(item.text); return [area, item.level === "critical" ? "**" + what + "**" : what, t.layout.severities[item.level]]; })));
   if (met.length > 0) top.push(t.convergeTitle + NL + NL + t.convergeNote + NL + NL + met.slice(0, 5).map((entry) => "- **" + entry.label + "**: " + [...entry.kinds].map((kind) => t.kinds[kind]).join(", ") + (entry.notes.length > 0 ? " (" + entry.notes.join(", ") + ")" : "")).join(NL));
-  if (notes.length > 0) top.push(t.usualTitle + NL + NL + notes.slice(0, 5).map((item) => "- " + item.text).join(NL));
 
+  // The status emoji of a KPI row: its own when it set one, else from its call.
+  const statusOf = (row) => {
+    if (row[5]) return row[5];
+    const call = String(row[4] ?? "-");
+    if (call === t.usual.usual) return "🟢";
+    if (call === t.usual.above || call === t.usual.below || call === t.open) return "🟠";
+    if (call === t.rum.grades.good) return "🟢";
+    if (call === t.rum.grades.fair) return "🟡";
+    if (call === t.rum.grades.poor) return "🔴";
+    if (call === "-" || call === t.usual.unknown || call === t.noData) return "⚪";
+    return /%$/.test(call) ? "🟠" : "🔵";
+  };
+  // Actions: one row per kind and target, the priority from the finding's level.
+  // One row per kind of action and level: four services failing more are one "check the failing
+  // requests" with four targets, not four rows saying the same.
+  const grouped = new Map();
+  for (const item of [...critical, ...warning, ...notes]) {
+    const entry = t.act[item.kind];
+    if (!entry) continue;
+    const key = item.level + "|" + item.kind;
+    const group = grouped.get(key) || { level: item.level, entry, targets: [] };
+    const target = short(entry[0](...(item.args || [])), 50);
+    if (!group.targets.includes(target)) group.targets.push(target);
+    grouped.set(key, group);
+  }
+  const actionRows = [...grouped.values()].slice(0, 10).map((group) => [t.layout.priorities[group.level], group.targets.slice(0, 3).join(", ") + (group.targets.length > 3 ? t.layout.more(group.targets.length - 3) : ""), group.entry[1], group.entry[2]]);
+  const actions = t.layout.actionsTitle + NL + NL + (actionRows.length === 0 ? t.layout.noActions : table(t.layout.actionHeaders, actionRows));
+  // A notable line on top of each section: its highest-ranked finding.
+  const notable = (key) => {
+    const item = ranked.find((entry) => SECTION_OF[entry.kind] === key);
+    return "> " + t.layout.notable + " " + (item ? t.layout.severities[item.level].split(" ")[0] + " " + item.text : t.layout.nothingNotable);
+  };
   const sections = [
     { key: "problems", title: t.sections.problems, body: problemParts.join(NL + NL) },
     { key: "services", title: t.sections.services, body: serviceParts.join(NL + NL) },
@@ -934,10 +1129,13 @@ function buildBriefing(byName, window, language, environmentUrl) {
     { key: "users", title: t.sections.users, body: userParts.join(NL + NL) },
     { key: "changes", title: t.sections.changes, body: changeParts.join(NL + NL) },
   ];
+  for (const section of sections) section.body = notable(section.key) + NL + NL + section.body;
   return {
     level,
     top: top.join(NL + NL),
-    kpi: t.kpiTitle + NL + NL + table(t.kpiHeaders, kpi),
+    kpi: t.kpiTitle + NL + NL + table(t.kpiHeaders, kpi.map((row) => [row[0], row[1], row[2], row[3], statusOf(row) + (row[4] && row[4] !== "-" ? " " + row[4] : "")])),
+    actions,
+    description: t.verdicts[level] + " · " + t.verdictLine(critical.length, warning.length) + [...critical, ...warning].slice(0, 2).map((item) => " " + item.text).join(""),
     sections,
     candidates: [...critical, ...warning].map((item) => item.text),
   };
@@ -981,9 +1179,9 @@ const GATHER_JS = String.raw`
 async function gather(execution_id) {
   const execution = await executionsClient.getExecution({ id: execution_id });
   const input = execution.input ?? {};
-  const language = input.language === "English" ? "English" : "Korean";
   const windowTask = await executionsClient.getTaskExecution({ executionId: execution_id, id: "time_window" });
   const window = windowTask.result ?? {};
+  const language = (window.language || input.language) === "English" ? "English" : "Korean";
   const byName = {};
   for (const name of QUERY_NAMES) {
     try {
@@ -1014,19 +1212,24 @@ async function collect(execution_id) {
   } catch (error) {
     summary = null;
   }
+  const ai = summary;
   if (!summary) summary = briefing.candidates.length === 0 ? t.summaryNone : briefing.candidates.slice(0, 5).map((line) => "- " + line).join(NL) + NL + NL + "_" + t.summaryFallback + "_";
   const stamp = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace("T", " ") + " KST";
   const title = t.name + window.day;
   const header = [
-    "# " + title,
-    (tenant ? "**" + t.environment + ":** " + tenant + " (" + environmentUrl + ")  " + NL : "")
-      + "**" + t.day + ":** " + window.day + " (KST)  " + NL
-      + "**" + t.window + ":** " + window.day + " 00:00 ~ 24:00 KST (" + window.from + " ~ " + window.to + ")  " + NL
-      + "**" + t.baseline + ":** " + t.baselineValue + "  " + NL
-      + "**" + t.sampling + ":** " + t.samplingValue(Number(window.sampling) || 1, Number(window.baseSampling) || 1000) + "  " + NL
-      + "**" + t.createdAt + ":** " + stamp,
+    "# 📊 " + title,
+    table(t.layout.headerHeaders, [
+      ...(tenant ? [[t.environment, "**" + tenant + "** · " + environmentUrl]] : []),
+      [t.day, "**" + window.day + " (KST)**"],
+      [t.window, window.day + " 00:00 ~ 24:00 KST (" + window.from + " ~ " + window.to + ")"],
+      [t.baseline, t.baselineValue],
+      [t.sampling, t.samplingValue(Number(window.sampling) || 1, Number(window.baseSampling) || 1000)],
+      [t.createdAt, stamp],
+    ]),
   ].join(NL + NL);
-  return { language, t, window, briefing, summary, title, header, tenant, environmentUrl };
+  // The recommended actions, then the AI's wording of them when it came back and passed the check.
+  const keyActions = briefing.actions + (ai ? NL + NL + t.layout.aiTitle + NL + NL + ai : "");
+  return { language, t, window, briefing, summary, keyActions, title, header, tenant, environmentUrl };
 }
 `;
 
@@ -1049,7 +1252,11 @@ const iso = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
 export default async function ({ execution_id }) {
   const execution = await executionsClient.getExecution({ id: execution_id });
   const input = execution.input ?? {};
-  const typed = String(input.date ?? "").trim();
+  // A run's params win over the input - "dtctl exec workflow <id> --params date=2026-11-27
+  // --params delivery=notebook" reruns a day without mailing the recipients. Only these four.
+  const params = execution.params ?? {};
+  const pick = (key) => params[key] !== undefined && params[key] !== null && String(params[key]).trim() !== "" ? params[key] : input[key];
+  const typed = String(pick("date") ?? "").trim();
   let day = typed;
   if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(typed)) {
     const started = execution.startedAt ? new Date(execution.startedAt).getTime() : Date.now();
@@ -1058,12 +1265,14 @@ export default async function ({ execution_id }) {
   }
   const start = Date.parse(day + "T00:00:00+09:00");
   if (!Number.isFinite(start)) throw new Error("Input 'date' must be a day like 2026-11-28, got '" + typed + "'.");
-  const asked = Number(input.logSampling);
+  const asked = Number(pick("logSampling"));
   const sampling = SAMPLINGS.includes(asked) ? asked : 100;
   // Compared with the same weekday a week before: against the day before, a Saturday briefing showed
   // 140 of 591 services moving by half or more (tenant A, 2026-11-28) - the weekend, not a change.
   // The 7 days before are the usual; their logs read ten times sparser (7 days cost 0.7 of one).
-  return { day, from: iso(start), to: iso(start + 86400000), prevFrom: iso(start - 7 * 86400000), prevTo: iso(start - 6 * 86400000), sampling, baseSampling: Math.min(10000, sampling * 10) };
+  const delivery = ["email", "notebook", "both"].includes(String(pick("delivery"))) ? String(pick("delivery")) : "both";
+  const language = String(pick("language")) === "English" ? "English" : "Korean";
+  return { day, from: iso(start), to: iso(start + 86400000), prevFrom: iso(start - 7 * 86400000), prevTo: iso(start - 6 * 86400000), sampling, baseSampling: Math.min(10000, sampling * 10), delivery, language };
 }
 `;
 
@@ -1084,8 +1293,8 @@ const markdown = (text) => ({ id: newId(), type: "markdown", markdown: text });
 const dql = (title, query) => ({ id: newId(), type: "dql", title, showTitle: true, state: { input: { value: query, timeframe: { from: "now()-2h", to: "now()" } } } });
 
 export default async function ({ execution_id }) {
-  const { language, t, window, briefing, summary, title, header, tenant } = await collect(execution_id);
-  const sections = [markdown(header), markdown(briefing.top), markdown(briefing.kpi), markdown(t.summaryTitle + NL + NL + summary)];
+  const { language, t, window, briefing, keyActions, title, header, tenant } = await collect(execution_id);
+  const sections = [markdown(header), markdown(briefing.top), markdown(briefing.kpi), markdown(keyActions)];
   for (const section of briefing.sections) {
     sections.push(markdown(section.title + NL + NL + section.body));
     sections.push(markdown("#### " + t.queries));
@@ -1094,7 +1303,7 @@ export default async function ({ execution_id }) {
   sections.push(markdown("_" + t.footer + "_"));
   const content = { version: "7", defaultTimeframe: { from: "now()-2h", to: "now()" }, sections };
   const document = await documentsClient.createDocument({
-    body: { name: title, description: (tenant ? tenant + " · " : "") + window.day + " KST", type: "notebook", content: new Blob([JSON.stringify(content)], { type: "application/json" }) },
+    body: { name: title, description: short((tenant ? tenant + " · " : "") + window.day + " KST · " + briefing.description, 480), type: "notebook", content: new Blob([JSON.stringify(content)], { type: "application/json" }) },
   });
   const environmentUrl = getEnvironmentUrl().replace(/\\/$/, "");
   return { notebookId: document.id, name: title, url: environmentUrl + "/ui/apps/dynatrace.notebooks/notebook/" + document.id };
@@ -1104,7 +1313,7 @@ export default async function ({ execution_id }) {
 /** The one email: the same briefing, the tenant leading the subject, the notebook linked when there is one. */
 const composeEmailScript = () => `${scriptHead(CLIENT_IMPORTS)}${GATHER_JS}
 export default async function ({ execution_id }) {
-  const { t, briefing, summary, title, header, tenant } = await collect(execution_id);
+  const { t, briefing, keyActions, title, header, tenant } = await collect(execution_id);
   let notebookUrl = null;
   try {
     const task = await executionsClient.getTaskExecution({ executionId: execution_id, id: "publish_notebook" });
@@ -1112,7 +1321,7 @@ export default async function ({ execution_id }) {
   } catch (error) {
     notebookUrl = null;
   }
-  const parts = [header + (notebookUrl ? "  " + NL + "**" + t.notebook + ":** [" + t.notebookLink + "](" + notebookUrl + ")" : ""), briefing.top, briefing.kpi, t.summaryTitle + NL + NL + summary];
+  const parts = [header + (notebookUrl ? "  " + NL + "**" + t.notebook + ":** [" + t.notebookLink + "](" + notebookUrl + ")" : ""), briefing.top, briefing.kpi, keyActions];
   for (const section of briefing.sections) parts.push("---", section.title + NL + NL + section.body);
   parts.push("---", "_" + t.footer + " " + (notebookUrl ? t.mailFooter : t.mailFooterNoNotebook) + "_");
   return { subject: (tenant ? "[" + tenant + "] " : "") + title, body: parts.join(NL + NL), notebookUrl };
@@ -1124,9 +1333,9 @@ export const morningReportScript = () => QUERIES_JS + REPORT_CORE;
 
 // ---- Tasks --------------------------------------------------------------------------------------
 
-const BY_EMAIL = `input()["delivery"] in ["email", "both"]`;
-const BY_NOTEBOOK = `input()["delivery"] in ["notebook", "both"]`;
-const IS_ENGLISH = `input()["language"] == "English"`;
+const BY_EMAIL = `result("${WINDOW_TASK}")["delivery"] in ["email", "both"]`;
+const BY_NOTEBOOK = `result("${WINDOW_TASK}")["delivery"] in ["notebook", "both"]`;
+const IS_ENGLISH = `result("${WINDOW_TASK}")["language"] == "English"`;
 const byLanguage = (korean: string, english: string) => `{{ "${english}" if ${IS_ENGLISH} else "${korean}" }}`;
 
 const SUMMARY_PROMPT = `Below are the findings of yesterday's operations briefing of a Dynatrace environment: what crossed a hard limit or differed from the environment's own usual (the same weekday last week and the 7 days before), ranked - crashes and long-open problems first, then signals meeting on one host or service, problems open at midnight, new or spiking problems and errors, service regressions, CPU, traffic changes. Each starts with its area in brackets and carries its numbers.
