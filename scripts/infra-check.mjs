@@ -126,7 +126,7 @@ const render = async (byName, language) => {
   };
   const result = await report.collect("test");
   const candidates = report.rankActions(byName, language, scope).map((line, index) => index + 1 + ". " + line);
-  return ["## Key-action candidates (rank_actions)", candidates.join("\n"), "## Key actions (fallback)", result.summary, ...result.reports.flatMap((item) => [item.report, item.data])].join("\n\n");
+  return ["## Key-action candidates (rank_actions)", candidates.join("\n"), result.top.callText, result.top.metrics, "## Key actions (fallback)", result.summary, ...result.reports.flatMap((item) => [item.report, item.data])].join("\n\n");
 };
 
 // 3. Saved result sets.

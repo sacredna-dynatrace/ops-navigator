@@ -308,7 +308,7 @@ const InfraOptimizationCard = () => {
 };
 
 const MORNING_NOTES: RowNotes = {
-  outdated: (version) => <>이전 템플릿(v{version})입니다. v{MB_TEMPLATE_VERSION}를 만든 뒤 이 workflow는 Workflows 앱에서 끄거나 지우세요. 둘 다 켜 두면 브리핑이 두 번 옵니다.</>,
+  outdated: (version) => <>이전 템플릿(v{version})입니다. v{MB_TEMPLATE_VERSION}로 다시 만들면, 새 workflow가 처음 실행될 때 이 workflow를 휴지통으로 옮깁니다. 그 전까지 둘 다 켜 두면 브리핑이 두 번 옵니다.</>,
   draft: <>Draft 상태입니다. Run으로 시험할 수 있지만, 정한 시각에 매일 실행하려면 Workflows 앱에서 <b>Deploy</b>하세요.</>,
 };
 
@@ -459,6 +459,7 @@ const MorningBriefingCard = () => {
         <ol>
           <li>저장한 workflow는 <b>Draft</b>입니다. <b>Run</b>으로 한 번 시험한 뒤 <b>Deploy</b>하세요. Draft로는 스케줄이 동작하지 않습니다.</li>
           <li>터미널이나 채팅(모닝 브리핑 skill)에서는 <code>dtctl exec workflow &lt;id&gt; --params date=2026-11-28 --params delivery=notebook</code>처럼 실행하면 그 실행만 날짜·전달 방식·언어(<code>language</code>)·샘플링(<code>logSampling</code>)이 바뀝니다. 메일 없이 노트북만 만들 때 쓰세요(v4부터).</li>
+          <li>실행할 때마다 이 앱이 만든 <b>이전 버전</b> 모닝 브리핑 workflow를 휴지통(Trash)으로 옮깁니다. 30일 안에는 Workflows 앱의 Trash에서 복원할 수 있습니다. 같은 버전으로 더 만든 workflow는 그대로 둡니다.</li>
           <li>지난 날짜를 다시 보려면 Run할 때 Input의 <code>date</code>에 <code>2026-11-28</code>처럼 KST 날짜를 넣으세요. 비워 두면 어제입니다. 쿼리가 절대 시각으로 고정되어 있어 다시 실행해도 같은 숫자가 나옵니다.</li>
           <li><b>평소와 비교</b>: Problem은 제목과 대상(근본 원인)으로 묶어 지난 7일과 비교합니다. 지난 7일에 없던 것은 <b>새 유형</b>, 평소의 3배 이상이면 <b>급증</b>, 7일 중 5일 이상 나온 것은 <b>만성</b>입니다. ERROR 로그 유형도 같은 방식으로 나눕니다. 서비스는 지난주 같은 요일보다 실패율이 2%p 이상 오르거나 응답이 1.5배 이상 느려지면 <b>나빠진 서비스</b>로 봅니다.</li>
           <li><b>사용자(RUM)</b>: 실사용자만 셉니다. 오류율은 자사 도메인 요청 오류와 스크립트 예외만 보고, 광고·분석 스크립트 같은 외부 도메인 요청의 오류는 따로 셉니다. 지난주 같은 요일과 비교해 사용자가 30% 이상 줄거나, 자사 오류율이 2배(0.2%p 이상) 오르거나, 불만(frustrated) 비율이 5%p 이상 오르거나, Core Web Vitals(LCP·INP·CLS p75)가 한 등급 나빠지거나 25% 이상 느려지면 주의입니다. 처음 나온 자사 오류 유형과 3배 이상 늘어난 유형, 지난주보다 1.5배(1초 이상) 느려진 페이지, 앱 평균보다 오류율이 2배이거나 불만 비율이 10%p 높은 기기·브라우저·OS·국가도 보여 줍니다.</li>

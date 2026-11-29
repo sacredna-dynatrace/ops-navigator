@@ -47,7 +47,11 @@ import { answerLanguageLine } from "./problemAnalysis";
  * notebook description. The old reports' numbers came from the model ("~252", two counts for one
  * thing); here every bar and row comes from the records.
  */
-export const MB_TEMPLATE_VERSION = 5;
+/**
+ * v6: cleanup_old_versions moves older versions of this template to the trash on each run - "make
+ * again" on the card left a v3 and a v5 side by side, which would mail the briefing twice.
+ */
+export const MB_TEMPLATE_VERSION = 6;
 export const MB_WORKFLOW_TITLE = "[Ops Navigator] Morning Briefing";
 export const MB_WORKFLOW_SEARCH = "Morning Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -60,6 +64,8 @@ export const MB_SUMMARY_TASK = "summary_prompt";
 export const MB_NOTEBOOK_TASK = "publish_notebook";
 export const MB_COMPOSE_TASK = "compose_email";
 export const MB_EMAIL_TASK = "email_report";
+/** The same name as the infra template's, so the Automation card reads both the same way. */
+export const MB_CLEANUP_TASK = "cleanup_old_versions";
 
 export type MbDelivery = "email" | "notebook" | "both";
 export type MbLanguage = "Korean" | "English";
@@ -1276,6 +1282,57 @@ export default async function ({ execution_id }) {
 }
 `;
 
+/**
+ * Moves this template's older versions to the Workflows trash on each run - "make again" on the card
+ * left a v3 and a v5 side by side on diw85600 (2026-11-29), and both deployed mail the briefing twice.
+ * Only workflows whose time_window carries the marker with a lower version: same-version copies made on
+ * purpose stay. Through the REST API with ?trash=true (recoverable for 30 days); the runtime SDK's
+ * delete removes for good (see the infra template's cleanup). Never throws: a refused delete is listed.
+ */
+const cleanupScript = () => `// ${MARKER}
+import { executionsClient, workflowsClient } from "@dynatrace-sdk/client-automation";
+import { httpClient } from "@dynatrace-sdk/http-client";
+
+const CURRENT = ${MB_TEMPLATE_VERSION};
+const PATTERN = /ops-navigator morning-briefing template v(\\d+)/;
+
+export default async function ({ execution_id }) {
+  const deleted = [];
+  const failed = [];
+  try {
+    const execution = await executionsClient.getExecution({ id: execution_id });
+    const self = execution.workflow;
+    const list = await workflowsClient.getWorkflows({ search: "${MB_WORKFLOW_SEARCH}", limit: 100 });
+    for (const item of list.results) {
+      if (item.id === self) continue;
+      const full = await workflowsClient.getWorkflow({ id: item.id });
+      const script = String(full.tasks?.["${WINDOW_TASK}"]?.input?.script ?? "");
+      const match = PATTERN.exec(script);
+      if (!match || Number(match[1]) >= CURRENT) continue;
+      try {
+        await httpClient.send({ url: "/platform/automation/v1/workflows/" + encodeURIComponent(full.id) + "?trash=true", method: "DELETE" });
+        deleted.push({ id: full.id, title: full.title, version: Number(match[1]) });
+      } catch (error) {
+        failed.push({ id: full.id, title: full.title, version: Number(match[1]), reason: String(error?.message ?? error) });
+      }
+    }
+  } catch (error) {
+    failed.push({ reason: String(error?.message ?? error) });
+  }
+  if (deleted.length > 0) {
+    try {
+      const response = await httpClient.send({ url: "/platform/automation/v1/trash/workflows", method: "GET" });
+      const trash = await response.body("json");
+      const ids = new Set((trash.results ?? []).map((entry) => entry.id));
+      for (const entry of deleted) entry.inTrash = ids.has(entry.id);
+    } catch (error) {
+      for (const entry of deleted) entry.inTrash = null;
+    }
+  }
+  return { deleted, failed };
+}
+`;
+
 /** The key-action candidates for the AI, numbered, in the run's language. */
 const rankScript = () => `${scriptHead(CLIENT_IMPORTS)}${GATHER_JS}
 export default async function ({ execution_id }) {
@@ -1376,6 +1433,15 @@ const query = (name: MbQueryName, x: number): TaskDefinition => {
 const QUERY_NAMES = Object.keys(MB_QUERIES) as MbQueryName[];
 
 const taskDefinitions = (): Record<string, TaskDefinition> => ({
+  // Housekeeping beside the briefing: nothing waits for it, so it cannot hold the report up.
+  [MB_CLEANUP_TASK]: {
+    action: "dynatrace.automations:run-javascript",
+    description: "Moves older versions of this workflow made by Ops Navigator to the trash",
+    input: { script: cleanupScript() },
+    position: { x: 3, y: 1 },
+    predecessors: [],
+    conditions: { states: {} },
+  },
   [WINDOW_TASK]: {
     action: "dynatrace.automations:run-javascript",
     description: "Works out the briefing day (yesterday in KST, or the date input) as absolute UTC times",
@@ -1468,7 +1534,7 @@ export const morningBriefingWorkflow = (input: MbInput, time: string) => ({
  */
 export const MB_WORKFLOW_PERMISSIONS = [
   "storage:buckets:read", "storage:events:read", "storage:logs:read", "storage:bizevents:read", "storage:metrics:read",
-  "storage:entities:read", "storage:user.events:read", "davis-copilot:conversations:execute", "email:emails:send", "document:documents:write", "automation:workflows:read",
+  "storage:entities:read", "storage:user.events:read", "davis-copilot:conversations:execute", "email:emails:send", "document:documents:write", "automation:workflows:read", "automation:workflows:write",
 ];
 
 /** A saved workflow's settings in one line for the Automation page, or null when not this template's shape. */

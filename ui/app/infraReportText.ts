@@ -348,12 +348,16 @@ const writeNetwork = (byName, language, titles) => {
 
 const WRITERS = { kubernetes: writeKubernetes, host: writeHost, disk: writeDisk, network: writeNetwork };
 
-/** One domain's report: its title, an overview, the priorities and notes - all from the records. */
-const writeReport = (entry, byName, language) => {
+/** One domain's report: its title, its notable line, an overview, charts, the priorities and notes - all from the records. */
+const writeReport = (entry, byName, language, top) => {
   const ko = isKorean(language);
   const titles = Object.fromEntries(entry.queries.map((item) => [item.name, item.title[language]]));
   const { overview, priorities, notes } = WRITERS[entry.domain](byName, language, titles);
-  const parts = ["## " + entry.title[language], "**" + (ko ? "개요" : "Overview") + "**" + NL + NL + overview.join(NL)];
+  const parts = ["## " + DOMAIN_ICONS[entry.domain] + " " + entry.title[language]];
+  if (top) parts.push(top.notable(entry.domain));
+  parts.push("**" + (ko ? "개요" : "Overview") + "**" + NL + NL + overview.join(NL));
+  const charts = chartsFor(entry.domain, byName, language);
+  if (charts) parts.push(charts);
   if (priorities.length > 0) parts.push("**" + (ko ? "우선순위" : "Priorities") + "**" + NL + NL + priorities.map((line, index) => String(index + 1) + ". " + line).join(NL));
   if (notes.length > 0) parts.push("**" + (ko ? "참고" : "Notes") + "**" + NL + NL + notes.join(NL));
   return parts.join(NL + NL);
@@ -377,55 +381,96 @@ const settingChange = (kind, setting, row, language) => {
   return setting === "limit" ? change(word, row.p95_cpu_limits_mcores, row.recommended_limit_mcores, "mcores", language) : change(word, row.p95_cpu_requests_mcores, row.recommended_request_mcores, "mcores", language);
 };
 
-/** The key-action candidates across every domain, risks first, then savings - each with its numbers. */
-const rankActions = (byName, language, scope) => {
+// What each kind of action is expected to bring - fixed words, the numbers stay in the action itself.
+const EFFECTS = {
+  oom: ["OOMKill 재발 방지", "No more OOM kills"],
+  diskFull: ["디스크 가득 참 예방", "No full disk"],
+  memLimit: ["메모리 한계 도달 예방", "Memory headroom back"],
+  cpuLimit: ["CPU 스로틀링 해소", "No more CPU throttling"],
+  hostShort: ["자원 부족 해소", "Enough resources"],
+  scaleUp: ["Pod 배치 실패 예방", "Pods can be scheduled"],
+  saturated: ["네트워크 지연·손실 예방", "No congestion loss"],
+  NO_LIMIT_SET: ["노드 메모리 고갈 예방", "Node memory protected"],
+  NO_REQUESTS_SET: ["필요한 자원 보장", "Resources guaranteed"],
+  INCREASE_REQUESTS: ["축출·지연 예방", "No eviction or slowdown"],
+  reduceRequests: ["예약 자원 반환", "Reserved capacity freed"],
+  hostSaving: ["인스턴스 비용 절감", "Lower instance cost"],
+  updown: ["불필요한 경보 정리", "Fewer false alarms"],
+};
+const effectOf = (key, language) => EFFECTS[key][isKorean(language) ? 0 : 1];
+
+/**
+ * The key-action items across every domain, risks first, then missing settings, then savings. Each
+ * carries its tier (risk, setup, saving), domain, target, state, action and expected effect for the
+ * action table, and its line - the candidate the AI picks from, worded exactly as before (v23).
+ */
+const rankItems = (byName, language, scope) => {
   const ko = isKorean(language);
   const tag = (domain) => "[" + DOMAINS.find((entry) => entry.domain === domain).short[language] + "] ";
   const on = (domain) => scope[domain] === true;
   const risks = [];
   const savings = [];
+  const item = (tier, domain, target, state, action, effect, line) => ({ tier, domain, target, state, action, effect, line });
   const workloadGroup = (kind, finding) => (on("kubernetes") ? findingOf(byName[queryOfKind(kind)], finding) : undefined);
   // A finding's count names no cluster and no example: next to one example, the AI wrote "the 28 pods
   // of aia-cluster-test-pvc" for 28 workloads across the clusters (diw85600 test run).
+  const groupTarget = (group) => (ko ? "워크로드 " + counted(group.count_workloads_with_finding, language) + " (모든 클러스터 합계)" : fmt(group.count_workloads_with_finding) + " workloads across all clusters");
   const groupLine = (kind, finding, group) => tag("kubernetes") + resourceWord(kind, language) + " · " + findingLabel(finding, language) + (ko ? " 워크로드 " + counted(group.count_workloads_with_finding, language) + " (모든 클러스터 합계): " : ": " + fmt(group.count_workloads_with_finding) + " workloads across all clusters: ") + meaningOf(kind, finding, language);
 
   // Risks: OOM kills, full disks, limits being hit, short hosts and clusters, saturated links.
   for (const row of examplesFor(workloadGroup("memory", "OOM_KILLS")).slice().sort(byDescending((row) => num(row.sum_oom_kills))).slice(0, 3)) {
-    risks.push(tag("kubernetes") + workloadName(row) + (ko ? " - 메모리 OOMKill " + fmt(row.sum_oom_kills) + "회: " : " - " + fmt(row.sum_oom_kills) + " memory OOM kills: ") + memoryChange(row, language) + perPod(row, language));
+    const state = ko ? "메모리 OOMKill " + fmt(row.sum_oom_kills) + "회" : fmt(row.sum_oom_kills) + " memory OOM kills";
+    const action = memoryChange(row, language) + perPod(row, language);
+    risks.push(item("risk", "kubernetes", workloadName(row), state, action, effectOf("oom", language), tag("kubernetes") + workloadName(row) + (ko ? " - 메모리 OOMKill " + fmt(row.sum_oom_kills) + "회: " : " - " + fmt(row.sum_oom_kills) + " memory OOM kills: ") + action));
   }
   if (on("disk")) {
     for (const row of firstNested(byName.disk_overutilized, "examples").slice(0, 3)) {
-      risks.push(tag("disk") + String(row["dt.entity.host.name"]) + " " + String(row["dt.entity.disk.name"]) + (ko ? " - 30일 최대 사용률 " + fmt(row.max_disk_percent) + "%, 크기 " + fmt(row.disk_size_gib) + " GiB, 최소 여유 " + fmt(row.never_used_gib) + " GiB: 확장하거나 정리" : " - 30-day peak " + fmt(row.max_disk_percent) + "%, size " + fmt(row.disk_size_gib) + " GiB, least free " + fmt(row.never_used_gib) + " GiB: grow or clean up"));
+      const target = String(row["dt.entity.host.name"]) + " " + String(row["dt.entity.disk.name"]);
+      const state = ko ? "30일 최대 사용률 " + fmt(row.max_disk_percent) + "%, 크기 " + fmt(row.disk_size_gib) + " GiB, 최소 여유 " + fmt(row.never_used_gib) + " GiB" : "30-day peak " + fmt(row.max_disk_percent) + "%, size " + fmt(row.disk_size_gib) + " GiB, least free " + fmt(row.never_used_gib) + " GiB";
+      const action = ko ? "확장하거나 정리" : "grow or clean up";
+      risks.push(item("risk", "disk", target, state, action, effectOf("diskFull", language), tag("disk") + target + " - " + state + ": " + action));
     }
   }
   for (const row of examplesFor(workloadGroup("memory", "INCREASE_LIMITS")).slice().sort(byDescending((row) => num(row.p95_working_set_mib) / (num(row.p95_limits_mib) || 1))).slice(0, 2)) {
     // At the limit, the caveat goes with the advice: the key actions dropped it (tenant C, fluent-bit).
     const full = num(row.p95_limits_mib) > 0 && num(row.p95_working_set_mib) >= num(row.p95_limits_mib) * 0.99;
     const caveat = full ? (ko ? " - 작업 세트가 제한과 거의 같아 페이지 캐시일 수 있으니 올리기 전에 실제 필요량 확인" : " - the working set is almost at the limit and can be page cache, so check the actual need before raising it") : "";
-    risks.push(tag("kubernetes") + workloadName(row) + (ko ? " - 메모리 작업 세트 " + fmt(row.p95_working_set_mib) + " / 제한 " + fmt(row.p95_limits_mib) + " MiB: " : " - memory working set " + fmt(row.p95_working_set_mib) + " of a " + fmt(row.p95_limits_mib) + " MiB limit: ") + memoryChange(row, language) + perPod(row, language) + caveat);
+    const state = ko ? "메모리 작업 세트 " + fmt(row.p95_working_set_mib) + " / 제한 " + fmt(row.p95_limits_mib) + " MiB" : "memory working set " + fmt(row.p95_working_set_mib) + " of a " + fmt(row.p95_limits_mib) + " MiB limit";
+    const action = memoryChange(row, language) + perPod(row, language) + caveat;
+    risks.push(item("risk", "kubernetes", workloadName(row), state, action, effectOf("memLimit", language), tag("kubernetes") + workloadName(row) + " - " + state + ": " + action));
   }
   for (const row of examplesFor(workloadGroup("cpu", "INCREASE_LIMITS")).slice().sort(byDescending((row) => num(row.throttling_p95))).slice(0, 2)) {
-    risks.push(tag("kubernetes") + workloadName(row) + (ko ? " - CPU 사용량 " + fmt(row.p95_cpu_usage_mcores) + " / 제한 " + fmt(row.p95_cpu_limits_mcores) + " mcores, 스로틀링 지표 " + fmt(row.throttling_p95) + ": " : " - CPU use " + fmt(row.p95_cpu_usage_mcores) + " of a " + fmt(row.p95_cpu_limits_mcores) + " mcores limit, throttling indicator " + fmt(row.throttling_p95) + ": ") + cpuChange(row, language) + perPod(row, language));
+    const state = ko ? "CPU 사용량 " + fmt(row.p95_cpu_usage_mcores) + " / 제한 " + fmt(row.p95_cpu_limits_mcores) + " mcores, 스로틀링 지표 " + fmt(row.throttling_p95) : "CPU use " + fmt(row.p95_cpu_usage_mcores) + " of a " + fmt(row.p95_cpu_limits_mcores) + " mcores limit, throttling indicator " + fmt(row.throttling_p95);
+    const action = cpuChange(row, language) + perPod(row, language);
+    risks.push(item("risk", "kubernetes", workloadName(row), state, action, effectOf("cpuLimit", language), tag("kubernetes") + workloadName(row) + " - " + state + ": " + action));
   }
   if (on("host")) {
     for (const group of firstNested(byName.host_utilization, "utilization_groups").filter((group) => group.utilization === "UNDERPROVISIONED")) {
-      risks.push(tag("host") + hostGroupLabel(group, language) + " " + counted(group.count, language, "machine") + " (" + hostRange(group, language) + "): " + meaningOf("host", "UNDERPROVISIONED", language) + " " + (ko ? "예: " : "For example ") + someNames(hostNames(group), group.count, language));
+      const target = hostGroupLabel(group, language) + " " + counted(group.count, language, "machine");
+      const action = meaningOf("host", "UNDERPROVISIONED", language) + " " + (ko ? "예: " : "For example ") + someNames(hostNames(group), group.count, language);
+      risks.push(item("risk", "host", target, hostRange(group, language), action, effectOf("hostShort", language), tag("host") + target + " (" + hostRange(group, language) + "): " + action));
     }
   }
   if (on("kubernetes")) {
     for (const cluster of examplesOf(byName.k8s_cluster_cpu).filter((cluster) => cluster.finding === "SCALE_UP")) {
-      risks.push(tag("kubernetes") + String(cluster["k8s.cluster.name"]) + (ko ? " - 노드 " + counted(cluster.avg_node_count, language, "machine") + ", 최소 " + counted(cluster.minimum_nodes, language, "machine") + " 필요: 노드를 추가하세요" : " - " + fmt(cluster.avg_node_count) + " nodes, at least " + fmt(cluster.minimum_nodes) + " needed: add nodes"));
+      const target = String(cluster["k8s.cluster.name"]);
+      const state = ko ? "노드 " + counted(cluster.avg_node_count, language, "machine") + ", 최소 " + counted(cluster.minimum_nodes, language, "machine") + " 필요" : fmt(cluster.avg_node_count) + " nodes, at least " + fmt(cluster.minimum_nodes) + " needed";
+      const action = ko ? "노드를 추가하세요" : "add nodes";
+      risks.push(item("risk", "kubernetes", target, state, action, effectOf("scaleUp", language), tag("kubernetes") + target + " - " + state + ": " + action));
     }
   }
   const saturatedRows = on("network") && Array.isArray(byName.network_saturated_interfaces) ? byName.network_saturated_interfaces : [];
   if (saturatedRows.length > 0) {
     const rows = saturatedRows;
-    risks.push(tag("network") + (ko ? "포화 인터페이스 " + counted(rows.length, language) + ": 회선 증설이나 트래픽 분산을 검토하세요. 예: " : rows.length + " saturated interfaces: consider an upgrade or rerouting. For example ") + someNames(rows.map((row) => String(row.device) + " " + String(row.interface)), rows.length, language));
+    const names = someNames(rows.map((row) => String(row.device) + " " + String(row.interface)), rows.length, language);
+    const target = ko ? "포화 인터페이스 " + counted(rows.length, language) : rows.length + " saturated interfaces";
+    const action = ko ? "회선 증설이나 트래픽 분산을 검토하세요. 예: " + names : "consider an upgrade or rerouting. For example " + names;
+    risks.push(item("risk", "network", target, ko ? "7일 p95 85% 이상" : "7-day p95 at 85% or more", action, effectOf("saturated", language), tag("network") + target + ": " + action));
   }
   for (const [kind, finding] of [["memory", "NO_LIMIT_SET"], ["memory", "NO_REQUESTS_SET"], ["cpu", "NO_REQUESTS_SET"], ["memory", "INCREASE_REQUESTS"], ["cpu", "INCREASE_REQUESTS"]]) {
     const group = workloadGroup(kind, finding);
     if (!group || !(num(group.count_workloads_with_finding) > 0)) continue;
-    risks.push(groupLine(kind, finding, group));
+    risks.push(item("setup", "kubernetes", groupTarget(group), resourceWord(kind, language) + " · " + findingLabel(finding, language), meaningOf(kind, finding, language), effectOf(finding, language), groupLine(kind, finding, group)));
   }
 
   // Savings: nodes, disk space, reserved capacity, idle hosts.
@@ -437,14 +482,20 @@ const rankActions = (byName, language, scope) => {
       const now = num(cluster.removable_nodes) ?? 0;
       const later = resized ? num(resized.removable_nodes_after) ?? 0 : 0;
       if (now <= 0 && later <= 0) continue;
-      savings.push(tag("kubernetes") + name + (ko
-        ? " - 노드 " + counted(cluster.avg_node_count, language, "machine") + ": 지금 최소 " + counted(cluster.minimum_nodes, language, "machine") + "로 " + counted(now, language, "machine") + " 축소 가능" + (resized ? ", Pod 요청을 권장값으로 바꾸면 최소 " + counted(resized.minimum_nodes_after, language, "machine") + "로 " + counted(later, language, "machine") + " 축소 가능" : "")
-        : " - " + fmt(cluster.avg_node_count) + " nodes: at least " + fmt(cluster.minimum_nodes) + " needed now, so " + fmt(now) + " can go" + (resized ? "; with the recommended pod requests at least " + fmt(resized.minimum_nodes_after) + ", so " + fmt(later) + " can go" : "")));
+      const action = ko
+        ? "지금 최소 " + counted(cluster.minimum_nodes, language, "machine") + "로 " + counted(now, language, "machine") + " 축소 가능" + (resized ? ", Pod 요청을 권장값으로 바꾸면 최소 " + counted(resized.minimum_nodes_after, language, "machine") + "로 " + counted(later, language, "machine") + " 축소 가능" : "")
+        : "at least " + fmt(cluster.minimum_nodes) + " needed now, so " + fmt(now) + " can go" + (resized ? "; with the recommended pod requests at least " + fmt(resized.minimum_nodes_after) + ", so " + fmt(later) + " can go" : "");
+      const state = ko ? "노드 " + counted(cluster.avg_node_count, language, "machine") : fmt(cluster.avg_node_count) + " nodes";
+      const most = Math.max(now, later);
+      savings.push(item("saving", "kubernetes", name, state, action, ko ? "노드 최대 " + counted(most, language, "machine") + " 절감" : "up to " + fmt(most) + " nodes fewer", tag("kubernetes") + name + " - " + state + ": " + action));
     }
   }
   if (on("disk")) {
     for (const group of firstNested(byName.disk_underutilized, "groups").slice(0, 3)) {
-      savings.push(tag("disk") + (ko ? String(group.mount) + " " + fmt(group.disk_size_gib) + " GiB 디스크 " + counted(group.disks, language) + " - 30일 최대 사용량 " + fmt(group.max_used_gib) + " GiB: " + fmt(group.recommended_size_gib) + " GiB로 줄이면 " + fmt(group.reclaimable_gib) + " GiB 회수" : String(group.mount) + ", " + fmt(group.disks) + " disks of " + fmt(group.disk_size_gib) + " GiB - 30-day peak " + fmt(group.max_used_gib) + " GiB: shrunk to " + fmt(group.recommended_size_gib) + " GiB, " + fmt(group.reclaimable_gib) + " GiB freed"));
+      const target = ko ? String(group.mount) + " " + fmt(group.disk_size_gib) + " GiB 디스크 " + counted(group.disks, language) : String(group.mount) + ", " + fmt(group.disks) + " disks of " + fmt(group.disk_size_gib) + " GiB";
+      const state = ko ? "30일 최대 사용량 " + fmt(group.max_used_gib) + " GiB" : "30-day peak " + fmt(group.max_used_gib) + " GiB";
+      const action = ko ? fmt(group.recommended_size_gib) + " GiB로 줄이면 " + fmt(group.reclaimable_gib) + " GiB 회수" : "shrunk to " + fmt(group.recommended_size_gib) + " GiB, " + fmt(group.reclaimable_gib) + " GiB freed";
+      savings.push(item("saving", "disk", target, state, action, ko ? fmt(group.reclaimable_gib) + " GiB 회수" : fmt(group.reclaimable_gib) + " GiB freed", tag("disk") + target + " - " + state + ": " + action));
     }
   }
   for (const kind of ["memory", "cpu"]) {
@@ -454,22 +505,176 @@ const rankActions = (byName, language, scope) => {
     const recommended = (row) => num(kind === "memory" ? row.recommended_request_mib : row.recommended_request_mcores);
     const top = examplesFor(group).slice().sort(byDescending((row) => ((requested(row) ?? 0) - (recommended(row) ?? 0)) * (num(row.pods) ?? 1)))[0];
     // The largest reduction on its own line, as an item of its own.
-    if (top) savings.push(tag("kubernetes") + workloadName(top) + " - " + resourceWord(kind, language) + " " + findingLabel("REDUCE_REQUESTS", language) + ": " + settingChange(kind, "requests", top, language) + perPod(top, language));
-    savings.push(groupLine(kind, "REDUCE_REQUESTS", group));
+    if (top) {
+      const state = resourceWord(kind, language) + " " + findingLabel("REDUCE_REQUESTS", language);
+      const action = settingChange(kind, "requests", top, language) + perPod(top, language);
+      savings.push(item("saving", "kubernetes", workloadName(top), state, action, effectOf("reduceRequests", language), tag("kubernetes") + workloadName(top) + " - " + state + ": " + action));
+    }
+    savings.push(item("saving", "kubernetes", groupTarget(group), resourceWord(kind, language) + " · " + findingLabel("REDUCE_REQUESTS", language), meaningOf(kind, "REDUCE_REQUESTS", language), effectOf("reduceRequests", language), groupLine(kind, "REDUCE_REQUESTS", group)));
   }
   if (on("host")) {
     for (const finding of ["UNUSED", "OVERPROVISIONED"]) {
       for (const group of firstNested(byName.host_utilization, "utilization_groups").filter((group) => group.utilization === finding)) {
-        savings.push(tag("host") + hostGroupLabel(group, language) + " " + counted(group.count, language, "machine") + " (" + hostRange(group, language) + "): " + meaningOf("host", finding, language) + " " + (ko ? "예: " : "For example ") + someNames(hostNames(group), group.count, language));
+        const target = hostGroupLabel(group, language) + " " + counted(group.count, language, "machine");
+        const action = meaningOf("host", finding, language) + " " + (ko ? "예: " : "For example ") + someNames(hostNames(group), group.count, language);
+        savings.push(item("saving", "host", target, hostRange(group, language), action, effectOf("hostSaving", language), tag("host") + target + " (" + hostRange(group, language) + "): " + action));
       }
     }
   }
   const updownRows = on("network") && Array.isArray(byName[UPDOWN]) ? byName[UPDOWN] : [];
   if (updownRows.length > 0) {
     const rows = updownRows;
-    savings.push(tag("network") + (ko ? "Up/Down 인터페이스 " + counted(rows.length, language) + ": 의도한 down인지 확인하세요. 예: " : rows.length + " up/down interfaces: check whether they are meant to be down. For example ") + someNames(rows.map((row) => String(row.parentDeviceName)), rows.length, language));
+    const names = someNames(rows.map((row) => String(row.parentDeviceName)), rows.length, language);
+    const target = ko ? "Up/Down 인터페이스 " + counted(rows.length, language) : rows.length + " up/down interfaces";
+    const action = ko ? "의도한 down인지 확인하세요. 예: " + names : "check whether they are meant to be down. For example " + names;
+    savings.push(item("saving", "network", target, "Up/Down", action, effectOf("updown", language), tag("network") + target + ": " + action));
   }
   return risks.concat(savings).slice(0, MAX_CANDIDATES);
+};
+
+/** The key-action candidates: the items' lines. */
+const rankActions = (byName, language, scope) => rankItems(byName, language, scope).map((entry) => entry.line);
+
+// ---- The layout on top: the call, the summary metrics, the action table (v23) --------------------
+const DOMAIN_ICONS = { kubernetes: "☸️", host: "🖥️", disk: "💾", network: "🌐" };
+const TIER_ICONS = { risk: "🔴", setup: "🟠", saving: "🔵" };
+const LAYOUT = {
+  Korean: {
+    callTitle: "## 🧭 종합 판정",
+    calls: { risk: "🔴 안정성 위험 있음", setup: "🟠 설정 보완 필요", saving: "🟢 절감 기회", none: "✅ 조치할 항목 없음" },
+    callLine: (r, s, v) => "안정성 위험 " + r + "건, 설정 보완 " + s + "건, 비용 절감 기회 " + v + "건입니다.",
+    metricsTitle: "## 🔢 요약 지표",
+    metricHeaders: ["영역", "항목", "값", "상태"],
+    actionsTitle: "## 🛠️ 조치 권고",
+    actionHeaders: ["우선순위", "영역", "대상", "현재", "권고 조치", "기대 효과"],
+    priorities: { risk: "🔴 안정성 · 즉시", setup: "🟠 설정 보완 · 이번 주", saving: "🔵 비용 절감 · 계획" },
+    noActions: "조치할 항목이 없습니다.",
+    aiTitle: "### 🤖 AI가 정리한 핵심 조치",
+    notable: "💡 **주목:**",
+    nothing: "이 영역에는 조치할 항목이 없습니다.",
+    noData: "데이터 없음",
+    metrics: {
+      oom: "OOMKill 워크로드", limits: "제한 증가 필요 워크로드", unset: "요청·제한 미설정 (건수 합)", increase: "요청 증가 필요 워크로드", reduce: "요청 감소 가능 워크로드", scaleUp: "노드 부족 클러스터", nodes: "축소 가능 노드 (Pod 요청 조정 후)",
+      under: "과소 프로비저닝 호스트", unused: "미사용 호스트", over: "과다 프로비저닝 호스트",
+      diskFull: "사용률 95% 초과 디스크", diskFree: "회수 가능 디스크 (GiB)",
+      saturated: "포화 인터페이스", updown: "Up/Down 인터페이스",
+    },
+    charts: { cluster: (name) => "#### 클러스터 자원 · " + name + " (할당 가능량 대비 %)", hosts: "#### 호스트 분류", disks: "#### 줄일 수 있는 디스크 (크기 대비 30일 최대 사용량)" },
+    bars: { cpuRequests: "CPU 요청", cpuUsage: "CPU 사용량", memRequests: "메모리 요청", memUsage: "메모리 사용량" },
+  },
+  English: {
+    callTitle: "## 🧭 Overall call",
+    calls: { risk: "🔴 Stability risks", setup: "🟠 Settings to complete", saving: "🟢 Savings only", none: "✅ Nothing to act on" },
+    callLine: (r, s, v) => r + " stability risks, " + s + " settings to complete, " + v + " savings.",
+    metricsTitle: "## 🔢 Summary",
+    metricHeaders: ["Domain", "Item", "Value", "Status"],
+    actionsTitle: "## 🛠️ Recommended actions",
+    actionHeaders: ["Priority", "Domain", "Target", "Now", "Action", "Expected effect"],
+    priorities: { risk: "🔴 stability · now", setup: "🟠 settings · this week", saving: "🔵 savings · plan" },
+    noActions: "Nothing to act on.",
+    aiTitle: "### 🤖 Key actions worded by AI",
+    notable: "💡 **Notable:**",
+    nothing: "Nothing to act on in this domain.",
+    noData: "no data",
+    metrics: {
+      oom: "Workloads with OOM kills", limits: "Workloads needing higher limits", unset: "Requests or limits unset (sum)", increase: "Workloads needing higher requests", reduce: "Workloads whose requests can shrink", scaleUp: "Clusters short of nodes", nodes: "Nodes that can go (after pod rightsizing)",
+      under: "Underprovisioned hosts", unused: "Unused hosts", over: "Overprovisioned hosts",
+      diskFull: "Disks above 95%", diskFree: "Disk that can be freed (GiB)",
+      saturated: "Saturated interfaces", updown: "Up/down interfaces",
+    },
+    charts: { cluster: (name) => "#### Cluster resources · " + name + " (% of allocatable)", hosts: "#### Hosts by finding", disks: "#### Disks that can shrink (30-day peak of their size)" },
+    bars: { cpuRequests: "CPU requests", cpuUsage: "CPU usage", memRequests: "Memory requests", memUsage: "Memory usage" },
+  },
+};
+const layoutOf = (language) => LAYOUT[isKorean(language) ? "Korean" : "English"];
+const FENCE = String.fromCharCode(96).repeat(3);
+const mdCell = (value) => String(value === null || value === undefined || value === "" ? "-" : value).split("|").join("/").split(NL).join(" ");
+const mdTable = (headers, rows) => "| " + headers.join(" | ") + " |" + NL + "|" + headers.map(() => " --- |").join("") + NL + rows.map((row) => "| " + row.map(mdCell).join(" | ") + " |").join(NL);
+// A bar per row: 20 cells for a percent, the label last (Korean letters take two columns).
+const percentBars = (rows) => FENCE + NL + rows.map(([label, value, note]) => {
+  const percent = Math.max(0, Math.min(100, num(value) ?? 0));
+  const filled = Math.round(percent / 5);
+  return "▓".repeat(filled) + "░".repeat(20 - filled) + "  " + String(fmt(value)).padStart(4) + "%  " + label + (note ? " (" + note + ")" : "");
+}).join(NL) + NL + FENCE;
+const shareBars = (rows, total) => {
+  const sum = total || rows.reduce((acc, row) => acc + (num(row[1]) ?? 0), 0);
+  if (!(sum > 0)) return "";
+  return percentBars(rows.map(([label, value]) => [label + " " + fmt(value), Math.round((num(value) ?? 0) * 1000 / sum) / 10]));
+};
+
+/** The charts under a domain's overview - from the same records as its tables. */
+const chartsFor = (domain, byName, language) => {
+  const l = layoutOf(language);
+  const parts = [];
+  if (domain === "kubernetes") {
+    const memory = examplesOf(byName.k8s_cluster_memory);
+    const memoryOf = (name) => (Array.isArray(byName.k8s_cluster_memory) ? byName.k8s_cluster_memory : []).concat(memory).find((row) => row["k8s.cluster.name"] === name) ?? {};
+    for (const cluster of examplesOf(byName.k8s_cluster_cpu).slice(0, 4)) {
+      const name = String(cluster["k8s.cluster.name"]);
+      const mem = memoryOf(name);
+      parts.push(l.charts.cluster(name) + NL + NL + percentBars([
+        [l.bars.cpuRequests, cluster.requests_percent_of_allocatable], [l.bars.cpuUsage, cluster.usage_percent_of_allocatable],
+        [l.bars.memRequests, mem.requests_percent_of_allocatable], [l.bars.memUsage, mem.usage_percent_of_allocatable],
+      ]));
+    }
+  }
+  if (domain === "host" && Array.isArray(byName.host_utilization)) {
+    const groups = firstNested(byName.host_utilization, "utilization_groups").slice().sort((a, b) => findingRank(a.utilization) - findingRank(b.utilization));
+    const bars = shareBars(groups.map((group) => [hostGroupLabel(group, language), num(group.count) ?? 0]), num(byName.host_utilization[0]?.total_hosts));
+    if (bars) parts.push(l.charts.hosts + NL + NL + bars);
+  }
+  if (domain === "disk") {
+    const groups = firstNested(byName.disk_underutilized, "groups").slice(0, 5);
+    if (groups.length > 0) parts.push(l.charts.disks + NL + NL + percentBars(groups.map((group) => [String(group.mount) + " " + fmt(group.disk_size_gib) + " GiB × " + fmt(group.disks), Math.round((num(group.max_used_gib) ?? 0) * 1000 / (num(group.disk_size_gib) || 1)) / 10])));
+  }
+  return parts.join(NL + NL);
+};
+
+/** The call, the summary metrics and the action table, for on top of the reports. */
+const layoutTop = (byName, language, scope) => {
+  const l = layoutOf(language);
+  const items = rankItems(byName, language, scope);
+  const tiers = { risk: items.filter((entry) => entry.tier === "risk").length, setup: items.filter((entry) => entry.tier === "setup").length, saving: items.filter((entry) => entry.tier === "saving").length };
+  const call = tiers.risk > 0 ? "risk" : tiers.setup > 0 ? "setup" : tiers.saving > 0 ? "saving" : "none";
+  const callText = l.callTitle + ": " + l.calls[call] + NL + NL + l.callLine(tiers.risk, tiers.setup, tiers.saving);
+  const rows = [];
+  const metric = (domain, label, value, bad) => rows.push([DOMAIN_ICONS[domain] + " " + DOMAINS.find((entry) => entry.domain === domain).short[language], label, value === null ? l.noData : fmt(value), value === null ? "⚪" : value > 0 ? bad : "🟢"]);
+  const sumOf = (records, findings) => (Array.isArray(records) ? findings.reduce((acc, finding) => acc + countOf(records, finding), 0) : null);
+  if (scope.kubernetes === true) {
+    const memory = byName.k8s_workload_memory, cpu = byName.k8s_workload_cpu;
+    const both = (memoryFindings, cpuFindings) => (Array.isArray(memory) || Array.isArray(cpu) ? (sumOf(memory, memoryFindings) ?? 0) + (sumOf(cpu, cpuFindings) ?? 0) : null);
+    metric("kubernetes", l.metrics.oom, sumOf(memory, ["OOM_KILLS"]), "🔴");
+    metric("kubernetes", l.metrics.limits, both(["INCREASE_LIMITS"], ["INCREASE_LIMITS"]), "🔴");
+    metric("kubernetes", l.metrics.scaleUp, Array.isArray(byName.k8s_cluster_cpu) ? examplesOf(byName.k8s_cluster_cpu).filter((cluster) => cluster.finding === "SCALE_UP").length : null, "🔴");
+    metric("kubernetes", l.metrics.unset, both(["NO_LIMIT_SET", "NO_REQUESTS_SET"], ["NO_REQUESTS_SET"]), "🟠");
+    metric("kubernetes", l.metrics.increase, both(["INCREASE_REQUESTS"], ["INCREASE_REQUESTS"]), "🟠");
+    metric("kubernetes", l.metrics.reduce, both(["REDUCE_REQUESTS"], ["REDUCE_REQUESTS"]), "🔵");
+    const after = Array.isArray(byName.k8s_rightsizing) ? byName.k8s_rightsizing : null;
+    metric("kubernetes", l.metrics.nodes, after ? after.reduce((acc, row) => acc + (num(row.removable_nodes_after) ?? 0), 0) : null, "🔵");
+  }
+  if (scope.host === true) {
+    const groups = Array.isArray(byName.host_utilization) ? firstNested(byName.host_utilization, "utilization_groups") : null;
+    const hosts = (finding) => (groups ? groups.filter((group) => group.utilization === finding).reduce((acc, group) => acc + (num(group.count) ?? 0), 0) : null);
+    metric("host", l.metrics.under, hosts("UNDERPROVISIONED"), "🔴");
+    metric("host", l.metrics.unused, hosts("UNUSED"), "🔵");
+    metric("host", l.metrics.over, hosts("OVERPROVISIONED"), "🔵");
+  }
+  if (scope.disk === true) {
+    metric("disk", l.metrics.diskFull, Array.isArray(byName.disk_overutilized) ? num(byName.disk_overutilized[0]?.count) ?? 0 : null, "🔴");
+    metric("disk", l.metrics.diskFree, Array.isArray(byName.disk_underutilized) ? num(byName.disk_underutilized[0]?.total_reclaimable_gib) ?? 0 : null, "🔵");
+  }
+  if (scope.network === true) {
+    metric("network", l.metrics.saturated, Array.isArray(byName.network_saturated_interfaces) ? byName.network_saturated_interfaces.length : null, "🔴");
+    metric("network", l.metrics.updown, Array.isArray(byName[UPDOWN]) ? byName[UPDOWN].length : null, "🟠");
+  }
+  const metrics = l.metricsTitle + NL + NL + mdTable(l.metricHeaders, rows);
+  const actions = l.actionsTitle + NL + NL + (items.length === 0 ? l.noActions : mdTable(l.actionHeaders, items.map((entry) => [l.priorities[entry.tier], DOMAIN_ICONS[entry.domain] + " " + DOMAINS.find((domain) => domain.domain === entry.domain).short[language], entry.target, entry.state, entry.action, entry.effect])));
+  // The notable line of each domain: its first item in rank.
+  const notable = (domain) => {
+    const first = items.find((entry) => entry.domain === domain);
+    return "> " + l.notable + " " + (first ? TIER_ICONS[first.tier] + " " + first.line.slice(first.line.indexOf("]") + 2) : l.nothing);
+  };
+  return { call, callText, metrics, actions, notable, aiTitle: l.aiTitle, description: l.calls[call] + " · " + l.callLine(tiers.risk, tiers.setup, tiers.saving) };
 };
 
 /**

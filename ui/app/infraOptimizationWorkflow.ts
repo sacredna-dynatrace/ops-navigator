@@ -87,7 +87,14 @@ import { answerLanguageLine } from "./problemAnalysis";
  * to the trash (CLEANUP_TASK).
  * v2: the notebook's title names the domains it covers, and it gets a description.
  */
-export const INFRA_TEMPLATE_VERSION = 22;
+/**
+ * v23: the Morning Briefing's layout on these reports - the overall call (stability risk, settings
+ * to complete, savings), a summary table with status emoji, recommended actions as a table (priority,
+ * domain, target, now, action, expected effect - the same items the AI picks from, worded as before),
+ * a notable line and bar charts per domain (cluster requests and usage of allocatable, hosts by
+ * finding, disks that can shrink), and a header table.
+ */
+export const INFRA_TEMPLATE_VERSION = 23;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";
@@ -839,7 +846,7 @@ const TEXT = {
     none: "리포트 없음",
     created: "생성",
     by: "[Ops Navigator] Infrastructure Optimization",
-    heading: "# 인프라 최적화 리포트",
+    heading: "# 📊 인프라 최적화 리포트",
     createdAt: "생성 시각",
     environment: "환경",
     period: "데이터 기간",
@@ -876,7 +883,7 @@ const TEXT = {
     none: "no report",
     created: "Created",
     by: "[Ops Navigator] Infrastructure Optimization",
-    heading: "# Infrastructure optimization report",
+    heading: "# 📊 Infrastructure optimization report",
     createdAt: "Created",
     environment: "Environment",
     period: "Data period",
@@ -948,6 +955,8 @@ async function collect(execution_id) {
   // Korea time, written out by hand: the runtime's Intl time zones are not guaranteed.
   const stamp = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ") + " KST";
 
+  // The call, the summary table and the action table, from the same ranked items the AI picks from.
+  const top = layoutTop(byName, language, scope);
   const reports = [];
   // Every number of every query, for checking the AI's key actions, which span the domains.
   const allKnown = newKnown();
@@ -962,7 +971,7 @@ async function collect(execution_id) {
     const issues = checkData(own);
     if (issues.length > 0) data.unshift("> ⚠ **" + text.dataCheck + "** " + text.dataCheckNote + NL + issues.slice(0, 20).map((issue) => "> - " + issue).join(NL) + (issues.length > 20 ? NL + "> - " + text.more(issues.length - 20) : ""));
     // A domain whose every query failed has no report, only its note in the tables.
-    const report = entry.queries.some((item) => Array.isArray(own[item.name])) ? writeReport(entry, own, language) : "";
+    const report = entry.queries.some((item) => Array.isArray(own[item.name])) ? writeReport(entry, own, language, top) : "";
     reports.push({ entry, report, issues, data: "### " + entry.title[language] + " - " + text.tables + NL + NL + data.join(NL + NL) });
   }
 
@@ -987,12 +996,10 @@ async function collect(execution_id) {
   } catch (error) {
     summary = "";
   }
-  if (!summary) {
-    const candidates = spreadPick(rankActions(byName, language, scope), 5);
-    summary = candidates.length > 0 ? candidates.map((line) => "- " + line).join(NL) + NL + NL + "_" + text.summaryFallback + "_" : "";
-  }
+  // The action table always; the AI's wording under it when it came back and passed the check.
+  summary = top.actions + (summary ? NL + NL + top.aiTitle + NL + NL + summary : "");
   const resources = resourcesLine(byName, language, scope);
-  if (resources) summary = (summary ? summary + NL + NL : "") + resources;
+  if (resources) summary = summary + NL + NL + resources;
 
   // Which tenant ran this: one person can get these mails from several. The tenant id is the URL's
   // first host label (https://diw85600.apps.dynatrace.com -> diw85600).
@@ -1004,7 +1011,11 @@ async function collect(execution_id) {
   }
   const tenant = environmentUrl.replace(/^https?:\\/\\//, "").split(".")[0];
   const environmentLine = tenant ? "**" + text.environment + ":** " + tenant + " (" + environmentUrl + ")" : "";
-  return { language, text, stamp, covered, reports, title, missing, scopeLine, summary, environmentUrl, tenant, environmentLine, periodLine };
+  // The header as a table, as the Morning Briefing has it.
+  const header = text.heading + NL + NL + "| " + text.item + " | " + text.value + " |" + NL + "| --- | --- |" + NL
+    + [tenant ? [text.environment, "**" + tenant + "** · " + environmentUrl] : null, [text.createdAt, stamp], [text.scope, scopeLine], [text.period, periodLine]]
+      .filter(Boolean).map((row) => "| " + row[0] + " | " + row[1] + " |").join(NL);
+  return { language, text, stamp, covered, reports, title, missing, scopeLine, summary, environmentUrl, tenant, environmentLine, periodLine, top, header };
 }
 `;
 };
@@ -1031,10 +1042,9 @@ const markdown = (text) => ({ id: newId(), type: "markdown", markdown: text });
 const dql = (title, query) => ({ id: newId(), type: "dql", title, showTitle: true, state: { input: { value: query, timeframe: { from: "now()-2h", to: "now()" } } } });
 
 export default async function ({ execution_id }) {
-  const { language, text, stamp, reports, title, missing, scopeLine, summary, environmentUrl, environmentLine, periodLine } = await collect(execution_id);
+  const { language, text, stamp, reports, title, missing, scopeLine, summary, environmentUrl, top, header } = await collect(execution_id);
 
-  const sections = [markdown(text.heading + "\\n\\n" + (environmentLine ? environmentLine + "  \\n" : "") + "**" + text.createdAt + ":** " + stamp + "  \\n**" + text.scope + ":** " + scopeLine + "  \\n**" + text.period + ":** " + periodLine + "\\n\\n" + text.footer)];
-  if (summary) sections.push(markdown(text.summary + "\\n\\n" + summary));
+  const sections = [markdown(header + "\\n\\n" + text.footer), markdown(top.callText + "\\n\\n" + top.metrics), markdown(summary)];
   for (const { entry, report, data } of reports) {
     // The report brings its own title; the domain heading is only for a missing one.
     sections.push(markdown(report ? report : "## " + entry.title[language] + "\\n\\n" + text.missing));
@@ -1043,7 +1053,7 @@ export default async function ({ execution_id }) {
     for (const item of entry.queries) sections.push(dql(item.title[language], item.query));
   }
 
-  const description = text.scope + ": " + scopeLine + (missing.length > 0 ? " (" + text.none + ": " + missing.join(", ") + ")" : "") + " · " + text.created + ": " + stamp + " · " + text.by;
+  const description = top.description + " · " + text.scope + ": " + scopeLine + (missing.length > 0 ? " (" + text.none + ": " + missing.join(", ") + ")" : "") + " · " + text.created + ": " + stamp + " · " + text.by;
   const content = { version: "7", defaultTimeframe: { from: "now()-2h", to: "now()" }, sections };
   const document = await documentsClient.createDocument({
     body: { name: title, description, type: "notebook", content: new Blob([JSON.stringify(content)], { type: "application/json" }) },
@@ -1065,7 +1075,7 @@ import { getEnvironmentUrl } from "@dynatrace-sdk/app-environment";
 
 ${collectReports()}
 export default async function ({ execution_id }) {
-  const { language, text, stamp, reports, title, missing, scopeLine, summary, tenant, environmentLine, periodLine } = await collect(execution_id);
+  const { language, text, stamp, reports, title, missing, scopeLine, summary, tenant, top, header } = await collect(execution_id);
   // The notebook this run made, if it made one (delivery: both); skipped or failed -> no link.
   let notebookUrl = null;
   try {
@@ -1075,8 +1085,7 @@ export default async function ({ execution_id }) {
     notebookUrl = null;
   }
   const link = notebookUrl ? "  \\n**" + text.notebook + ":** [" + text.notebookLink + "](" + notebookUrl + ")" : "";
-  const parts = [text.heading, (environmentLine ? environmentLine + "  \\n" : "") + "**" + text.createdAt + ":** " + stamp + "  \\n**" + text.scope + ":** " + scopeLine + "  \\n**" + text.period + ":** " + periodLine + (missing.length > 0 ? "  \\n**" + text.missingList + ":** " + missing.join(", ") : "") + link];
-  if (summary) parts.push(text.summary + "\\n\\n" + summary);
+  const parts = [header + (missing.length > 0 ? "\\n\\n**" + text.missingList + ":** " + missing.join(", ") : "") + link, top.callText + "\\n\\n" + top.metrics, summary];
   for (const { entry, report, data } of reports) {
     parts.push("---");
     parts.push(report ? report : "## " + entry.title[language] + "\\n\\n" + text.missing);
