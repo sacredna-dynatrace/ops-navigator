@@ -1,0 +1,3 @@
+fetch logs, from: "{PREV_FROM}", to: "{FROM}", samplingRatio: {BASE_SAMPLING}
+| summarize { total = count(), error = countIf(status == "ERROR") }
+| fieldsAdd sampling = {BASE_SAMPLING}, days = 7

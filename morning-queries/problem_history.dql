@@ -1,0 +1,19 @@
+fetch dt.davis.problems, from: "{PREV_FROM}", to: "{TO}"
+| filter dt.davis.is_duplicate == false
+| sort timestamp asc
+| summarize {
+    start = takeLast(event.start),
+    title = takeLast(event.name),
+    category = takeLast(event.category),
+    entity = takeLast(coalesce(root_cause_entity_name, affected_entity_names[0]))
+  }, by: { display_id }
+| filter start >= toTimestamp("{PREV_FROM}") and start < toTimestamp("{TO}")
+| fieldsAdd day = floor(toDouble(start - toTimestamp("{PREV_FROM}")) / 86400000000000.0)
+| summarize {
+    current = countIf(day == 7),
+    previous = countIf(day < 7),
+    last_week = countIf(day == 0),
+    previous_days = countDistinct(if(day < 7, day))
+  }, by: { title, category, entity }
+| sort current desc, previous desc
+| limit 5000

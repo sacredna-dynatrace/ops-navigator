@@ -7,6 +7,15 @@ timeseries {
 | lookup [
     timeseries errors = sum(dt.frontend.error.count, default: 0, scalar: true), by: { dt.rum.application.entity }, from: "{FROM}", to: "{TO}"
   ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { errors }
-| fields application = entityName(dt.rum.application.entity, type: "dt.entity.application"), application_id = dt.rum.application.entity, requests, errors, users, duration_ms = round(duration, decimals: 0)
+| lookup [
+    timeseries {
+        prev_requests = sum(dt.frontend.request.count, default: 0, scalar: true),
+        prev_errors = sum(dt.frontend.error.count, default: 0, scalar: true),
+        prev_duration = avg(dt.frontend.request.duration, scalar: true)
+      }, by: { dt.rum.application.entity }, from: "{PREV_FROM}", to: "{PREV_TO}"
+  ], sourceField: dt.rum.application.entity, lookupField: dt.rum.application.entity, fields: { prev_requests, prev_errors, prev_duration }
+| fields application = entityName(dt.rum.application.entity, type: "dt.entity.application"), application_id = dt.rum.application.entity,
+    requests, errors, users, duration_ms = round(duration, decimals: 0),
+    prev_requests, prev_errors, prev_duration_ms = round(prev_duration, decimals: 0)
 | sort requests desc
 | limit 50

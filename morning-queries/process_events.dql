@@ -1,9 +1,15 @@
-fetch dt.davis.events, from: "{FROM}", to: "{TO}"
+fetch dt.davis.events, from: "{PREV_FROM}", to: "{TO}"
 | filter event.type == "PROCESS_RESTART" or event.type == "PGI_CRASHED_INFO"
+| filter event.start >= toTimestamp("{PREV_FROM}") and event.start < toTimestamp("{TO}")
+| fieldsAdd current = event.start >= toTimestamp("{FROM}"),
+    day = floor(toDouble(event.start - toTimestamp("{PREV_FROM}")) / 86400000000000.0)
 | summarize {
-    events = countDistinct(event.id),
+    events = countDistinct(if(current, event.id)),
+    previous = countDistinct(if(not current, event.id)),
+    previous_days = countDistinct(if(not current, day)),
     process = takeLast(dt.entity.process_group_instance.name),
     host = takeLast(dt.entity.host.name)
   }, by: { event.type, dt.entity.process_group_instance }
+| filter events > 0
 | sort events desc
 | limit 50

@@ -5,10 +5,16 @@ timeseries {
   }, by: { dt.entity.service }, from: "{FROM}", to: "{TO}"
 | filter requests > 0
 | lookup [
-    timeseries prev_requests = sum(dt.service.request.count, scalar: true), by: { dt.entity.service }, from: "{PREV_FROM}", to: "{PREV_TO}"
-  ], sourceField: dt.entity.service, lookupField: dt.entity.service, fields: { prev_requests }
+    timeseries {
+        prev_requests = sum(dt.service.request.count, scalar: true),
+        prev_failures = sum(dt.service.request.failure_count, scalar: true),
+        prev_response_time = avg(dt.service.request.response_time, scalar: true)
+      }, by: { dt.entity.service }, from: "{PREV_FROM}", to: "{PREV_TO}"
+  ], sourceField: dt.entity.service, lookupField: dt.entity.service, fields: { prev_requests, prev_failures, prev_response_time }
 | fields service = entityName(dt.entity.service), service_id = dt.entity.service, requests, prev_requests,
     failure_rate = round(100.0 * failures / requests, decimals: 2),
-    response_time_ms = round(response_time / 1000, decimals: 1)
+    prev_failure_rate = if(prev_requests > 0, round(100.0 * prev_failures / prev_requests, decimals: 2)),
+    response_time_ms = round(response_time / 1000, decimals: 1),
+    prev_response_time_ms = round(prev_response_time / 1000, decimals: 1)
 | sort requests desc
 | limit 2000

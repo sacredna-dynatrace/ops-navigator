@@ -1,5 +1,7 @@
-fetch dt.davis.events, from: "{FROM}", to: "{TO}"
+fetch dt.davis.events, from: "{PREV_FROM}", to: "{TO}"
 | filter event.type != "PROBLEM_UPDATE"
-| summarize events = countDistinct(event.id), by: { event.type }
+| filter event.start >= toTimestamp("{PREV_FROM}") and event.start < toTimestamp("{TO}")
+| fieldsAdd current = event.start >= toTimestamp("{FROM}")
+| summarize { events = countDistinct(if(current, event.id)), previous = countDistinct(if(not current, event.id)) }, by: { event.type }
 | sort events desc
 | limit 30

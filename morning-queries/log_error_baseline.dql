@@ -1,0 +1,9 @@
+fetch logs, from: "{PREV_FROM}", to: "{FROM}", samplingRatio: {BASE_SAMPLING}
+| filter status == "ERROR"
+| fieldsAdd source = coalesce(k8s.workload.name, entityName(dt.entity.process_group), log.source),
+    message = substring(replacePattern(content, "DIGIT+", "#"), from: 0, to: 120),
+    day = floor(toDouble(timestamp - toTimestamp("{PREV_FROM}")) / 86400000000000.0)
+| summarize { count = count(), days = countDistinct(day) }, by: { source, message }
+| sort count desc
+| limit 3000
+| fieldsAdd sampling = {BASE_SAMPLING}

@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { forDay, generate, QUERY_NAMES, readQuery } from "./gen-morning-queries.mjs";
+import { baseSampling, forDay, generate, QUERY_NAMES, readQuery } from "./gen-morning-queries.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const work = join(root, "tmp", "morning-check");
@@ -49,15 +49,19 @@ if (context) {
   mkdirSync(target, { recursive: true });
   const start = Date.parse(`${day}T00:00:00+09:00`);
   const iso = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
-  writeFileSync(join(target, "window.json"), JSON.stringify({ day, from: iso(start), to: iso(start + 864e5), prevFrom: iso(start - 7 * 864e5), prevTo: iso(start - 6 * 864e5), sampling }, null, 1));
+  writeFileSync(join(target, "window.json"), JSON.stringify({ day, from: iso(start), to: iso(start + 864e5), prevFrom: iso(start - 7 * 864e5), prevTo: iso(start - 6 * 864e5), sampling, baseSampling: baseSampling(sampling) }, null, 1));
   for (const name of QUERY_NAMES) {
     const file = join(work, `${name}.dql`);
     writeFileSync(file, forDay(readQuery(name), day, sampling));
     try {
-      const output = execFileSync("dtctl", ["--context", context, "query", "-f", file, "-o", "json", "--max-result-records", "25000"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
-      const records = JSON.parse(output.slice(output.indexOf("{"))).records ?? [];
+      // -A: the agent envelope carries the query's scanned bytes - the daily cost of each query.
+      const output = execFileSync("dtctl", ["--context", context, "query", "-f", file, "-o", "json", "-A", "--max-result-records", "25000"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+      const parsed = JSON.parse(output.slice(output.indexOf("{")));
+      if (parsed.ok === false) throw Object.assign(new Error(JSON.stringify(parsed.error)), { stderr: JSON.stringify(parsed.error) });
+      const records = parsed.result?.records ?? parsed.records ?? [];
+      const scanned = /"scannedBytes":\s*"?(\d+)/.exec(output);
       writeFileSync(join(target, `${name}.json`), JSON.stringify(records, null, 1));
-      ok(`${name}: ${records.length} records`);
+      ok(`${name}: ${records.length} records${scanned ? `, ${(Number(scanned[1]) / 1e9).toFixed(2)} GB scanned` : ""}`);
     } catch (error) {
       // A failed query is a failed task in the workflow: no file, and the section says it failed.
       console.log(`  --   ${name}: failed (${String(error.stderr ?? error.message).split("\n")[0].slice(0, 160)})`);
@@ -108,12 +112,31 @@ for (const set of sets) {
   }
   for (const language of ["Korean", "English"]) {
     const briefing = report.buildBriefing(byName, window, language, "https://example.apps.dynatrace.com");
-    const text = [briefing.kpi, "## Candidates", briefing.candidates.map((line, index) => index + 1 + ". " + line).join("\n"), ...briefing.sections.map((section) => section.title + "\n\n" + section.body)].join("\n\n");
+    const text = [briefing.top, briefing.kpi, "## Candidates", briefing.candidates.map((line, index) => index + 1 + ". " + line).join("\n"), ...briefing.sections.map((section) => section.title + "\n\n" + section.body)].join("\n\n");
     writeFileSync(join(work, `${set}-${language}.md`), text);
     const bad = ["undefined", "NaN", "[object Object]", "Infinity"].filter((word) => text.includes(word));
     if (bad.length > 0) fail(`${set} (${language}): the briefing shows ${bad.join(", ")}`);
     else ok(`${set} (${language}): ${briefing.candidates.length} candidates, five sections (tmp/morning-check/${set}-${language}.md)`);
   }
+}
+
+// 3b. Where signals meet: a problem on a host and a crash on the same host under its full name must
+// come together as one place - the host is "k8s-w1" in one table and "k8s-w1.hadaruns.internal" in another.
+console.log("Signals meeting (synthetic)");
+{
+  const window = { day: "2026-11-28", from: "2026-11-27T15:00:00Z", to: "2026-11-28T15:00:00Z", sampling: 100, baseSampling: 1000 };
+  const byName = {
+    problems: [{ display_id: "P-1", event_id: "1_2V2", title: "Process unavailable", category: "AVAILABILITY", start: "2026-11-28T01:00:00Z", end: null, open_at_end: true, opened_in_window: true, duration_minutes: 840, affected_names: ["k8s-w1.hadaruns.internal"], root_cause: null, affected_users: 0 }],
+    problem_history: [],
+    process_events: [{ "event.type": "PGI_CRASHED_INFO", events: 2, previous: 0, previous_days: 0, process: "payment", host: "k8s-w1" }],
+    services: [], log_levels: [{ total: 10, error: 0, warn: 0 }], log_errors: [], log_baseline: [{ total: 70, error: 0 }], log_error_baseline: [],
+    host_cpu: [], davis_events: [], deployments: [], rum: [], bizevents: [],
+  };
+  const briefing = report.buildBriefing(byName, window, "Korean", "");
+  if (briefing.top.includes("신호가 모인 곳") && briefing.top.includes("**k8s-w1**")) ok("a problem and a crash on k8s-w1 meet under one name");
+  else fail("the problem and the crash on k8s-w1 did not meet:\n" + briefing.top);
+  if (briefing.level === "critical") ok("a crash makes the call 'act now'");
+  else fail(`a crash gave the call ${briefing.level}`);
 }
 
 // 4. The AI summary check.

@@ -7,6 +7,7 @@ fetch dt.davis.problems, from: toTimestamp("{FROM}") - 30d, to: "{TO}"
     category = takeLast(event.category),
     title = takeLast(event.name),
     root_cause = takeLast(root_cause_entity_name),
+    affected_names = takeLast(affected_entity_names),
     affected_entities = takeLast(arraySize(affected_entity_ids)),
     affected_users = takeLast(affected_users_count),
     event_id = takeLast(event.id)

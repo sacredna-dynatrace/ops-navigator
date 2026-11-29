@@ -1,6 +1,9 @@
 timeseries cpu = avg(dt.host.cpu.usage), by: { dt.entity.host }, from: "{FROM}", to: "{TO}", interval: 1h
 | fieldsAdd avg_cpu = arrayAvg(cpu), peak_cpu = arrayMax(cpu)
 | filter isNotNull(avg_cpu)
-| fields host = entityName(dt.entity.host), host_id = dt.entity.host, avg_cpu = round(avg_cpu, decimals: 1), peak_cpu = round(peak_cpu, decimals: 1)
+| lookup [
+    timeseries prev_avg = avg(dt.host.cpu.usage, scalar: true), by: { dt.entity.host }, from: "{PREV_FROM}", to: "{FROM}"
+  ], sourceField: dt.entity.host, lookupField: dt.entity.host, fields: { prev_avg }
+| fields host = entityName(dt.entity.host), host_id = dt.entity.host, avg_cpu = round(avg_cpu, decimals: 1), peak_cpu = round(peak_cpu, decimals: 1), week_avg_cpu = round(prev_avg, decimals: 1)
 | sort avg_cpu desc
 | limit 2000

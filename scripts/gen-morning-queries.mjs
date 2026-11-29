@@ -14,9 +14,12 @@ const target = join(root, "ui", "app", "morningBriefingQueries.ts");
 // The order the workflow lays the query tasks out in, section by section.
 export const QUERY_NAMES = [
   "problems",
+  "problem_history",
   "services",
   "log_levels",
   "log_errors",
+  "log_baseline",
+  "log_error_baseline",
   "host_cpu",
   "process_events",
   "davis_events",
@@ -27,12 +30,15 @@ export const QUERY_NAMES = [
 
 export const readQuery = (name) => readFileSync(join(root, "morning-queries", `${name}.dql`), "utf8").replace(/\r\n/g, "\n").trimEnd();
 
+/** The 7-day log baseline reads ten times sparser than the day: 7 days cost 0.7 of one. */
+export const baseSampling = (sampling) => Math.min(10000, sampling * 10);
+
 /** The query for one KST day: 2026-11-28 -> 2026-11-27T15:00:00Z to 2026-11-28T15:00:00Z, compared with 2026-11-21. */
 export const forDay = (query, day, sampling) => {
   const start = Date.parse(`${day}T00:00:00+09:00`);
   const iso = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
-  const values = { FROM: iso(start), TO: iso(start + 864e5), PREV_FROM: iso(start - 7 * 864e5), PREV_TO: iso(start - 6 * 864e5), SAMPLING: String(sampling) };
-  return query.replace(/\{(FROM|TO|PREV_FROM|PREV_TO|SAMPLING)\}/g, (_, key) => values[key]);
+  const values = { FROM: iso(start), TO: iso(start + 864e5), PREV_FROM: iso(start - 7 * 864e5), PREV_TO: iso(start - 6 * 864e5), SAMPLING: String(sampling), BASE_SAMPLING: String(baseSampling(sampling)) };
+  return query.replace(/\{(FROM|TO|PREV_FROM|PREV_TO|SAMPLING|BASE_SAMPLING)\}/g, (_, key) => values[key]);
 };
 
 export const generate = () => {
