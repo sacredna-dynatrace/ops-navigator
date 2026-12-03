@@ -3,6 +3,7 @@ import { PageLayout } from "@dynatrace/strato-components/layouts";
 import React from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Header } from "./components/Header";
+import { usePageSettings } from "./hooks/usePageSettings";
 import { SegmentQueryScope } from "./components/SegmentQueryScope";
 import { TagFilterProvider } from "./components/SharedFilters";
 import { Automation } from "./pages/Automation";
@@ -11,6 +12,7 @@ import { Home } from "./pages/Home";
 import { Starfield } from "./pages/Starfield";
 
 export const App = () => {
+  const { showStarfield, isLoading } = usePageSettings();
   return (
     <PageLayout>
       <PageLayout.Header>
@@ -29,7 +31,8 @@ export const App = () => {
                 <Route path="/automation" element={<Automation />} />
                 <Route path="/blast-radius" element={<BlastRadius />} />
                 <Route path="/topology" element={<Home />} />
-                <Route path="/starfield" element={<Starfield />} />
+                {/* Switched off in the app settings: a bookmarked link lands on the first page instead. */}
+                <Route path="/starfield" element={showStarfield ? (isLoading ? null : <Starfield />) : <Navigate to="/blast-radius" replace />} />
               </Routes>
             </TagFilterProvider>
           </SegmentQueryScope>

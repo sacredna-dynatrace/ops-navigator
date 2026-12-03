@@ -1,0 +1,18 @@
+{
+  "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
+  "dynatrace": "1",
+  "schemaId": "pages",
+  "version": "1.0.0",
+  "displayName": "Pages",
+  "description": "Which Ops Navigator pages appear for everyone in this environment. Only users allowed to write app settings can change it.",
+  "multiObject": false,
+  "properties": {
+    "showStarfield": {
+      "displayName": "Show the Starfield page",
+      "description": "The response-time scatter of individual requests. It reads root spans (request names and durations); switch it off where that should not be shown.",
+      "type": "boolean",
+      "nullable": false,
+      "default": true
+    }
+  }
+}

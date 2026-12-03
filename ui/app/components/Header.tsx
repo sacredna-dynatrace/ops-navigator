@@ -2,11 +2,15 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { AppHeader } from "@dynatrace/strato-components/layouts";
 import { getAppVersion } from "@dynatrace-sdk/app-environment";
+import { usePageSettings } from "../hooks/usePageSettings";
 
 const appVersion = getAppVersion();
 const APP_VERSION = appVersion.startsWith("dt.missing") ? "dev" : appVersion;
 
 export const Header = () => {
+  // Starfield can be switched off per environment in the app settings; it stays out of the header
+  // until the settings came back, so a hidden page does not flash in.
+  const { showStarfield, isLoading } = usePageSettings();
   return (
     <AppHeader>
       <AppHeader.Navigation>
@@ -17,9 +21,11 @@ export const Header = () => {
         <AppHeader.NavigationItem as={Link} to="/topology">
           Topology
         </AppHeader.NavigationItem>
-        <AppHeader.NavigationItem as={Link} to="/starfield">
-          Starfield
-        </AppHeader.NavigationItem>
+        {showStarfield && !isLoading && (
+          <AppHeader.NavigationItem as={Link} to="/starfield">
+            Starfield
+          </AppHeader.NavigationItem>
+        )}
         <AppHeader.NavigationItem as={Link} to="/automation">
           Automation
         </AppHeader.NavigationItem>

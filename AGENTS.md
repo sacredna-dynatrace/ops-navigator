@@ -148,6 +148,7 @@ npm run update           # Update dt-app and SDK dependencies to latest compatib
 
 ```text
 app.config.json              # App metadata: name, ID, version, environmentUrl, scopes
+settings/schemas/pages.schema.json  # App settings an admin sets per environment (showStarfield); read by ui/app/hooks/usePageSettings.ts
 package.json                 # npm scripts and dependencies
 eslint.config.mjs            # ESLint flat config (security + Strato import rules)
 ui/
