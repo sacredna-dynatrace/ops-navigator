@@ -408,6 +408,14 @@ ${podUtilizationLookup("memory_limits_bytes", "dt.kubernetes.container.limits_me
  * Smartscape PROCESS ids through `id_classic`, and appended to the Smartscape edges. Dropping the
  * old network-bytes query without this lost that service's only connection.
  *
+ * Smartscape's `SERVICE runs_on PROCESS` can also point only at processes that are gone. On tenant D
+ * (tenant D, 2026-12-03) the busiest nginx service (`_:80`, Docker containers whose processes get
+ * new ids on every restart) had 19 such edges, all to processes that ended two days earlier, and no
+ * edge to its 24 live processes; its classic `runs_on` names only the process group. So a service
+ * with no live process from either source is placed on every live process of the process group its
+ * requests report (`dt.process_group.id` on `dt.service.request.count`) - only those services, so a
+ * large process group is not repeated for services already placed (83 -> 101 services placed there).
+ *
  * Each process is also followed to its pod (`PROCESS runs_on CONTAINER`, `CONTAINER is_part_of
  * K8S_POD`), so a service running inside a pod is placed on that pod's workload rather than on a
  * process group that would draw the same process a second time.
@@ -429,6 +437,30 @@ const serviceProcessQuery = (timeframe: ResolvedTimeframe) => `fetch dt.entity.s
     smartscapeEdges runs_on, ${timeWindow(timeframe)}
     | filter source_type == "SERVICE" and target_type == "PROCESS"
     | fields service_id = toString(source_id), process_id = toString(target_id)
+  ]
+| append [
+    timeseries n = sum(dt.service.request.count, default: 0, scalar: true), by: { dt.entity.service, dt.process_group.id }, ${timeWindow(timeframe)}
+    | filter isNotNull(dt.process_group.id)
+    | fields service_id = toString(dt.entity.service), pg_key = toString(dt.process_group.id)
+    | lookup [
+        smartscapeEdges runs_on, ${timeWindow(timeframe)}
+        | filter source_type == "SERVICE" and target_type == "PROCESS"
+        | fields service_id = toString(source_id), process_id = toString(target_id)
+        | lookup [
+            smartscapeNodes PROCESS, ${timeWindow(timeframe)}
+            | fields process_id = toString(id), live = true
+          ], sourceField: process_id, lookupField: process_id, fields: { live }
+        | filter live
+        | dedup service_id
+      ], sourceField: service_id, lookupField: service_id, fields: { live }
+    | filter isNull(live)
+    | lookup [
+        smartscapeNodes PROCESS, ${timeWindow(timeframe)}
+        | summarize ids = collectDistinct(toString(id)), by: { pg_key = toString(dt.process_group.id) }
+      ], sourceField: pg_key, lookupField: pg_key, fields: { ids }
+    | expand ids
+    | filter isNotNull(ids)
+    | fields service_id, process_id = ids
   ]
 | filter isNotNull(process_id)
 | dedup { service_id, process_id }

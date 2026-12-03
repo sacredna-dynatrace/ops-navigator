@@ -420,6 +420,18 @@ process is then followed to its pod (`PROCESS runs_on CONTAINER`, `CONTAINER is_
 a service whose process sits in a pod on the map is linked to that pod's workload, not to a process
 group, so one process is never drawn as both.
 
+**Smartscape's `SERVICE runs_on PROCESS` can point only at dead processes.** On tenant D (2026-12-03) the busiest nginx service `_:80` runs in Docker containers (not Kubernetes) whose
+processes get new ids on every restart. In a 2-hour window it had 19 `runs_on` edges, every one to a
+PROCESS whose lifetime ended two days earlier - so `smartscapeNodes PROCESS` for the window has no
+such node, the `pg_id` lookup came back null and the row was dropped - and no edge to any of the 24
+live nginx processes of its process group. Its classic `runs_on` names only the process group and
+hosts, no process group instance. The service sat on the map with nothing in the third column.
+`serviceProcess` now appends a fallback: a service whose request metric names a process group
+(`dt.process_group.id`) and which has **no live process** from the Smartscape edges is placed on
+every live process of that group. Restricted to those services so a big process group is not
+repeated for every service already placed: tenant D went from 83 to 101 placed services, 169 -> 507
+rows (cap 5000).
+
 This replaced the service → host query built on `dt.process.network.bytes_*`. It drew an edge only
 where that metric was non-zero, so on a tenant whose hosts did not report it a VM-hosted service
 showed no host at all - a RUM app's services could be selected and the two right columns stayed
