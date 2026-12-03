@@ -3,7 +3,7 @@
   "environmentUrl": "https://diw85600.apps.dynatrace.com/",
   "app": {
     "name": "Ops Navigator",
-    "version": "1.0.36",
+    "version": "1.0.37",
     "description": "See how your system connects, where problems spread, and let AI explain why",
     "id": "my.ops.navigator",
     "scopes": [
@@ -18,8 +18,12 @@
       { "name": "storage:filter-segments:read", "comment": "List and apply segments in the topology map's segment selector" },
       { "name": "automation:workflows:read", "comment": "Show whether the Analyze Problem workflows exist and are switched on (optional: the page works without it)" },
       { "name": "storage:events:write", "comment": "Send the business event that runs the on-demand Analyze Problem workflow (SRE agent로 분석)" },
-      { "name": "app-settings:objects:read", "comment": "Read the page switches an administrator sets in the app settings (settings/schemas/pages.schema.json), e.g. hiding Starfield" }
+      { "name": "app-settings:objects:read", "comment": "Read the page switches an administrator sets in the app settings (settings/schemas/pages.schema.json), e.g. hiding Starfield" },
+      { "name": "app-settings:objects:write", "comment": "Save the page switches from the Pages settings widget in the Settings app (settings/pages.widget.tsx); the user's own permission still decides who may" }
     ],
+    "settings": {
+      "pages": { "name": "Pages", "description": "Which Ops Navigator pages appear for everyone in this environment, e.g. hiding Starfield", "schemaIds": ["pages"] }
+    },
     "actions": [
       { "name": "build-analysis-prompt", "title": "Build problem analysis prompt", "description": "Builds the Blast radius page's Analyze problem prompt for a Davis problem, for an AI task in a workflow" }
     ]
