@@ -740,7 +740,7 @@ const addProcessGroups = ({ nodes, edges }: TopologyData, placements: DqlRecord[
     }
     if (!group.processes?.some((process) => process.id === processId)) {
       const problems = problemsByEntity.get(classic) ?? 0;
-      group.processes?.push({ id: processId, classicId: classic, name: text(record, "process") || processId, host: text(record, "host_name"), problems });
+      group.processes?.push({ id: processId, classicId: classic, name: text(record, "process") || processId, host: text(record, "host_name"), hostId: text(record, "host_id"), problems });
       group.value += 1;
       group.problems = (group.problems ?? 0) + problems;
     }

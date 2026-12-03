@@ -5,7 +5,7 @@ import { MessageContainer } from "@dynatrace/strato-components/content";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { RefreshControl } from "../components/RefreshControl";
 import { TopologyGraph, formatEdgeValue, formatNodeValue, formatThroughput, type TopologyNode, type TopologySort } from "../components/TopologyGraph";
-import { buildTileLinks, buildEntityLink } from "../components/TileLinks";
+import { buildTileLinks, buildEntityLink, buildProcessLink } from "../components/TileLinks";
 import { SortControl } from "../components/SortControl";
 import { PerColumnControl, readPerColumn } from "../components/PerColumnControl";
 import { TagControl } from "../components/TagControl";
@@ -282,7 +282,8 @@ export const Home = () => {
       } else if (selectedNode.processes) {
         queryKey = "serviceProcess";
         const processes = selectedNode.processes;
-        const hosts = new Set(processes.map((process) => process.host).filter(Boolean));
+        // By id: on tenant D six hosts shared two names, and the tile said 2.
+        const hosts = new Set(processes.map((process) => process.hostId || process.host).filter(Boolean));
         rows = [
           { label: "Processes", value: `${processes.length}` },
           { label: "Hosts", value: `${hosts.size}` },
@@ -291,11 +292,15 @@ export const Home = () => {
         // Problems first, then by host, so instances on the same machine sit together.
         const ordered = [...processes].sort((a, b) => b.problems - a.problems || a.host.localeCompare(b.host) || a.name.localeCompare(b.name));
         const shown = ordered.slice(0, WORKLOAD_PODS_SHOWN);
-        podList = <><hr /><span>Processes</span><div className="workload-pods">{shown.map((process) => <div className="workload-pod" key={process.id}>
-          <StatusIcon problem={process.problems > 0} />
-          <span className="workload-process-name" title={process.name}>{process.name}</span>
-          <b>{process.host || "—"}</b>
-        </div>)}{ordered.length > shown.length && <span className="workload-pods-more">+{ordered.length - shown.length} more processes</span>}</div></>;
+        // Each process opens in the infrastructure app (which shows its container too), each host on its host page.
+        podList = <><hr /><span>Processes</span><div className="workload-pods">{shown.map((process) => {
+          const processHref = buildProcessLink(process.classicId || process.id.replace(/^PROCESS-/, "PROCESS_GROUP_INSTANCE-"), timeframe);
+          return <div className="workload-pod workload-process" key={process.id}>
+            <StatusIcon problem={process.problems > 0} />
+            {processHref ? <a href={processHref} target="_blank" rel="noopener noreferrer" title={`Open process ${process.name} in Dynatrace`}>{process.name}</a> : <span className="workload-process-name" title={process.name}>{process.name}</span>}
+            {process.hostId ? <a className="workload-process-host" href={buildEntityLink("infrastructure", process.hostId, timeframe)} target="_blank" rel="noopener noreferrer" title={`Open host ${process.host || process.hostId} in Dynatrace`}>{process.host || process.hostId}</a> : <b>{process.host || "—"}</b>}
+          </div>;
+        })}{ordered.length > shown.length && <span className="workload-pods-more">+{ordered.length - shown.length} more processes</span>}</div></>;
       } else if (service) {
         rows = [
           { label: "Latency p50", value: formatLatency(service.p50Micros) },

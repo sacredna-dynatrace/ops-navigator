@@ -25,7 +25,7 @@ export type TopologyNode = {
   /** Set on a workload node only: the pod node ids it stands for. */
   members?: string[];
   /** Set on a process-group node only: its processes, which exist on the map only through it. */
-  processes?: { id: string; classicId: string; name: string; host: string; problems: number }[];
+  processes?: { id: string; classicId: string; name: string; host: string; hostId: string; problems: number }[];
   /** A stand-in rather than an entity - the external callers of entry services without RUM. */
   virtual?: boolean;
 };

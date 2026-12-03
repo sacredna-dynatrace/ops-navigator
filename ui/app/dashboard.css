@@ -78,6 +78,9 @@
 .workload-pod { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
 .workload-pod a, .workload-process-name { overflow: hidden; color: var(--dashboard-ink); text-overflow: ellipsis; white-space: nowrap; }
 .workload-pod b { color: var(--dashboard-muted); font-weight: 600; }
+/* Long EC2 host names squeezed the process name to nothing: both columns shrink, the host more. */
+.workload-process { grid-template-columns: 12px minmax(0, 1fr) minmax(0, 1.6fr); }
+.workload-pod a.workload-process-host { color: var(--dashboard-muted); font-weight: 600; text-align: right; }
 .workload-pods-more { color: var(--dashboard-muted); font-size: 11px; }
 .topology-node-meta, .topology-edge-label { fill: var(--dashboard-muted); font-size: 10px; }
 .topology-edge-label { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
