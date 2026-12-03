@@ -51,7 +51,11 @@ import { answerLanguageLine } from "./problemAnalysis";
  * v6: cleanup_old_versions moves older versions of this template to the trash on each run - "make
  * again" on the card left a v3 and a v5 side by side, which would mail the briefing twice.
  */
-export const MB_TEMPLATE_VERSION = 6;
+/**
+ * v7: the notebook description is cut at 250 characters - the Documents API refuses more than 256, and
+ * v5's description with two long findings failed publish_notebook on tenant D (2026-12-03).
+ */
+export const MB_TEMPLATE_VERSION = 7;
 export const MB_WORKFLOW_TITLE = "[Ops Navigator] Morning Briefing";
 export const MB_WORKFLOW_SEARCH = "Morning Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -555,6 +559,8 @@ const SECTION_OF = {
   volume: "changes", biz: "changes",
 };
 const splitArea = (text) => { const match = /^\[([^\]]+)\]\s*(.*)$/.exec(String(text)); return match ? [match[1], match[2]] : ["-", String(text)]; };
+// The Documents API refuses a description over 256 characters (BadRequest on tenant D, 2026-12-03).
+const DESCRIPTION_LIMIT = 250;
 const short = (value, length) => { const text = String(value ?? ""); return text.length > length ? text.slice(0, length - 1) + "…" : text; };
 const isNum = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
 // A title with its host or entity names folded: "[Auto Adaptive] Host 'k8s-cp1' - cpu" and the same
@@ -1360,7 +1366,7 @@ export default async function ({ execution_id }) {
   sections.push(markdown("_" + t.footer + "_"));
   const content = { version: "7", defaultTimeframe: { from: "now()-2h", to: "now()" }, sections };
   const document = await documentsClient.createDocument({
-    body: { name: title, description: short((tenant ? tenant + " · " : "") + window.day + " KST · " + briefing.description, 480), type: "notebook", content: new Blob([JSON.stringify(content)], { type: "application/json" }) },
+    body: { name: title, description: short((tenant ? tenant + " · " : "") + window.day + " KST · " + briefing.description, DESCRIPTION_LIMIT), type: "notebook", content: new Blob([JSON.stringify(content)], { type: "application/json" }) },
   });
   const environmentUrl = getEnvironmentUrl().replace(/\\/$/, "");
   return { notebookId: document.id, name: title, url: environmentUrl + "/ui/apps/dynatrace.notebooks/notebook/" + document.id };

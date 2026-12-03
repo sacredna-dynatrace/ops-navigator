@@ -94,7 +94,11 @@ import { answerLanguageLine } from "./problemAnalysis";
  * a notable line and bar charts per domain (cluster requests and usage of allocatable, hosts by
  * finding, disks that can shrink), and a header table.
  */
-export const INFRA_TEMPLATE_VERSION = 23;
+/**
+ * v24: the notebook description is cut at 250 characters - the Documents API refuses more than 256
+ * (the Morning Briefing failed on it on tenant D, 2026-12-03).
+ */
+export const INFRA_TEMPLATE_VERSION = 24;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";
@@ -1053,7 +1057,9 @@ export default async function ({ execution_id }) {
     for (const item of entry.queries) sections.push(dql(item.title[language], item.query));
   }
 
-  const description = top.description + " · " + text.scope + ": " + scopeLine + (missing.length > 0 ? " (" + text.none + ": " + missing.join(", ") + ")" : "") + " · " + text.created + ": " + stamp + " · " + text.by;
+  const fullDescription = top.description + " · " + text.scope + ": " + scopeLine + (missing.length > 0 ? " (" + text.none + ": " + missing.join(", ") + ")" : "") + " · " + text.created + ": " + stamp + " · " + text.by;
+  // The Documents API refuses a description over 256 characters; the v23 call in front can run long.
+  const description = fullDescription.length > 250 ? fullDescription.slice(0, 249) + "…" : fullDescription;
   const content = { version: "7", defaultTimeframe: { from: "now()-2h", to: "now()" }, sections };
   const document = await documentsClient.createDocument({
     body: { name: title, description, type: "notebook", content: new Blob([JSON.stringify(content)], { type: "application/json" }) },
