@@ -81,7 +81,7 @@ const absoluteRange = (timeframe: Timeframe) => {
 
 const environment = () => getEnvironmentUrl().replace(/\/$/, "");
 
-export type TileLinkTargets = { rum: string; service: string; paas: string; infrastructure: string; problems: string };
+export type TileLinkTargets = { rum: string; service: string; paas: string; processes: string; infrastructure: string; problems: string };
 
 /**
  * Where "open this entity in Dynatrace" goes from the details panel.
@@ -121,6 +121,9 @@ export const buildTileLinks = (timeframe: Timeframe, singleRumApplicationId: str
       : `${base}/dynatrace.experience.vitals/frontends?${vitalsRange(timeframe)}`,
     service: `${base}/dynatrace.services/explorer/services?${tf}`,
     paas: `${base}/dynatrace.kubernetes/smartscape/workload/${"K8S_POD"}?${tf}`,
+    // The process list, for a tenant whose workloads tile counts process groups only. The same page
+    // a single process opens on (buildProcessLink), without an entity selected.
+    processes: `${base}/${"dynatrace.infraops"}/smartscape/Compute/Processes?${tf}`,
     infrastructure: `${base}/dynatrace.infraops/explorer/Compute/Hosts?${tf}`,
     problems: `${base}/dynatrace.davis.problems/?${absoluteRange(timeframe)}`,
   };

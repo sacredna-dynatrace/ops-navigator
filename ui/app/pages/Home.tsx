@@ -183,7 +183,8 @@ export const Home = () => {
     return {
       value: withImpacted({ total: pods + groups.length, impacted: counts.paas.impacted + impactedGroups }),
       meta: `${parts.join(" · ")} · View DQL`,
-      // Process groups only: their DQL and the hosts they run on are what the tile can open.
+      // Process groups only: the tile opens their DQL and the process list (it opened the Hosts explorer,
+      // which on tenant D read as a mismatch with the process-group count).
       processOnly: pods === 0 && groups.length > 0,
     };
   }, [connectedPods, counts.paas, kubernetes, problemsByEntity, processes]);
@@ -234,7 +235,7 @@ export const Home = () => {
       {([
         { key: "rum" as const, label: "RUM applications", value: withImpacted(counts.rum), href: tileLinks.rum, meta: "Total / with open problems · View DQL", title: "Open Frontend observability" },
         { key: "service" as const, label: "Connected services", value: withImpacted(counts.service), href: tileLinks.service, meta: "Total / with open problems · View DQL", title: "Open Services explorer" },
-        { key: workloadTile.processOnly ? "serviceProcess" as const : "pods" as const, label: "Workloads / processes", value: workloadTile.value, href: workloadTile.processOnly ? tileLinks.infrastructure : tileLinks.paas, meta: workloadTile.meta, title: workloadTile.processOnly ? "Open Hosts explorer" : "Open Kubernetes" },
+        { key: workloadTile.processOnly ? "serviceProcess" as const : "pods" as const, label: "Workloads / processes", value: workloadTile.value, href: workloadTile.processOnly ? tileLinks.processes : tileLinks.paas, meta: workloadTile.meta, title: workloadTile.processOnly ? "Open Processes" : "Open Kubernetes" },
         { key: "infrastructure" as const, label: "Infrastructure targets", value: withImpacted(counts.infrastructure), href: tileLinks.infrastructure, meta: "Total / with open problems · View DQL", title: "Open Hosts explorer" },
         { key: "problems" as const, label: "Problems", value: <>{problems.total}/<span className="metric-critical">{problems.active}</span></>, href: tileLinks.problems, meta: "Total / active · View DQL", title: "Open Problems" },
       ]).map((tile) => <div className="metric-tile" key={tile.key}>
