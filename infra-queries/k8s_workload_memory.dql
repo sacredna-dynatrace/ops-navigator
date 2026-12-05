@@ -3,13 +3,16 @@
 // 30m/100m CPU, 30/60 MiB, no usage). Kubernetes does not add them to the running containers'
 // requests, and here they made mongodb's limits "partly unset" and gave harbor-database a 60 MiB limit
 // that was the init container's (diw85600). They are left out everywhere.
+// p95 of the 10-minute peaks. percentile(m, 95, rollup:max, scalar: true) returned the 7-day maximum
+// (diw85600, 123 of 123 containers): every "p95" was the single highest minute.
 timeseries {
-  limits = percentile(dt.kubernetes.container.limits_memory, 95, rollup: max, scalar: true),
-  requests = percentile(dt.kubernetes.container.requests_memory, 95, rollup: max, scalar: true),
-  working_set = percentile(dt.kubernetes.container.memory_working_set, 95, rollup: max, scalar: true),
-  oom_kills = sum(dt.kubernetes.container.oom_kills, scalar: true)
+  limits = max(dt.kubernetes.container.limits_memory),
+  requests = max(dt.kubernetes.container.requests_memory),
+  working_set = max(dt.kubernetes.container.memory_working_set),
+  oom_kills = sum(dt.kubernetes.container.oom_kills)
 }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name),
-from: now()-7d, to: now()
+from: now()-7d, to: now(), interval: 10m
+| fieldsAdd limits = arrayPercentile(limits, 95), requests = arrayPercentile(requests, 95), working_set = arrayPercentile(working_set, 95), oom_kills = arraySum(oom_kills)
 // Per container, as the CPU query: grouped by workload alone, the percentile ran over every
 // container's samples and gave one container's value, not the pod's. A request or limit of 0 is none set.
 | fieldsAdd requests = if(requests > 0, requests), limits = if(limits > 0, limits)
@@ -78,3 +81,6 @@ from: now()-7d, to: now()
     analyzed_workloads = sum(if(not in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD"}), count_workloads_with_finding, else: 0)),
     excluded_workloads = sum(if(in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD"}), count_workloads_with_finding, else: 0)),
     findings = collectArray(record(finding, count_workloads_with_finding, sample_names, examples)) }
+// No Kubernetes data: the summarize above still gives one record, all null - make it none, as the
+// cluster queries give (tenant D's report read "null" workloads).
+| filter isNotNull(total_workloads)

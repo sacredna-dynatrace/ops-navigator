@@ -69,6 +69,13 @@ console.log("Queries");
 const { current, next } = generate();
 if (current === next) ok("infraOptimizationQueries.ts matches infra-queries/*.dql");
 else fail("infraOptimizationQueries.ts is out of step - run npm run gen:infra-queries");
+// percentile(gauge, p, rollup: max, scalar: true) returns the window's maximum (docs/dynatrace-query-notes.md):
+// every "p90" in the reports was a 30-day peak. Use max() by interval, then arrayPercentile.
+const scalarPercentile = QUERY_NAMES.filter((name) =>
+  readQuery(name).split("\n").some((line) => !line.trim().startsWith("//") && /(?<!array)percentile\(/i.test(line) && /scalar\s*:\s*true/i.test(line)),
+);
+if (scalarPercentile.length === 0) ok("no query takes a scalar percentile (it would be the maximum)");
+else fail(`a scalar percentile returns the maximum - use max() by interval and arrayPercentile: ${scalarPercentile.join(", ")}`);
 
 // 2. The template builds.
 console.log("Template");

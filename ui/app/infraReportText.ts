@@ -125,7 +125,7 @@ export const TABLE_NOTES: Record<InfraQueryName, Text> = {
     "분석한 워크로드의 요청을 모두 권장값으로 바꿨을 때의 요청 합계와 노드 수입니다 (레플리카 수 반영). 제외한 Pod의 요청은 그대로 둡니다.",
     "The requests and node counts once every analyzed workload takes its recommended requests (every replica counted). The pods left out keep theirs.",
   ),
-  host_utilization: text("30일 p90 사용률로 호스트를 나눴습니다. 각 그룹은 그룹 전체의 범위와 일부 예시를 보여 줍니다.", "Hosts grouped by their 30-day p90 use; each group shows its whole range and some examples."),
+  host_utilization: text("30일 동안 1시간 최대값의 p90 사용률로 호스트를 나눴습니다. 한 번 튄 값은 판정에 쓰지 않습니다. 각 그룹은 그룹 전체의 범위와 일부 예시를 보여 줍니다.", "Hosts grouped by the p90 of their hourly peaks over 30 days - a single spike does not decide; each group shows its whole range and some examples."),
   disk_overutilized: text(
     "30일 동안 사용률이 95%를 넘은 디스크입니다. 가득 차면 장애로 이어질 수 있으니 확장하거나 정리하세요.",
     "Disks above 95% use in the last 30 days. A full disk can cause an outage, so grow or clean them up.",

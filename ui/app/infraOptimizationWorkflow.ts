@@ -98,7 +98,13 @@ import { answerLanguageLine } from "./problemAnalysis";
  * v24: the notebook description is cut at 250 characters - the Documents API refuses more than 256
  * (the Morning Briefing failed on it on tenant D, 2026-12-03).
  */
-export const INFRA_TEMPLATE_VERSION = 24;
+/**
+ * v25: every "p90"/"p95" was the window's maximum - percentile(gauge, p, rollup: max, scalar: true)
+ * returns the peak. Hosts and disks now take the p90 of hourly peaks, Kubernetes workloads the p95 of
+ * 10-minute peaks. Tenant D: 168 of 220 hosts "under-provisioned" on one spike each, 11 after.
+ * Workload queries give no record, not an all-null one, when there is no Kubernetes data.
+ */
+export const INFRA_TEMPLATE_VERSION = 25;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";

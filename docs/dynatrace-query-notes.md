@@ -85,6 +85,21 @@ low-traffic service where most buckets are empty it was off by ~300x:
 | hello-world | 724.6 µs | **732.0 µs** | 732 µs |
 | travel-advisor | 688 ms | **2.07 ms** | 2.07 ms |
 
+**`percentile(gauge, p, rollup: max, scalar: true)` is the maximum, not the percentile.** On a gauge
+metric (host CPU, disk used %, container usage, working set) the rollup takes each series down to its
+single highest value first, so the "p90" is the window's peak - on all 630 hosts of tenant D, all 432
+disks, and all 123 containers of diw85600. One spike to 99% made a host averaging 8% CPU
+"under-provisioned" (168 of 220 hosts; 11 with a real p90). Take the percentile over buckets instead:
+
+```
+timeseries cpu = max(dt.host.cpu.usage), by: { dt.entity.host }, from: now()-30d, interval: 1h
+| fieldsAdd cpu_p90 = arrayPercentile(cpu, 90)     // p90 of the hourly peaks
+```
+
+A response-time percentile (`dt.service.request.response_time`, table above) is a distribution
+metric and does work with `scalar: true`. Interval: about 1500 buckets at most - `5m` over 7 days came
+back as 10-minute buckets. `npm run test:infra` fails on a scalar percentile in `infra-queries/`.
+
 **`default: 0` distorts averages.** It fills gap buckets with zeros, which `arrayAvg` then averages
 in — a 30 mcore request read as 29.75, a desired container count of 1 read as 0.99. Leaving it out
 lets `arrayAvg` skip nulls and return configured values exactly. Use `default: 0` only where a gap

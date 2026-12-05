@@ -21,9 +21,10 @@ timeseries {
 // a DaemonSet on 4 nodes counted once, and diw85600 read 49% of its CPU requests as analyzed for 75%.
 | lookup [
   timeseries {
-    use = percentile(dt.kubernetes.container.cpu_usage, 95, rollup:max, scalar: true),
-    req = percentile(dt.kubernetes.container.requests_cpu, 95, rollup:max, scalar: true)
-  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name), from: now()-7d, to: now()
+    use = max(dt.kubernetes.container.cpu_usage),
+    req = max(dt.kubernetes.container.requests_cpu)
+  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name), from: now()-7d, to: now(), interval: 10m
+  | fieldsAdd use = arrayPercentile(use, 95), req = arrayPercentile(req, 95)
   | fieldsAdd req = if(req > 0, req)
   | summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), use = round(sum(use)) }
   | fieldsAdd req = if(with_req > 0, round(sum_req))
@@ -44,9 +45,10 @@ timeseries {
 // Memory: the same with k8s_workload_memory's request rule.
 | lookup [
   timeseries {
-    req = percentile(dt.kubernetes.container.requests_memory, 95, rollup: max, scalar: true),
-    ws = percentile(dt.kubernetes.container.memory_working_set, 95, rollup: max, scalar: true)
-  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name), from: now()-7d, to: now()
+    req = max(dt.kubernetes.container.requests_memory),
+    ws = max(dt.kubernetes.container.memory_working_set)
+  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name), from: now()-7d, to: now(), interval: 10m
+  | fieldsAdd req = arrayPercentile(req, 95), ws = arrayPercentile(ws, 95)
   | fieldsAdd req = if(req > 0, req)
   | summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), working_set_mib = round(sum(ws) / 1048576) }
   | fieldsAdd requests_mib = if(with_req > 0, round(sum_req / 1048576))

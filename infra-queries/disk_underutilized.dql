@@ -1,7 +1,8 @@
 //Under-utilized disks: never above 50% in 30 days, 50 GiB or larger. GiB.
+// p90 of the hourly peaks - percentile(..., scalar: true) returned the 30-day maximum (tenant D, 432 of 432 disks).
 timeseries {
+  disk_percent = max(dt.host.disk.used.percent),
   max_disk_percent = max(dt.host.disk.used.percent, scalar: true),
-  p90_disk_percent = percentile(dt.host.disk.used.percent, rollup:max, 90, scalar:true),
   avg_disk_percent = avg(dt.host.disk.used.percent, scalar:true),
   used_bytes = avg(dt.host.disk.used, scalar: true),
   avail_bytes = avg(dt.host.disk.avail, scalar: true),
@@ -9,7 +10,9 @@ timeseries {
   max_used_bytes = max(dt.host.disk.used, scalar: true)
 },
   by: { dt.entity.host, dt.entity.disk },
-  from: now()-30d, to: now()
+  from: now()-30d, to: now(), interval: 1h
+| fieldsAdd p90_disk_percent = arrayPercentile(disk_percent, 90)
+| fieldsRemove disk_percent, timeframe, interval
 | fieldsAdd dt.entity.host.name = entityName(dt.entity.host), dt.entity.disk.name = entityName(dt.entity.disk)
 // Only hosts with data in the last 24 h: a stopped VM's disk is not one to resize.
 | lookup [
