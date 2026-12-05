@@ -60,3 +60,6 @@ timeseries { cpu = max(dt.host.cpu.usage), mem = max(dt.host.memory.usage) },
 , maxLength: 5)}, by: {utilization, k8s_cluster}
 // One record: the host total, then each utilization group.
 | summarize { total_hosts = sum(count), utilization_groups = collectArray(record(utilization, k8s_cluster, count, cpu_p90_min_percent, cpu_p90_max_percent, cpu_sustained_min_percent, cpu_sustained_max_percent, mem_p90_min_percent, mem_p90_max_percent, examples)) }
+// No host metrics (tenant B: 69 EC2 hosts from the AWS integration, no OneAgent): the summarize above
+// still gives one record, all null, and the data check read it as groups not adding up. Make it none.
+| filter isNotNull(total_hosts)

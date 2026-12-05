@@ -362,6 +362,8 @@ const writeHost = (byName, language, titles) => {
   const ko = isKorean(language);
   const records = byName.host_utilization;
   if (!Array.isArray(records)) return { overview: [failedLine(titles.host_utilization, language)], priorities: [], notes: [] };
+  // No host metrics at all: hosts known only from a cloud integration have no OneAgent CPU or memory.
+  if (records.length === 0) return { overview: ["- " + (ko ? "최근 30일 호스트 CPU·메모리 메트릭이 없어 분석할 호스트가 없습니다. OneAgent가 설치되지 않은 호스트(클라우드 연동으로만 보이는 인스턴스 등)는 이 영역에서 분석하지 않습니다." : "No host CPU or memory metrics in the last 30 days, so there is no host to analyze. Hosts without OneAgent (instances seen only through a cloud integration) are not analyzed here.")], priorities: [], notes: [] };
   const first = records[0] ?? {};
   const groups = firstNested(records, "utilization_groups").slice().sort((a, b) => findingRank(a.utilization) - findingRank(b.utilization));
   const overview = ["- " + (ko ? "전체 호스트 " + counted(first.total_hosts, language, "machine") + ": " : fmt(first.total_hosts) + " hosts: ") + groups.map((group) => hostGroupLabel(group, language) + " " + counted(group.count, language, "machine")).join(", ") + "."];
@@ -382,6 +384,11 @@ const writeDisk = (byName, language, titles) => {
   const priorities = [];
   const notes = [];
   const over = byName.disk_overutilized;
+  // No disk looked at (results saved before v27 have no disks_analyzed and go on as before).
+  if (Array.isArray(over) && num(over[0]?.disks_analyzed) === 0) {
+    overview.push("- " + (ko ? "최근 30일 디스크 메트릭이 없어 분석할 디스크가 없습니다. OneAgent가 설치되지 않은 호스트(클라우드 연동으로만 보이는 인스턴스 등)의 디스크는 이 영역에서 분석하지 않습니다." : "No disk metrics in the last 30 days, so there is no disk to analyze. Disks of hosts without OneAgent (instances seen only through a cloud integration) are not analyzed here."));
+    return { overview, priorities, notes };
+  }
   if (!Array.isArray(over)) overview.push(failedLine(titles.disk_overutilized, language));
   else {
     const count = num(over[0]?.count) ?? 0;

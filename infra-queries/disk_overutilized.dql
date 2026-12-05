@@ -26,8 +26,11 @@ timeseries {
     used_gib = round(used_bytes / 1073741824, decimals: 1),
     never_used_gib = round(min_avail_bytes / 1073741824, decimals: 1),
     max_disk_percent = round(max_disk_percent), p90_disk_percent = round(p90_disk_percent), avg_disk_percent = round(avg_disk_percent)
-| filter disk_size_gib >= 50 and max_disk_percent > 95
-| sort p90_disk_percent desc
-| summarize {count = count(), examples = collectArray(
-  record(dt.entity.host.name, dt.entity.disk.name, disk_size_gib, used_gib, never_used_gib, max_disk_percent, p90_disk_percent, avg_disk_percent)
+// disks_analyzed: every disk looked at, so the report can tell "none over 95%" from "no disk data"
+// (tenant B has no OneAgent hosts: 0 disks, which read as "no disk went above 95%").
+| fieldsAdd over = disk_size_gib >= 50 and max_disk_percent > 95
+| sort over desc, p90_disk_percent desc
+| summarize {disks_analyzed = count(), count = countIf(over), examples = collectArray(if(over,
+  record(dt.entity.host.name, dt.entity.disk.name, disk_size_gib, used_gib, never_used_gib, max_disk_percent, p90_disk_percent, avg_disk_percent))
 , maxLength: 10)}
+| fieldsAdd examples = coalesce(arrayRemoveNulls(examples), array())

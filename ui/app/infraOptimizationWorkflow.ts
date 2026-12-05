@@ -95,6 +95,12 @@ import { answerLanguageLine } from "./problemAnalysis";
  * finding, disks that can shrink), and a header table.
  */
 /**
+ * v27: no host or disk metrics (tenant B: EC2 hosts from the AWS integration only) gave one all-null
+ * record, and the data check reported "the groups add up to 0, not null". Those queries now return no
+ * record, the report says there is no data, disk_overutilized counts the disks it looked at, and
+ * test:infra fails on any all-null record.
+ */
+/**
  * v26: hosts are grown on the sustained CPU (p90 of 30-minute averages) and shrunk on the peaks; peaks
  * over 80% with a lower sustained load are BURSTY, not under-provisioned (tenant D: a batch host at 31%
  * on average). Kubernetes CPU use is the p95 of 10-minute averages. Each domain's report ends with its
@@ -110,7 +116,7 @@ import { answerLanguageLine } from "./problemAnalysis";
  * 10-minute peaks. Tenant D: 168 of 220 hosts "under-provisioned" on one spike each, 11 after.
  * Workload queries give no record, not an all-null one, when there is no Kubernetes data.
  */
-export const INFRA_TEMPLATE_VERSION = 26;
+export const INFRA_TEMPLATE_VERSION = 27;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";
@@ -323,7 +329,7 @@ const TABLES: Record<InfraQueryName, TableSpec> = {
   },
   disk_overutilized: {
     layout: "rows", nested: "examples",
-    totals: [total("count", "디스크 수", "Disks")],
+    totals: [total("disks_analyzed", "분석한 디스크", "Disks analyzed"), total("count", "95% 초과 디스크", "Disks above 95%")],
     columns: [
       col("dt.entity.host.name", "호스트", "Host"),
       col("dt.entity.disk.name", "디스크", "Disk"),

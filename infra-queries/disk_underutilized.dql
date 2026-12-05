@@ -47,3 +47,5 @@ timeseries {
 | summarize { disk_count = sum(disks), group_count = count(), total_reclaimable_gib = round(sum(reclaimable_gib), decimals: 1), groups = collectArray(
   record(mount, disk_size_gib, disks, hosts, max_used_gib, max_disk_percent, recommended_size_gib, reclaimable_gib)
 , maxLength: 12)}
+// No disk metrics: one all-null record otherwise (tenant B), as host_utilization.
+| filter isNotNull(disk_count)

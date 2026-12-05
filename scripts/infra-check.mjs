@@ -146,6 +146,12 @@ for (const set of sets) {
     const file = join(fixtures, set, `${name}.json`);
     byName[name] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
   }
+  // An empty result must be no record: a summarize over nothing gives one record with every field null,
+  // which the data check and the report read as values (tenant B: "the groups add up to 0, not null").
+  for (const name of QUERY_NAMES) {
+    const records = byName[name];
+    if (Array.isArray(records) && records.length === 1 && Object.values(records[0]).every((value) => value === null)) fail(`${set}: ${name} came back as one all-null record - end the query with a filter on a summarized field`);
+  }
   const issues = checkSet(byName);
   if (issues.length === 0) ok(`${set}: checkData finds nothing`);
   for (const issue of issues) fail(`${set}: ${issue}`);
