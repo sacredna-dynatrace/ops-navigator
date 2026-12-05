@@ -95,6 +95,12 @@ import { answerLanguageLine } from "./problemAnalysis";
  * finding, disks that can shrink), and a header table.
  */
 /**
+ * v26: hosts are grown on the sustained CPU (p90 of 30-minute averages) and shrunk on the peaks; peaks
+ * over 80% with a lower sustained load are BURSTY, not under-provisioned (tenant D: a batch host at 31%
+ * on average). Kubernetes CPU use is the p95 of 10-minute averages. Each domain's report ends with its
+ * criteria in plain words (CRITERIA).
+ */
+/**
  * v24: the notebook description is cut at 250 characters - the Documents API refuses more than 256
  * (the Morning Briefing failed on it on tenant D, 2026-12-03).
  */
@@ -104,7 +110,7 @@ import { answerLanguageLine } from "./problemAnalysis";
  * 10-minute peaks. Tenant D: 168 of 220 hosts "under-provisioned" on one spike each, 11 after.
  * Workload queries give no record, not an all-null one, when there is no Kubernetes data.
  */
-export const INFRA_TEMPLATE_VERSION = 25;
+export const INFRA_TEMPLATE_VERSION = 26;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";
@@ -300,13 +306,15 @@ const TABLES: Record<InfraQueryName, TableSpec> = {
   host_utilization: {
     layout: "byFinding", nested: "utilization_groups", findingField: "utilization", countField: "count", labelField: "k8s_cluster",
     ranges: [
-      { min: "cpu_p90_min_percent", max: "cpu_p90_max_percent", label: { Korean: "CPU p90 범위 (%)", English: "CPU p90 range (%)" } },
+      { min: "cpu_p90_min_percent", max: "cpu_p90_max_percent", label: { Korean: "CPU 피크 p90 범위 (%)", English: "CPU peak p90 range (%)" } },
+      { min: "cpu_sustained_min_percent", max: "cpu_sustained_max_percent", label: { Korean: "CPU 지속 p90 범위 (%)", English: "CPU sustained p90 range (%)" } },
       { min: "mem_p90_min_percent", max: "mem_p90_max_percent", label: { Korean: "메모리 p90 범위 (%)", English: "Memory p90 range (%)" } },
     ],
     totals: [total("total_hosts", "전체 호스트", "Hosts in total")],
     columns: [
       col("dt.entity.host.name", "호스트", "Host"),
-      col("cpu_p90_percent", "CPU p90 (%)", "CPU p90 (%)"),
+      col("cpu_p90_percent", "CPU 피크 p90 (%)", "CPU peak p90 (%)"),
+      col("cpu_sustained_percent", "CPU 지속 p90 (%)", "CPU sustained p90 (%)"),
       col("mem_p90_percent", "메모리 p90 (%)", "Memory p90 (%)"),
       col("k8s_cluster", "Kubernetes 클러스터", "Kubernetes cluster"),
       col("cloudType", "클라우드 유형", "Cloud type"),
@@ -376,6 +384,7 @@ const FINDINGS: [string, string, string][] = [
   ["SCALE_DOWN", "축소 가능", "Scale down"],
   ["OVERPROVISIONED", "과다 프로비저닝", "Over-provisioned"],
   ["UNUSED", "미사용 추정", "Possibly unused"],
+  ["BURSTY", "짧은 피크", "Short peaks"],
   ["NOMINAL", "정상", "Nominal"],
   ["KUBERNETES_NODE", "Kubernetes 노드 (클러스터 섹션 참고)", "Kubernetes nodes (see the cluster section)"],
   ["NOT_REPORTING", "24시간 데이터 없음 (교체·종료 추정)", "No data for 24 h (replaced or stopped)"],
@@ -738,7 +747,8 @@ const WORKLOAD_FIELDS = {
 };
 const RAISING_REQUESTS = ["INCREASE_REQUESTS", "NO_REQUESTS_SET"];
 const RAISING_LIMITS = ["INCREASE_LIMITS", "OOM_KILLS", "NO_LIMIT_SET"];
-const hostClass = (cpu, memory) => (cpu < 10 && memory < 30 ? "UNUSED" : cpu < 30 && memory < 50 ? "OVERPROVISIONED" : cpu > 80 && memory < 85 ? "UNDERPROVISIONED" : "NOMINAL");
+// Shrinking on the peaks, growing on the sustained load (v26) - host_utilization's rule.
+const hostClass = (cpu, sustained, memory) => (cpu < 10 && memory < 30 ? "UNUSED" : cpu < 30 && memory < 50 ? "OVERPROVISIONED" : sustained > 80 && memory < 85 ? "UNDERPROVISIONED" : cpu > 80 && sustained <= 80 ? "BURSTY" : "NOMINAL");
 
 /** Every contradiction in one domain's query results (byName: query name -> records), as text lines. */
 const checkData = (byName) => {
@@ -816,11 +826,11 @@ const checkData = (byName) => {
     if (sum !== num(hosts[0].total_hosts)) add("host_utilization", "total_hosts", "the groups add up to " + sum + ", not " + hosts[0].total_hosts);
     for (const group of groups) {
       const item = group.utilization + (group.k8s_cluster ? " " + group.k8s_cluster : "");
-      if (num(group.cpu_p90_min_percent) > num(group.cpu_p90_max_percent) || num(group.mem_p90_min_percent) > num(group.mem_p90_max_percent)) add("host_utilization", item, "a range runs backwards");
+      if (num(group.cpu_p90_min_percent) > num(group.cpu_p90_max_percent) || num(group.cpu_sustained_min_percent) > num(group.cpu_sustained_max_percent) || num(group.mem_p90_min_percent) > num(group.mem_p90_max_percent)) add("host_utilization", item, "a range runs backwards");
       // Kubernetes nodes and hosts gone quiet are grouped by what they are, not by their values.
       if (group.utilization === "KUBERNETES_NODE" || group.utilization === "NOT_REPORTING") continue;
       for (const row of Array.isArray(group.examples) ? group.examples : []) {
-        const own = hostClass(num(row.cpu_p90_percent), num(row.mem_p90_percent));
+        const own = hostClass(num(row.cpu_p90_percent), num(row.cpu_sustained_percent), num(row.mem_p90_percent));
         if (own !== group.utilization) add("host_utilization", String(row["dt.entity.host.name"]), "in " + group.utilization + " where its values say " + own);
       }
     }

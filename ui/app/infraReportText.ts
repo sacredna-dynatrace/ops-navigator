@@ -86,7 +86,11 @@ export const MEANINGS: Record<string, Text> = {
   "cluster NOMINAL": text("노드 수가 요청에 맞습니다.", "The node count fits the requests."),
   "host UNUSED": text("CPU와 메모리를 거의 쓰지 않습니다. 종료 후보입니다.", "Hardly any CPU or memory is used: candidates to shut down."),
   "host OVERPROVISIONED": text("자원이 남습니다. 더 작은 인스턴스로 옮기세요 (종료 대상은 아닙니다).", "Resources are left over: move to smaller instances (not to shut down)."),
-  "host UNDERPROVISIONED": text("CPU가 부족합니다. 더 큰 인스턴스로 옮기세요.", "CPU runs short: move to larger instances."),
+  "host UNDERPROVISIONED": text("평소에도 CPU가 부족합니다 (지속 부하 80% 초과). 더 큰 인스턴스로 옮기세요.", "CPU runs short even at the usual load (sustained over 80%): move to larger instances."),
+  "host BURSTY": text(
+    "평소 부하는 낮지만 하루 몇 시간씩 CPU가 80%를 넘습니다. 배치·예약 작업으로 보이며, 늘리기보다 그 시간의 작업 일정과 처리 시간을 먼저 확인하세요.",
+    "The usual load is low, but CPU goes over 80% a few hours a day - batch or scheduled work. Check those jobs' timing and run time before growing the host.",
+  ),
   "host NOMINAL": text("현재 크기를 유지합니다.", "Keep the current size."),
   "host KUBERNETES_NODE": text(
     "Kubernetes 노드는 클러스터 단위로 크기를 정하므로 Kubernetes 리포트의 클러스터 항목을 참고하세요. 호스트 CPU는 호스트의 모든 프로세스를 30일 동안 본 값입니다.",
@@ -104,6 +108,67 @@ export const MEANING_KINDS: Partial<Record<InfraQueryName, string>> = {
   k8s_workload_cpu: "cpu",
   k8s_workload_memory: "memory",
   host_utilization: "host",
+};
+
+/**
+ * How each domain is judged, in plain words, at the end of its report. Keep it in step with the
+ * queries' thresholds (infra-queries/*.dql) and the README's criteria table.
+ */
+export const CRITERIA: Record<string, { Korean: string[]; English: string[] }> = {
+  kubernetes: {
+    Korean: [
+      "지난 7일을 봅니다. 'p95'는 가장 높은 5% 시간을 뺀 나머지 중 가장 높은 값으로, 하루 중 1시간 남짓만 그보다 높았다는 뜻입니다. 값은 Pod 하나 기준입니다.",
+      "CPU 사용량은 10분 평균으로 봅니다. 요청(requests)은 평소 부하를 예약하는 값이라 몇 초짜리 피크로 늘리지 않습니다. 메모리는 넘치면 Pod가 종료(OOMKill)되므로 가장 바쁜 Pod의 10분 최대값으로 봅니다.",
+      "요청: 사용량이 요청보다 크면 늘리고, 요청이 사용량의 2배(메모리는 1.5배)를 넘으면 줄입니다. 권장값은 사용량의 120%입니다 (최소 CPU 50 mcores, 메모리 64 MiB).",
+      "제한(limits): CPU는 스로틀링이 있으면서 사용량이 제한의 90% 이상이면, 메모리는 OOMKill이 있거나 사용량이 제한의 90% 이상이면 늘립니다. 사용량보다 훨씬 크면(CPU 3배, 메모리 2.5배 초과) 줄일 수 있습니다.",
+      "클러스터: 요청 합계를 노드당 할당 가능량의 85%로 나눠 필요한 노드 수를 구합니다. 지금 노드가 그보다 많으면 축소 가능, 적으면 확장 필요입니다.",
+    ],
+    English: [
+      "The last 7 days. 'p95' is the highest value once the busiest 5% of the time is set aside - it was higher only about an hour a day. Values are per pod.",
+      "CPU use is read as 10-minute averages: requests reserve the usual load and are not raised for a peak of a few seconds. Memory is read as the busiest pod's 10-minute peaks, because going over the limit kills the pod (OOM kill).",
+      "Requests: raised when the use is above them, lowered when they are over twice the use (1.5x for memory). The recommendation is 120% of the use (at least 50 mcores CPU, 64 MiB memory).",
+      "Limits: CPU is raised when it throttles at 90% of the limit or more, memory when it was OOM-killed or uses 90% of the limit or more. Limits far above the use (over 3x CPU, 2.5x memory) can come down.",
+      "Clusters: the requests divided by 85% of a node's allocatable give the nodes needed. More nodes than that can be removed; fewer means scale up.",
+    ],
+  },
+  host: {
+    Korean: [
+      "지난 30일을 두 가지로 봅니다. 'CPU 피크'는 1시간마다 가장 높았던 값, 'CPU 지속'은 30분 평균입니다. 둘 다 p90, 즉 가장 높은 10% 시간을 뺀 나머지 중 가장 높은 값입니다 (하루 2시간 반 정도만 그보다 높았다는 뜻).",
+      "줄이는 판단은 피크로 합니다. 피크까지 낮아야 줄여도 안전하기 때문입니다. 미사용 추정: CPU 피크 10% 미만이고 메모리 30% 미만. 과다 프로비저닝: CPU 피크 30% 미만이고 메모리 50% 미만.",
+      "늘리는 판단은 지속 부하로 합니다. 잠깐 튀는 값만으로는 늘리지 않습니다. 과소 프로비저닝: CPU 지속 80% 초과이고 메모리 85% 미만.",
+      "짧은 피크: CPU 피크는 80%를 넘지만 지속 부하는 80% 이하입니다. 배치·예약 작업이 몰리는 시간이 있다는 뜻입니다.",
+      "Kubernetes 노드는 클러스터 단위로 판단하고, 최근 24시간 데이터가 없는 호스트는 교체·종료된 것으로 보고 권고하지 않습니다.",
+    ],
+    English: [
+      "The last 30 days, read two ways. 'CPU peak' is each hour's highest value, 'CPU sustained' the 30-minute average. Both are the p90 - the highest value once the busiest 10% of the time is set aside (higher only about two and a half hours a day).",
+      "Shrinking is judged on the peaks: only a host whose peaks are low is safe to shrink. Possibly unused: CPU peak under 10% and memory under 30%. Over-provisioned: CPU peak under 30% and memory under 50%.",
+      "Growing is judged on the sustained load - a short spike alone does not grow a host. Under-provisioned: CPU sustained over 80% and memory under 85%.",
+      "Short peaks: CPU peaks over 80% while the sustained load stays at or under 80% - hours when batch or scheduled work runs.",
+      "Kubernetes nodes are judged with their cluster; hosts with no data in the last 24 hours were replaced or stopped and get no advice.",
+    ],
+  },
+  disk: {
+    Korean: [
+      "지난 30일 동안 50 GiB 이상 디스크를 봅니다. 컨테이너 파일시스템과 최근 24시간 데이터가 없는 호스트의 디스크는 뺍니다.",
+      "과다 사용: 한 번이라도 사용률이 95%를 넘었습니다. 가득 차면 장애로 이어지므로 한 번만 넘어도 표시합니다.",
+      "과소 사용: 30일 내내 사용률이 50% 미만입니다. 권장 크기는 30일 중 가장 많이 썼을 때의 130%이며, 10 GiB 단위로 올리고 최소 20 GiB입니다.",
+    ],
+    English: [
+      "Disks of 50 GiB or more over the last 30 days, leaving out container filesystems and hosts with no data in the last 24 hours.",
+      "Over-utilized: above 95% use at least once. A full disk causes an outage, so once is enough.",
+      "Under-utilized: under 50% use for all 30 days. The recommended size is 130% of the most ever used, rounded up to 10 GiB and at least 20 GiB.",
+    ],
+  },
+  network: {
+    Korean: [
+      "포화: 지난 7일 트래픽의 p95(가장 높은 5% 시간을 뺀 값)가 인터페이스 속도의 85% 이상입니다.",
+      "Up/Down: 관리 상태는 up인데 지금 동작 상태가 down인 인터페이스입니다.",
+    ],
+    English: [
+      "Saturated: the 7-day p95 traffic (the busiest 5% of the time set aside) is at or above 85% of the interface speed.",
+      "Up/down: administratively up but operationally down right now.",
+    ],
+  },
 };
 
 /** How to read each table, shown above it. */
@@ -125,7 +190,10 @@ export const TABLE_NOTES: Record<InfraQueryName, Text> = {
     "분석한 워크로드의 요청을 모두 권장값으로 바꿨을 때의 요청 합계와 노드 수입니다 (레플리카 수 반영). 제외한 Pod의 요청은 그대로 둡니다.",
     "The requests and node counts once every analyzed workload takes its recommended requests (every replica counted). The pods left out keep theirs.",
   ),
-  host_utilization: text("30일 동안 1시간 최대값의 p90 사용률로 호스트를 나눴습니다. 한 번 튄 값은 판정에 쓰지 않습니다. 각 그룹은 그룹 전체의 범위와 일부 예시를 보여 줍니다.", "Hosts grouped by the p90 of their hourly peaks over 30 days - a single spike does not decide; each group shows its whole range and some examples."),
+  host_utilization: text(
+    "CPU 피크는 1시간마다의 최대값, CPU 지속은 30분 평균이며 둘 다 30일 동안의 p90입니다. 각 그룹은 그룹 전체의 범위와 일부 예시를 보여 줍니다.",
+    "CPU peak is each hour's highest value, CPU sustained the 30-minute average, both the p90 over 30 days. Each group shows its whole range and some examples.",
+  ),
   disk_overutilized: text(
     "30일 동안 사용률이 95%를 넘은 디스크입니다. 가득 차면 장애로 이어질 수 있으니 확장하거나 정리하세요.",
     "Disks above 95% use in the last 30 days. A full disk can cause an outage, so grow or clean them up.",
@@ -152,6 +220,7 @@ export const TABLE_NOTES: Record<InfraQueryName, Text> = {
 export const REPORT_WRITER = `
 // ---- The report text: fixed sentences, numbers from the records (v20) --------------------------
 const MEANINGS = ${JSON.stringify(MEANINGS)};
+const CRITERIA = ${JSON.stringify(CRITERIA)};
 const fmt = (value) => (value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? "-" : groupDigits(Number(value)));
 const workloadName = (row) => String(row["k8s.workload.name"]) + " (" + String(row["k8s.cluster.name"]) + ")";
 const findingsOf = (records) => firstNested(records, "findings");
@@ -274,14 +343,20 @@ const writeKubernetes = (byName, language, titles) => {
   return { overview, priorities, notes };
 };
 
-const HOST_ACTIONS = { UNDERPROVISIONED: 1, UNUSED: 2, OVERPROVISIONED: 3 };
+const HOST_ACTIONS = { UNDERPROVISIONED: 1, UNUSED: 2, OVERPROVISIONED: 3, BURSTY: 4 };
 // Short names in the text; the tables keep the long ones with their pointers.
 const HOST_SHORT = { KUBERNETES_NODE: ["Kubernetes 노드", "Kubernetes nodes"], NOT_REPORTING: ["24시간 데이터 없음", "no data for 24 h"] };
 const hostGroupLabel = (group, language) => (HOST_SHORT[group.utilization] ? HOST_SHORT[group.utilization][isKorean(language) ? 0 : 1] : findingLabel(group.utilization, language)) + (group.k8s_cluster ? " (" + String(group.k8s_cluster) + ")" : "");
 // "82%" rather than "82~82%" for a group whose hosts all sit at one value.
 const span = (min, max) => (fmt(min) === fmt(max) ? fmt(min) : fmt(min) + "~" + fmt(max));
-const hostRange = (group, language) => "CPU p90 " + span(group.cpu_p90_min_percent, group.cpu_p90_max_percent) + "%, " + (isKorean(language) ? "메모리" : "memory") + " p90 " + span(group.mem_p90_min_percent, group.mem_p90_max_percent) + "%";
-const hostNames = (group) => examplesFor(group).map((row) => String(row["dt.entity.host.name"]));
+const hostRange = (group, language) => {
+  const ko = isKorean(language);
+  // Groups saved before v26 have no sustained CPU.
+  const sustained = group.cpu_sustained_min_percent === undefined || group.cpu_sustained_min_percent === null ? "" : (ko ? ", CPU 지속 p90 " : ", CPU sustained p90 ") + span(group.cpu_sustained_min_percent, group.cpu_sustained_max_percent) + "%";
+  return (ko ? "CPU 피크 p90 " : "CPU peak p90 ") + span(group.cpu_p90_min_percent, group.cpu_p90_max_percent) + "%" + sustained + ", " + (ko ? "메모리" : "memory") + " p90 " + span(group.mem_p90_min_percent, group.mem_p90_max_percent) + "%";
+};
+// Each name once: hosts sharing a name read "sc-ms-worker, sc-ms-worker, sc-ms-worker" (tenant D).
+const hostNames = (group) => examplesFor(group).map((row) => String(row["dt.entity.host.name"])).filter((name, index, all) => all.indexOf(name) === index);
 
 const writeHost = (byName, language, titles) => {
   const ko = isKorean(language);
@@ -360,6 +435,7 @@ const writeReport = (entry, byName, language, top) => {
   if (charts) parts.push(charts);
   if (priorities.length > 0) parts.push("**" + (ko ? "우선순위" : "Priorities") + "**" + NL + NL + priorities.map((line, index) => String(index + 1) + ". " + line).join(NL));
   if (notes.length > 0) parts.push("**" + (ko ? "참고" : "Notes") + "**" + NL + NL + notes.join(NL));
+  parts.push("**" + (ko ? "판단 기준" : "How it is judged") + "**" + NL + NL + CRITERIA[entry.domain][language].map((line) => "- " + line).join(NL));
   return parts.join(NL + NL);
 };
 

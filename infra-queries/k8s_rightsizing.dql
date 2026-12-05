@@ -21,7 +21,8 @@ timeseries {
 // a DaemonSet on 4 nodes counted once, and diw85600 read 49% of its CPU requests as analyzed for 75%.
 | lookup [
   timeseries {
-    use = max(dt.kubernetes.container.cpu_usage),
+    // CPU use: 10-minute averages, as k8s_workload_cpu.
+    use = avg(dt.kubernetes.container.cpu_usage),
     req = max(dt.kubernetes.container.requests_cpu)
   }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name), from: now()-7d, to: now(), interval: 10m
   | fieldsAdd use = arrayPercentile(use, 95), req = arrayPercentile(req, 95)

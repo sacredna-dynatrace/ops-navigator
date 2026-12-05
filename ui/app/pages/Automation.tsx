@@ -43,7 +43,7 @@ import { paletteVars } from "../theme/colors";
 
 const DOMAIN_LABELS: Record<InfraDomain, { label: string; hint: string }> = {
   kubernetes: { label: "Kubernetes", hint: "클러스터·워크로드의 CPU/메모리 requests·limits (7일 p95)" },
-  host: { label: "호스트", hint: "미사용·과다·과소 프로비저닝 호스트 (30일 p90)" },
+  host: { label: "호스트", hint: "미사용·과다·과소 프로비저닝, 짧은 피크 호스트 (30일 p90)" },
   disk: { label: "디스크", hint: "가득 찰 위험이 있거나 줄여도 되는 50GB 이상 디스크 (30일)" },
   network: { label: "네트워크", hint: "포화·up/down 인터페이스 - 네트워크 장비 extension이 있어야 결과가 있습니다" },
 };

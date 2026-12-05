@@ -196,7 +196,7 @@
   ],
   "host_utilization": [
    {
-    "total_hosts": 3,
+    "total_hosts": 4,
     "utilization_groups": [
      {
       "utilization": "OVERPROVISIONED",
@@ -210,9 +210,12 @@
        {
         "dt.entity.host.name": "h1",
         "cpu_p90_percent": 28,
-        "mem_p90_percent": 19
+        "mem_p90_percent": 19,
+        "cpu_sustained_percent": 12
        }
-      ]
+      ],
+      "cpu_sustained_min_percent": 12,
+      "cpu_sustained_max_percent": 12
      },
      {
       "utilization": "NOT_REPORTING",
@@ -223,6 +226,25 @@
       "mem_p90_min_percent": 50,
       "mem_p90_max_percent": 81,
       "examples": []
+     },
+     {
+      "utilization": "BURSTY",
+      "k8s_cluster": null,
+      "count": 1,
+      "cpu_p90_min_percent": 100,
+      "cpu_p90_max_percent": 100,
+      "cpu_sustained_min_percent": 37,
+      "cpu_sustained_max_percent": 37,
+      "mem_p90_min_percent": 60,
+      "mem_p90_max_percent": 60,
+      "examples": [
+       {
+        "dt.entity.host.name": "batch1",
+        "cpu_p90_percent": 100,
+        "cpu_sustained_percent": 37,
+        "mem_p90_percent": 60
+       }
+      ]
      }
     ]
    }

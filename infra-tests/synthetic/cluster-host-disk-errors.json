@@ -1,5 +1,5 @@
 {
- "description": "past cluster, host and disk bugs: node counts that disagree, a misgrouped host, disk sums",
+ "description": "past cluster, host and disk bugs: node counts that disagree, misgrouped hosts (one only bursting), disk sums",
  "queries": {
   "k8s_cluster_cpu": [
    {
@@ -58,9 +58,18 @@
        {
         "dt.entity.host.name": "vm1",
         "cpu_p90_percent": 20,
-        "mem_p90_percent": 33
+        "mem_p90_percent": 33,
+        "cpu_sustained_percent": 10
+       },
+       {
+        "dt.entity.host.name": "batch1",
+        "cpu_p90_percent": 100,
+        "cpu_sustained_percent": 37,
+        "mem_p90_percent": 60
        }
-      ]
+      ],
+      "cpu_sustained_min_percent": 10,
+      "cpu_sustained_max_percent": 30
      }
     ]
    }
@@ -92,6 +101,7 @@
   "UNDERPROVISIONED: a range runs backwards",
   "vm1: in UNDERPROVISIONED where its values say OVERPROVISIONED",
   "recommended size under the peak use",
-  "total_reclaimable_gib"
+  "total_reclaimable_gib",
+  "batch1: in UNDERPROVISIONED where its values say BURSTY"
  ]
 }

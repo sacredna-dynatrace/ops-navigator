@@ -96,6 +96,12 @@ timeseries cpu = max(dt.host.cpu.usage), by: { dt.entity.host }, from: now()-30d
 | fieldsAdd cpu_p90 = arrayPercentile(cpu, 90)     // p90 of the hourly peaks
 ```
 
+**Peaks or averages - pick per decision.** A `max` bucket is the highest raw sample in it, seconds long.
+A batch host at 31% average CPU had an hourly peak over 80% in 139 of 721 hours, so "p90 of hourly peaks
+> 80%" called it under-provisioned (tenant D). The infra template grows a host on the p90 of 30-minute
+averages and shrinks it on the peaks, and sizes Kubernetes CPU requests on 10-minute averages; memory
+stays on peaks, where going over is an OOM kill.
+
 A response-time percentile (`dt.service.request.response_time`, table above) is a distribution
 metric and does work with `scalar: true`. Interval: about 1500 buckets at most - `5m` over 7 days came
 back as 10-minute buckets. `npm run test:infra` fails on a scalar percentile in `infra-queries/`.

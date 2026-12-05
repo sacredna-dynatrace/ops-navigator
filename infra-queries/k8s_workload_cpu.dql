@@ -5,8 +5,11 @@
 // that was the init container's (diw85600). They are left out everywhere.
 // p95 of the 10-minute peaks. percentile(m, 95, rollup:max, scalar: true) returned the 7-day maximum
 // (diw85600, 123 of 123 containers): every "p95" was the single highest minute.
+// CPU use is the p95 of 10-minute averages: requests reserve the usual load, and a peak of a few seconds
+// set them (v26). It is the average pod too, as VPA reads it. Memory stays on the busiest pod's
+// peaks - over the limit is an OOM kill.
 timeseries {
-  usage = max(dt.kubernetes.container.cpu_usage),
+  usage = avg(dt.kubernetes.container.cpu_usage),
   throttled = max(dt.kubernetes.container.cpu_throttled),
   requests = max(dt.kubernetes.container.requests_cpu),
   limits = max(dt.kubernetes.container.limits_cpu)
