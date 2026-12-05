@@ -7,6 +7,9 @@ failure mode to watch for in this platform.
 Verify DQL against a live environment before shipping. Most of the traps below return a clean
 `200 OK` with a plausible-looking but wrong answer.
 
+Measurements name the tenant they came from: "tenant A" to "tenant D" are customer environments,
+kept anonymous; diw85600 is the development tenant in `app.config.json`.
+
 ---
 
 ## 1. Permissions fail silently

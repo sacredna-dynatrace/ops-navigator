@@ -378,3 +378,7 @@ Automation 페이지가 만든 workflow는 앱이 아니라 **workflow를 만든
 
 README나 문서에 넣는 스크린샷에는 고객 tenant의 서비스 이름, 계정 ID, 태그, 문제 제목이 보이지 않게 해
 주세요. `docs/images/starfield.png`는 이름이 없는 차트 부분만 잘라 넣은 것입니다.
+
+## 라이선스
+
+[Apache License 2.0](LICENSE)
