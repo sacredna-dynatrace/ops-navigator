@@ -10,6 +10,7 @@ import { SearchInput, Select, ToggleButtonGroup } from "@dynatrace/strato-compon
 import { AiIcon, ExternalLinkIcon } from "@dynatrace/strato-icons";
 import { BlastRadiusGraph, buildBlastLayout, type BlastLayout, type BlastLinkOf } from "../components/BlastRadiusGraph";
 import { RefreshControl } from "../components/RefreshControl";
+import { ProblemTrend, type TimeRange } from "../components/ProblemTrend";
 import { useServiceTagOptions, useTagFilter } from "../components/SharedFilters";
 import { TagControl } from "../components/TagControl";
 import { StatusIcon } from "../components/StatusMark";
@@ -279,19 +280,25 @@ export const BlastRadius = () => {
   const chooseLanguage = (value: AnswerLanguage) => { setLanguage(value); storeLanguage(value); };
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<ProblemSort>("newest");
+  /** A time range picked on the trend chart; it narrows the list, not the chart. */
+  const [timeRange, setTimeRange] = useState<TimeRange | null>(null);
   /**
    * Filtering and sorting run on the problems already loaded, so they cost no query. "Impact" is the
    * order the query returns; the time orders sort by start, newest first by default.
    */
-  const visible = useMemo(() => {
+  const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const kept = problems.filter((problem) => (!category || problem.category === category)
+    return problems.filter((problem) => (!category || problem.category === category)
       && (status === "all" || (status === "open") === problem.active)
       && matchesSearch(problem, needle));
+  }, [category, problems, search, status]);
+  const visible = useMemo(() => {
+    const kept = timeRange ? filtered.filter((problem) => startOf(problem) >= timeRange.from && startOf(problem) < timeRange.to) : filtered;
     if (sort === "newest") return [...kept].sort((a, b) => startOf(b) - startOf(a));
     if (sort === "oldest") return [...kept].sort((a, b) => startOf(a) - startOf(b));
     return kept;
-  }, [category, problems, search, sort, status]);
+  }, [filtered, sort, timeRange]);
+  const trendWindow = useMemo(() => ({ from: Date.parse(resolved.from), to: Date.parse(resolved.to) }), [resolved]);
   const sortHint = SORT_OPTIONS.find((option) => option.value === sort)?.hint ?? "";
   // A display id typed in full that is not in the list is outside the timeframe, not missing.
   const searchedId = /^p-\d+$/i.test(search.trim()) ? search.trim().toUpperCase() : null;
@@ -359,7 +366,7 @@ export const BlastRadius = () => {
       <div className="dashboard-actions">
         <SegmentSelector variant="compact" />
         <TagControl options={tagOptions.options} value={tags} onChange={(value) => { setTags(value); setSelectedId(null); }} />
-        <TimeframeSelector value={timeframe} onChange={(value) => { if (value) { setTimeframe(value); setRefreshedAt(Date.now()); setSelectedId(null); } }}>
+        <TimeframeSelector value={timeframe} onChange={(value) => { if (value) { setTimeframe(value); setRefreshedAt(Date.now()); setSelectedId(null); setTimeRange(null); } }}>
           <TimeframeSelector.Presets>{TIMEFRAME_SELECTOR_PRESETS.map((preset) => <TimeframeSelector.PresetItem key={`${preset.from}-${preset.to}`} value={preset} />)}<TimeframeSelector.PresetItem value={yesterdayPreset}>Yesterday</TimeframeSelector.PresetItem></TimeframeSelector.Presets>
         </TimeframeSelector>
         <RefreshControl intervalMs={autoRefreshMs} onIntervalChange={setAutoRefreshMs} onRefresh={refresh} isRefreshing={isLoading} />
@@ -373,6 +380,7 @@ export const BlastRadius = () => {
     {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the page’s queries failed.</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div></div>}
     {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((key) => QUERY_LABELS[key]).join(", ")} hit the result limit, so the list or the rings may be incomplete. Narrow the timeframe.</div>}
     {isLoading && <div className="query-message" role="status">Loading problems and the service call graph…</div>}
+    <ProblemTrend problems={filtered} timeframe={trendWindow} range={timeRange} onRange={(range) => { setTimeRange(range); setSelectedId(null); }} isLoading={isLoading} />
     <section className="blast-grid">
       <aside className="graph-panel blast-list">
         <div className="panel-heading"><div><h2>Problems <span className="panel-badge">{visible.length}</span></h2><p>{sortHint}</p></div></div>
