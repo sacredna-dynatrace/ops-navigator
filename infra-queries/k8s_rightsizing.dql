@@ -10,6 +10,10 @@
 // "92% requested, add nodes" at 2% CPU use. They are left out of every request, use and count here.
 // Autopilot nodes (ek-* instance types) are GKE's to run: no node count is judged for them, and pod
 // requests are what is billed. Windows end on the hour, so queries run seconds apart see the same hours.
+// Platform workloads - kube-system and gke-* namespaces - are counted and left out like pods without a
+// controller: the provider runs them and puts back any change. On tenant E's Autopilot clusters they
+// were 6 of 6 "increase CPU requests" and 20 of 28 "increase memory requests" (antrea, hubble-relay,
+// event-exporter-gke, the GMP collector).
 timeseries {
   cpu_allocatable = sum(dt.kubernetes.node.cpu_allocatable, rollup: avg),
   cpu_requests = sum(dt.kubernetes.container.requests_cpu, rollup: avg, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon")),
@@ -29,17 +33,18 @@ timeseries {
     // CPU use: 10-minute averages, as k8s_workload_cpu.
     use = avg(dt.kubernetes.container.cpu_usage),
     req = max(dt.kubernetes.container.requests_cpu)
-  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"), from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
+  }, union: TRUE, by: { k8s.cluster.name, k8s.namespace.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"), from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
   | fieldsAdd use = arrayPercentile(use, 95), req = arrayPercentile(req, 95)
   | fieldsAdd req = if(req > 0, req)
-  | summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), use = round(sum(use)) }
+  | fieldsAdd system = k8s.namespace.name == "kube-system" or startsWith(k8s.namespace.name, "gke-")
+| summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind, system }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), use = round(sum(use)) }
   | fieldsAdd req = if(with_req > 0, round(sum_req))
   | fieldsAdd key = concat(k8s.cluster.name, "/", k8s.workload.name)
   | lookup [
     timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 1h
     | fields key = concat(k8s.cluster.name, "/", k8s.workload.name), pods = round(arrayPercentile(pods, 95))
   ], sourceField: key, lookupField: key, fields: { pods }
-  | fieldsAdd pods = coalesce(pods, 1), excluded = in(k8s.workload.kind, {"pod", "staticpod"})
+  | fieldsAdd pods = coalesce(pods, 1), excluded = in(k8s.workload.kind, {"pod", "staticpod"}) or system
   | fieldsAdd target = arrayMax(array(ceil(use * 1.2 / 10) * 10, 50))
   | fieldsAdd rec = if(not excluded, coalesce(if(isNull(req) or use > req, target), if(req > use * 2 and target < req, target)))
   | fieldsAdd change = (coalesce(rec, req, 0) - coalesce(req, 0)) * pods
@@ -53,17 +58,18 @@ timeseries {
   timeseries {
     req = max(dt.kubernetes.container.requests_memory),
     ws = max(dt.kubernetes.container.memory_working_set)
-  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"), from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
+  }, union: TRUE, by: { k8s.cluster.name, k8s.namespace.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"), from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
   | fieldsAdd req = arrayPercentile(req, 95), ws = arrayPercentile(ws, 95)
   | fieldsAdd req = if(req > 0, req)
-  | summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), working_set_mib = round(sum(ws) / 1048576) }
+  | fieldsAdd system = k8s.namespace.name == "kube-system" or startsWith(k8s.namespace.name, "gke-")
+| summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind, system }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), working_set_mib = round(sum(ws) / 1048576) }
   | fieldsAdd requests_mib = if(with_req > 0, round(sum_req / 1048576))
   | fieldsAdd key = concat(k8s.cluster.name, "/", k8s.workload.name)
   | lookup [
     timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 1h
     | fields key = concat(k8s.cluster.name, "/", k8s.workload.name), pods = round(arrayPercentile(pods, 95))
   ], sourceField: key, lookupField: key, fields: { pods }
-  | fieldsAdd pods = coalesce(pods, 1), excluded = in(k8s.workload.kind, {"pod", "staticpod"})
+  | fieldsAdd pods = coalesce(pods, 1), excluded = in(k8s.workload.kind, {"pod", "staticpod"}) or system
   | fieldsAdd target = arrayMax(array(ceil(working_set_mib * 1.2 / 16) * 16, 64))
   | fieldsAdd rec = if(not excluded, coalesce(if(isNull(requests_mib) or working_set_mib > requests_mib, target), if(requests_mib > working_set_mib * 1.5 and target < requests_mib, target)))
   | fieldsAdd change = (coalesce(rec, requests_mib, 0) - coalesce(requests_mib, 0)) * pods

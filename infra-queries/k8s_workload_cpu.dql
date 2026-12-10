@@ -13,18 +13,23 @@
 // "92% requested, add nodes" at 2% CPU use. They are left out of every request, use and count here.
 // Autopilot nodes (ek-* instance types) are GKE's to run: no node count is judged for them, and pod
 // requests are what is billed. Windows end on the hour, so queries run seconds apart see the same hours.
+// Platform workloads - kube-system and gke-* namespaces - are counted and left out like pods without a
+// controller: the provider runs them and puts back any change. On tenant E's Autopilot clusters they
+// were 6 of 6 "increase CPU requests" and 20 of 28 "increase memory requests" (antrea, hubble-relay,
+// event-exporter-gke, the GMP collector).
 timeseries {
   usage = avg(dt.kubernetes.container.cpu_usage),
   throttled = max(dt.kubernetes.container.cpu_throttled),
   requests = max(dt.kubernetes.container.requests_cpu),
   limits = max(dt.kubernetes.container.limits_cpu)
-}, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"),
+}, union: TRUE, by: { k8s.cluster.name, k8s.namespace.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"),
 from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
 | fieldsAdd usage = arrayPercentile(usage, 95), throttled = arrayPercentile(throttled, 95), requests = arrayPercentile(requests, 95), limits = arrayPercentile(limits, 95)
 // A request or limit of 0 is none set. A sum over containers that set none came out 0, not null, so
 // NO_REQUESTS_SET never fired and missing limits read as "limit 0" (diw85600, notebook 9cf855a3).
 | fieldsAdd requests = if(requests > 0, requests), limits = if(limits > 0, limits)
-| summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind }, {
+| fieldsAdd system = k8s.namespace.name == "kube-system" or startsWith(k8s.namespace.name, "gke-")
+| summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind, system }, {
     containers = count(),
     containers_with_requests = countIf(isNotNull(requests)),
     containers_with_limits = countIf(isNotNull(limits)),
@@ -43,7 +48,7 @@ from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
 ], sourceField: key, lookupField: key, fields: { pods }
 // Pods without a controller (Spark executors, Longhorn instance-managers) and static pods (the control
 // plane) are renamed on every run or sized elsewhere: counted, never given advice.
-| fieldsAdd excluded = in(k8s.workload.kind, {"pod", "staticpod"})
+| fieldsAdd excluded = in(k8s.workload.kind, {"pod", "staticpod"}) or system
 // Requests and limits are advised each on its own - a workload can need both. Requests: 120% of p95
 // usage rounded up to 10 m, at least 50 m, where usage is above the requests (or none are set) or
 // under half of them. k8s_rightsizing repeats this rule - keep them in step.
@@ -66,6 +71,7 @@ from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
 | fieldsAdd finding = coalesce(
     if(k8s.workload.kind == "staticpod", "EXCLUDED_STATIC_POD"),
     if(k8s.workload.kind == "pod", "EXCLUDED_NO_CONTROLLER"),
+    if(system, "EXCLUDED_SYSTEM"),
     if(isNull(p95_cpu_requests), "NO_REQUESTS_SET"),
     if(near_limit, "INCREASE_LIMITS"),
     if(p95_cpu_usage > p95_cpu_requests, "INCREASE_REQUESTS"),
@@ -79,12 +85,12 @@ from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
 , maxLength:8)}
 // No examples for NOMINAL: nothing to do there, and the AI's input stays small.
 // What was left out, by a few of its names.
-| fieldsAdd sample_names = if(in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD"}), names)
-| fieldsAdd examples = if(in(finding, {"NOMINAL", "EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD"}), array(), else: examples)
+| fieldsAdd sample_names = if(in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD", "EXCLUDED_SYSTEM"}), names)
+| fieldsAdd examples = if(in(finding, {"NOMINAL", "EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD", "EXCLUDED_SYSTEM"}), array(), else: examples)
 // One record: the workloads analyzed and left out, then each finding with its examples.
 | summarize { total_workloads = sum(count_workloads_with_finding),
-    analyzed_workloads = sum(if(not in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD"}), count_workloads_with_finding, else: 0)),
-    excluded_workloads = sum(if(in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD"}), count_workloads_with_finding, else: 0)),
+    analyzed_workloads = sum(if(not in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD", "EXCLUDED_SYSTEM"}), count_workloads_with_finding, else: 0)),
+    excluded_workloads = sum(if(in(finding, {"EXCLUDED_NO_CONTROLLER", "EXCLUDED_STATIC_POD", "EXCLUDED_SYSTEM"}), count_workloads_with_finding, else: 0)),
     findings = collectArray(record(finding, count_workloads_with_finding, sample_names, examples)) }
 // No Kubernetes data: the summarize above still gives one record, all null - make it none, as the
 // cluster queries give (tenant D's report read "null" workloads).

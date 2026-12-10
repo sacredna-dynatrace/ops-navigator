@@ -1,5 +1,5 @@
 {
- "description": "GKE Autopilot (tenant E): no node counts, an Autopilot finding, and an estimate within the cluster's requests",
+ "description": "GKE Autopilot (tenant E): no node counts, an Autopilot finding, an estimate within the cluster's requests, and no advice for platform workloads",
  "queries": {
   "k8s_cluster_cpu": [
    {
@@ -95,12 +95,50 @@
     "removable_nodes_after": null,
     "autopilot": true
    }
+  ],
+  "k8s_workload_cpu": [
+   {
+    "total_workloads": 2,
+    "analyzed_workloads": 1,
+    "excluded_workloads": 1,
+    "findings": [
+     {
+      "finding": "NOMINAL",
+      "count_workloads_with_finding": 1,
+      "sample_names": null,
+      "examples": []
+     },
+     {
+      "finding": "EXCLUDED_SYSTEM",
+      "count_workloads_with_finding": 1,
+      "sample_names": [
+       "antrea-controller"
+      ],
+      "examples": [
+       {
+        "k8s.cluster.name": "ap-ok",
+        "k8s.workload.name": "antrea-controller",
+        "pods": 1,
+        "containers": 1,
+        "p95_cpu_usage_mcores": 8,
+        "p95_cpu_requests_mcores": 5,
+        "p95_cpu_limits_mcores": null,
+        "throttling_p95": 0,
+        "recommended_request_mcores": 50,
+        "recommended_limit_mcores": null,
+        "limits_partial": false
+       }
+      ]
+     }
+    ]
+   }
   ]
  },
  "expect": [
   "ap-scaled: an Autopilot cluster with the node finding SCALE_UP",
   "ap-scaled: node counts for an Autopilot cluster",
   "ap-share: analyzed_cpu_requests_percent is 128",
-  "ap-share: node counts for an Autopilot cluster"
+  "ap-share: node counts for an Autopilot cluster",
+  "antrea-controller (ap-ok): advice for a workload left out"
  ]
 }

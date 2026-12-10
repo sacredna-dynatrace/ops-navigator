@@ -74,6 +74,10 @@ export const MEANINGS: Record<string, Text> = {
     "컨트롤러가 없는 Pod입니다. 다른 방식으로 크기를 정하므로 권고하지 않습니다.",
     "Pods without a controller: they are sized elsewhere, so they get no advice.",
   ),
+  "workload EXCLUDED_SYSTEM": text(
+    "플랫폼이 관리하는 워크로드(kube-system, gke-* 네임스페이스)입니다. 설정을 바꿔도 플랫폼이 되돌리므로 권고하지 않습니다.",
+    "Platform workloads (kube-system and gke-* namespaces): the provider runs them and puts back any change, so they get no advice.",
+  ),
   "workload EXCLUDED_STATIC_POD": text(
     "정적 Pod(컨트롤 플레인, kube-proxy 등)입니다. 노드에서 직접 관리되므로 권고하지 않습니다.",
     "Static pods (the control plane, kube-proxy): the node manages them, so they get no advice.",
@@ -126,6 +130,7 @@ export const CRITERIA: Record<string, { Korean: string[]; English: string[] }> =
       "요청: 사용량이 요청보다 크면 늘리고, 요청이 사용량의 2배(메모리는 1.5배)를 넘으면 줄입니다. 권장값은 사용량의 120%입니다 (최소 CPU 50 mcores, 메모리 64 MiB).",
       "제한(limits): CPU는 스로틀링이 있으면서 사용량이 제한의 90% 이상이면, 메모리는 OOMKill이 있거나 사용량이 제한의 90% 이상이면 늘립니다. 사용량보다 훨씬 크면(CPU 3배, 메모리 2.5배 초과) 줄일 수 있습니다.",
       "클러스터: 요청 합계를 노드당 할당 가능량의 85%로 나눠 필요한 노드 수를 구합니다. 지금 노드가 그보다 많으면 축소 가능, 적으면 확장 필요입니다.",
+      "플랫폼이 관리하는 워크로드(kube-system, gke-* 네임스페이스)는 바꿔도 플랫폼이 되돌리므로 권고하지 않고 개수만 셉니다.",
       "GKE Autopilot 클러스터(노드 유형 ek-*)는 노드를 GKE가 관리하므로 노드 수를 판단하지 않고, 과금 기준인 Pod 요청만 봅니다. 자리 확보용 balloon Pod(gke-system-balloon-*)는 요청만 있고 사용이 없어 모든 계산에서 뺍니다.",
     ],
     English: [
@@ -134,6 +139,7 @@ export const CRITERIA: Record<string, { Korean: string[]; English: string[] }> =
       "Requests: raised when the use is above them, lowered when they are over twice the use (1.5x for memory). The recommendation is 120% of the use (at least 50 mcores CPU, 64 MiB memory).",
       "Limits: CPU is raised when it throttles at 90% of the limit or more, memory when it was OOM-killed or uses 90% of the limit or more. Limits far above the use (over 3x CPU, 2.5x memory) can come down.",
       "Clusters: the requests divided by 85% of a node's allocatable give the nodes needed. More nodes than that can be removed; fewer means scale up.",
+      "Platform workloads (kube-system and gke-* namespaces) are counted but get no advice: the provider puts back any change.",
       "GKE Autopilot clusters (ek-* nodes) get no node count - GKE runs the nodes - only the pod requests, which are what is billed. Balloon placeholder pods (gke-system-balloon-*) hold requests with no use and are left out of every figure.",
     ],
   },
@@ -334,9 +340,10 @@ const writeKubernetes = (byName, language, titles) => {
     if (kind === "memory" && cpuFirst && ["total_workloads", "analyzed_workloads", "excluded_workloads"].every((field) => num(cpuFirst[field]) === num(first[field]))) continue;
     const noController = countOf(records, "EXCLUDED_NO_CONTROLLER");
     const staticPods = countOf(records, "EXCLUDED_STATIC_POD");
+    const platform = countOf(records, "EXCLUDED_SYSTEM");
     overview.push("- " + (ko
-      ? "워크로드(" + resourceWord(kind, language) + " 기준): 전체 " + counted(first.total_workloads, language) + " 중 " + counted(first.analyzed_workloads, language) + "를 분석하고 " + counted(first.excluded_workloads, language) + "를 제외했습니다 (컨트롤러 없는 Pod " + counted(noController, language) + ", 정적 Pod " + counted(staticPods, language) + ")."
-      : "Workloads (" + resourceWord(kind, language) + "): of " + fmt(first.total_workloads) + ", " + fmt(first.analyzed_workloads) + " were analyzed and " + fmt(first.excluded_workloads) + " left out (" + fmt(noController) + " without a controller, " + fmt(staticPods) + " static pods)."));
+      ? "워크로드(" + resourceWord(kind, language) + " 기준): 전체 " + counted(first.total_workloads, language) + " 중 " + counted(first.analyzed_workloads, language) + "를 분석하고 " + counted(first.excluded_workloads, language) + "를 제외했습니다 (플랫폼 관리 " + counted(platform, language) + ", 컨트롤러 없는 Pod " + counted(noController, language) + ", 정적 Pod " + counted(staticPods, language) + ")."
+      : "Workloads (" + resourceWord(kind, language) + "): of " + fmt(first.total_workloads) + ", " + fmt(first.analyzed_workloads) + " were analyzed and " + fmt(first.excluded_workloads) + " left out (" + fmt(platform) + " platform workloads, " + fmt(noController) + " without a controller, " + fmt(staticPods) + " static pods)."));
   }
 
   // Priorities: every finding the data has, in K8S_ORDER, with a few names.
@@ -372,6 +379,10 @@ const writeKubernetes = (byName, language, titles) => {
   }
   const balloons = balloonNote(examplesOf(byName.k8s_cluster_cpu), language);
   if (balloons) notes.push(balloons);
+  // Autopilot raises a request that breaks its rules, so the saving it is shown can come out smaller.
+  if (examplesOf(byName.k8s_cluster_cpu).some((cluster) => cluster.finding === "AUTOPILOT")) notes.push(ko
+    ? "- Autopilot은 Pod 요청의 최소값과 CPU:메모리 비율(1 vCPU당 메모리 1~6.5 GiB)을 강제합니다. 권장값이 이를 벗어나면 GKE가 요청을 올려 적용하므로, 요청 절감 추정은 그만큼 작아질 수 있습니다."
+    : "- Autopilot enforces minimum pod requests and a CPU-to-memory ratio (1 to 6.5 GiB per vCPU); a recommendation outside them is raised by GKE, so the estimated request saving can come out smaller.");
   if (atLimit.length > 0) notes.push(ko ? "- 작업 세트가 메모리 제한과 거의 같은 워크로드: " + someNames(atLimit, atLimit.length, language) + ". 페이지 캐시가 제한까지 찬 것일 수 있으니, 제한을 올리기 전에 실제 필요량을 확인하세요." : "- " + someNames(atLimit, atLimit.length, language) + ": the working set is almost at the memory limit. That can be page cache filling up to it, so check the actual need before raising the limit.");
   return { overview, priorities, notes };
 };

@@ -95,6 +95,11 @@ import { answerLanguageLine } from "./problemAnalysis";
  * finding, disks that can shrink), and a header table.
  */
 /**
+ * v29: platform workloads (kube-system, gke-* namespaces) are counted and left out like pods without
+ * a controller - on tenant E they were most of the "increase requests" advice, which no one can apply.
+ * Autopilot reports note its request minimums and CPU:memory ratio.
+ */
+/**
  * v28: GKE Autopilot (tenant E). gke-system-balloon-* placeholder pods held 62-70% of the CPU requests
  * and 83-85% of the memory requests with no use, and both clusters read "add nodes" at 2% CPU use: they
  * are left out of every Kubernetes query and named in the report. Autopilot clusters (ek-* nodes) get
@@ -123,7 +128,7 @@ import { answerLanguageLine } from "./problemAnalysis";
  * 10-minute peaks. Tenant D: 168 of 220 hosts "under-provisioned" on one spike each, 11 after.
  * Workload queries give no record, not an all-null one, when there is no Kubernetes data.
  */
-export const INFRA_TEMPLATE_VERSION = 28;
+export const INFRA_TEMPLATE_VERSION = 29;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";
@@ -267,7 +272,7 @@ const TABLES: Record<InfraQueryName, TableSpec> = {
   },
   k8s_workload_cpu: {
     layout: "byFinding", nested: "findings", findingField: "finding", countField: "count_workloads_with_finding", namesField: "sample_names",
-    totals: [total("total_workloads", "전체 워크로드", "Workloads in total"), total("analyzed_workloads", "분석한 워크로드", "Workloads analyzed"), total("excluded_workloads", "제외한 워크로드 (컨트롤러 없는 Pod·정적 Pod)", "Workloads left out (no controller, static pods)")],
+    totals: [total("total_workloads", "전체 워크로드", "Workloads in total"), total("analyzed_workloads", "분석한 워크로드", "Workloads analyzed"), total("excluded_workloads", "제외한 워크로드 (플랫폼 관리·컨트롤러 없는 Pod·정적 Pod)", "Workloads left out (platform, no controller, static pods)")],
     columns: [
       col("k8s.cluster.name", "클러스터", "Cluster"),
       col("k8s.workload.name", "워크로드", "Workload"),
@@ -284,7 +289,7 @@ const TABLES: Record<InfraQueryName, TableSpec> = {
   },
   k8s_workload_memory: {
     layout: "byFinding", nested: "findings", findingField: "finding", countField: "count_workloads_with_finding", namesField: "sample_names",
-    totals: [total("total_workloads", "전체 워크로드", "Workloads in total"), total("analyzed_workloads", "분석한 워크로드", "Workloads analyzed"), total("excluded_workloads", "제외한 워크로드 (컨트롤러 없는 Pod·정적 Pod)", "Workloads left out (no controller, static pods)")],
+    totals: [total("total_workloads", "전체 워크로드", "Workloads in total"), total("analyzed_workloads", "분석한 워크로드", "Workloads analyzed"), total("excluded_workloads", "제외한 워크로드 (플랫폼 관리·컨트롤러 없는 Pod·정적 Pod)", "Workloads left out (platform, no controller, static pods)")],
     columns: [
       col("k8s.cluster.name", "클러스터", "Cluster"),
       col("k8s.workload.name", "워크로드", "Workload"),
@@ -406,6 +411,7 @@ const FINDINGS: [string, string, string][] = [
   ["NOT_REPORTING", "24시간 데이터 없음 (교체·종료 추정)", "No data for 24 h (replaced or stopped)"],
   ["EXCLUDED_NO_CONTROLLER", "제외 (컨트롤러 없는 Pod)", "Left out (no controller)"],
   ["EXCLUDED_STATIC_POD", "제외 (정적 Pod)", "Left out (static pods)"],
+  ["EXCLUDED_SYSTEM", "제외 (플랫폼 관리)", "Left out (platform workloads)"],
 ];
 
 // ---- Expressions ---------------------------------------------------------------------------------
