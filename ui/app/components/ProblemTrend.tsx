@@ -76,6 +76,9 @@ export const ProblemTrend = ({ problems, timeframe, range, onRange, isLoading }:
     return points;
   }, [problems, step]);
 
+  // One array per range: a new one on every render would move the chart back each time.
+  const zoom = useMemo<[Date, Date]>(() => (range ? [new Date(range.from), new Date(range.to)] : [new Date(timeframe.from), new Date(timeframe.to)]), [range?.from, range?.to, timeframe.from, timeframe.to]);
+
   const narrow = (next: TimeRange | null) => <ChartSeriesAction>
     <ChartSeriesAction.Item disabled={!next} onSelect={() => onRange(next)}>
       <ChartSeriesAction.ItemIcon><FilterIcon /></ChartSeriesAction.ItemIcon>
@@ -95,7 +98,7 @@ export const ProblemTrend = ({ problems, timeframe, range, onRange, isLoading }:
     <div className="problem-trend-heading">
       <h2>Problem 추이 <span className="panel-badge">{problems.length}</span></h2>
       <span className="problem-trend-legend">{Object.values(SERIES).map((series) => <span key={series.name}><i style={{ background: series.color }} />{series.name}</span>)}</span>
-      <p>시작 시각 기준, {stepLabel(step)} 단위. 막대의 툴팁 메뉴나 드래그로 구간을 고르면 목록이 그 시간대로 좁혀집니다.</p>
+      <p>시작 시각 기준, {stepLabel(step)} 단위. 차트를 확대하거나 막대의 툴팁 메뉴로 구간을 고르면 목록이 그 시간대로 좁혀집니다.</p>
       {range && <span className="problem-trend-range">
         <b>{formatRange(range)}</b>
         <Button size="condensed" onClick={() => onRange(null)}>해제</Button>
@@ -115,7 +118,21 @@ export const ProblemTrend = ({ problems, timeframe, range, onRange, isLoading }:
         color={({ seriesId }) => SERIES[seriesId as keyof typeof SERIES].color}
         actions={(item) => narrow(rangeOfAction(item))}
       />
-      <XYChart.XAxis id="trend-x" type="time" position="bottom" min={new Date(timeframe.from)} max={new Date(timeframe.to)} />
+      {/* Zoom and range are one thing: zooming or panning the chart narrows the list to what it shows,
+          and a range picked any other way (tooltip, selection, "해제") moves the zoom to it. */}
+      <XYChart.XAxis
+        id="trend-x"
+        type="time"
+        position="bottom"
+        min={new Date(timeframe.from)}
+        max={new Date(timeframe.to)}
+        currentZoom={zoom}
+        onZoomChange={(start, end, type) => {
+          const next = { from: toTime(start), to: toTime(end) };
+          const whole = next.from <= timeframe.from && next.to >= timeframe.to;
+          onRange(type === "reset" || whole || !Number.isFinite(next.from) || !Number.isFinite(next.to) ? null : next);
+        }}
+      />
       <XYChart.YAxis id="trend-y" type="numerical" position="left" />
       <XYChart.Select actions={selectAction} />
       {/* Strato's legend reads the first series' type and throws on a chart with none - empty while
