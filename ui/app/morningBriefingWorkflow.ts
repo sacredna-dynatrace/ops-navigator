@@ -55,7 +55,13 @@ import { answerLanguageLine } from "./problemAnalysis";
  * v7: the notebook description is cut at 250 characters - the Documents API refuses more than 256, and
  * v5's description with two long findings failed publish_notebook on tenant D (2026-12-03).
  */
-export const MB_TEMPLATE_VERSION = 7;
+/**
+ * v8: a problem kind missing from the 7 days but seen in the 30 before is "back again" (a note), not
+ * new - tenant E's OrgEmployeeController slowdown read "first time" after 12 in November. The restarts
+ * row says how many are newly frequent, daily restarts name their host, and a log spike that adds up a
+ * source's messages says so.
+ */
+export const MB_TEMPLATE_VERSION = 8;
 export const MB_WORKFLOW_TITLE = "[Ops Navigator] Morning Briefing";
 export const MB_WORKFLOW_SEARCH = "Morning Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -174,6 +180,7 @@ const TEXT = {
       converge: [(label) => label, "겹친 신호의 시각을 맞춰 한 원인인지 확인", "근본 원인 조기 식별"],
       problemsAbove: [() => "Problem 전체", "가장 많이 늘어난 유형의 대상과 시각 확인", "증가 원인 파악"],
       newProblem: [(title) => title, "새 유형의 대상과 시작 시각, 최근 변경 확인", "새 장애 조기 대응"],
+      recurProblem: [(title) => title, "지난 발생과 같은 원인인지, 그때의 조치가 유지되는지 확인", "반복 장애 차단"],
       spikeProblem: [(title) => title, "급증한 시각의 대상 변경·부하 확인", "반복 장애 차단"],
       noise: [() => "만성 알림", "임계값·지속 시간을 조정하거나 유지보수 창 설정", "알림 노이즈 감소"],
       slower: [(sv) => sv, "느려진 시각의 배포·의존 서비스·DB 응답 확인", "응답 시간 회복"],
@@ -215,10 +222,15 @@ const TEXT = {
     problemTotals: (n, lw, avg) => "어제 새로 열린 Problem은 " + fmt(n) + "건으로, 지난주 같은 요일 " + fmt(lw) + "건, 지난 7일 평균 " + fmt(avg) + "건과 비교해 ",
     usualWord: { above: "평소보다 많습니다.", below: "평소보다 적습니다.", usual: "평소 수준입니다." },
     groupsLine: (n, chronic, share) => "제목 기준으로 " + fmt(n) + "개 유형입니다." + (chronic > 0 ? " 그중 지난 7일 내내 나온 만성 알림 " + fmt(chronic) + "개가 어제 Problem의 " + fmt(share) + "%를 차지합니다." : ""),
-    newTypes: (list) => "어제 처음 나온 유형: " + list + ".",
+    newTypes: (list) => "지난 30일에 없던 유형: " + list + ".",
+    recurTypes: (list) => "지난 7일에는 없었지만 30일 안에 있던 재발 유형: " + list + ".",
     openAtEnd: (n) => "24:00에 열려 있던 Problem은 " + fmt(n) + "건입니다.",
     longOpen: (n, days) => " 그중 " + days + "일 이상 열려 있는 것이 " + fmt(n) + "건입니다(심각도 높음).",
-    kindLabels: { new: "새 유형", spike: "급증", chronic: "만성", usual: "평소", rare: "드묾", unknown: "-" },
+    kindLabels: { new: "새 유형", recur: "재발", spike: "급증", chronic: "만성", usual: "평소", rare: "드묾", unknown: "-" },
+    recurLabel: (days) => "재발 (" + fmt(days) + "일 만)",
+    afterDays: (days) => fmt(days) + "일 만",
+    kpiFresh: (n) => " (새로 잦아짐 " + fmt(n) + ")",
+    mergedMessages: (n) => " (메시지 " + fmt(n) + "개 합계)",
     groupHeaders: ["제목", "분류", "어제", "지난 7일 평균/일", "지난주 같은 요일", "대상 (일부)", "간격 (중앙값)"],
     problemHeaders: ["Problem", "제목", "유형", "시작 (KST)", "지속", "24:00 상태", "근본 원인", "영향 사용자"],
     noCheck: "만성 알림을 빼면 따로 확인할 Problem이 없습니다.",
@@ -294,6 +306,7 @@ const TEXT = {
       converge: (label, kinds) => "[연관] " + label + "에 " + kinds + " 신호가 겹침 - 한 원인일 수 있음",
       problemsAbove: (n, lw, avg, top) => "[Problem] 새 Problem " + fmt(n) + "건, 평소(지난주 " + fmt(lw) + "건, 7일 평균 " + fmt(avg) + "건)보다 많음" + (top ? " - 가장 많이 늘어난 유형 '" + top + "'" : ""),
       newProblem: (title, n, who) => "[Problem] 처음 나온 유형 '" + title + "' " + fmt(n) + "건" + (who ? " (" + who + ")" : ""),
+      recurProblem: (title, n, days) => "[Problem] 재발 '" + title + "' " + fmt(n) + "건 - 지난 7일에는 없었고 " + fmt(days) + "일 전에 마지막으로 발생",
       spikeProblem: (title, n, avg) => "[Problem] '" + title + "' 어제 " + fmt(n) + "건, 평소 하루 " + fmt(avg) + "건",
       restart: (p, h, n, prev) => "[인프라] 프로세스 " + p + "(" + h + ") 재시작 " + fmt(n) + "회, 지난 7일 " + fmt(prev) + "회 - 새로 잦아짐",
       cpu: (n, list) => "[인프라] 평균 CPU " + THRESHOLDS.cpuCritical + "% 초과 호스트 " + fmt(n) + "대: " + list,
@@ -362,6 +375,7 @@ const TEXT = {
       converge: [(label) => label, "Line the signals up in time and check for one cause", "Root cause found early"],
       problemsAbove: [() => "All problems", "Check the target and time of the kind that grew most", "Cause of the rise known"],
       newProblem: [(title) => title, "Check the target, start time and recent changes", "New failure caught early"],
+      recurProblem: [(title) => title, "Check whether it is the earlier cause and whether that fix still holds", "Repeat failures stopped"],
       spikeProblem: [(title) => title, "Check changes and load on the target when it spiked", "Repeats stopped"],
       noise: [() => "Chronic alerts", "Tune the threshold or duration, or set a maintenance window", "Less alert noise"],
       slower: [(sv) => sv, "Check deployments, dependencies and database response when it slowed", "Response time back"],
@@ -403,10 +417,15 @@ const TEXT = {
     problemTotals: (n, lw, avg) => fmt(n) + " problems opened yesterday, against " + fmt(lw) + " the same weekday last week and " + fmt(avg) + " a day over the 7 days before - ",
     usualWord: { above: "above usual.", below: "below usual.", usual: "as usual." },
     groupsLine: (n, chronic, share) => fmt(n) + " titles." + (chronic > 0 ? " " + fmt(chronic) + " chronic alerts, seen on every day of the week, made " + fmt(share) + "% of yesterday's problems." : ""),
-    newTypes: (list) => "New yesterday: " + list + ".",
+    newTypes: (list) => "Not seen in 30 days: " + list + ".",
+    recurTypes: (list) => "Back after more than 7 days (seen in the last 30): " + list + ".",
     openAtEnd: (n) => fmt(n) + " were open at 24:00.",
     longOpen: (n, days) => " " + fmt(n) + " of them have been open " + days + " days or longer (high severity).",
-    kindLabels: { new: "new", spike: "spike", chronic: "chronic", usual: "usual", rare: "rare", unknown: "-" },
+    kindLabels: { new: "new", recur: "back again", spike: "spike", chronic: "chronic", usual: "usual", rare: "rare", unknown: "-" },
+    recurLabel: (days) => "back after " + fmt(days) + " days",
+    afterDays: (days) => "after " + fmt(days) + " days",
+    kpiFresh: (n) => " (" + fmt(n) + " newly frequent)",
+    mergedMessages: (n) => " (" + fmt(n) + " messages together)",
     groupHeaders: ["Title", "Kind", "Yesterday", "7-day avg/day", "Same weekday last week", "Targets (some)", "Interval (median)"],
     problemHeaders: ["Problem", "Title", "Category", "Start (KST)", "Duration", "At 24:00", "Root cause", "Affected users"],
     noCheck: "Leaving the chronic alerts out, no problem needs a separate look.",
@@ -482,6 +501,7 @@ const TEXT = {
       converge: (label, kinds) => "[Related] " + label + " has " + kinds + " signals at once - possibly one cause",
       problemsAbove: (n, lw, avg, top) => "[Problem] " + fmt(n) + " new problems, above usual (" + fmt(lw) + " last week, " + fmt(avg) + " a day on average)" + (top ? " - rose most: '" + top + "'" : ""),
       newProblem: (title, n, who) => "[Problem] New title '" + title + "' " + fmt(n) + " times" + (who ? " (" + who + ")" : ""),
+      recurProblem: (title, n, days) => "[Problem] Back again '" + title + "' " + fmt(n) + " times - none in the 7 days before, last seen " + fmt(days) + " days ago",
       spikeProblem: (title, n, avg) => "[Problem] '" + title + "' " + fmt(n) + " yesterday, " + fmt(avg) + " a day usually",
       restart: (p, h, n, prev) => "[Infrastructure] Process " + p + " (" + h + ") restarted " + fmt(n) + " times, " + fmt(prev) + " in the 7 days before - newly frequent",
       cpu: (n, list) => "[Infrastructure] " + fmt(n) + " hosts averaged over " + THRESHOLDS.cpuCritical + "% CPU: " + list,
@@ -552,7 +572,7 @@ const linked = (base, name, id) => {
 };
 // Which section a finding belongs to, for its notable line.
 const SECTION_OF = {
-  longOpen: "problems", openAtEnd: "problems", problemsAbove: "problems", newProblem: "problems", spikeProblem: "problems", noise: "problems",
+  longOpen: "problems", openAtEnd: "problems", problemsAbove: "problems", newProblem: "problems", recurProblem: "problems", spikeProblem: "problems", noise: "problems",
   slower: "services", failUp: "services", chronicFail: "services", mapping: "services", ratioUp: "services", ratioUsual: "services", logSpike: "services", logNew: "services", chronicLogs: "services",
   crash: "infrastructure", cpu: "infrastructure", cpuJump: "infrastructure", restart: "infrastructure", chronicRestart: "infrastructure", eventsUp: "infrastructure", deploy: "infrastructure",
   rumUsers: "users", rumErrors: "users", rumFrustrated: "users", rumFrustratedUsual: "users", rumVital: "users", rumVitalUsual: "users", rumPeak: "users", rumPage: "users", rumErrorSpike: "users", rumErrorNew: "users",
@@ -625,8 +645,10 @@ function buildBriefing(byName, window, language, environmentUrl) {
     const past = new Map();
     for (const row of history || []) {
       const key = problemKey(row.title, row.entity);
-      const entry = past.get(key) || { previous: 0, lastWeek: 0, days: 0 };
+      const entry = past.get(key) || { previous: 0, lastWeek: 0, days: 0, older: 0, last: 0 };
       entry.previous += num(row.previous);
+      entry.older += num(row.older);
+      entry.last = Math.max(entry.last, Date.parse(row.last_before) || 0);
       entry.lastWeek += num(row.last_week);
       entry.days = Math.max(entry.days, num(row.previous_days));
       past.set(key, entry);
@@ -639,17 +661,22 @@ function buildBriefing(byName, window, language, environmentUrl) {
       for (const name of Array.isArray(row.affected_names) ? row.affected_names : []) group.names.add(name);
       groups.set(key, group);
     }
-    const ORDER = { new: 0, spike: 1, usual: 2, unknown: 2, chronic: 3 };
+    const kindText = (group) => (group.kind === "recur" && group.daysAgo ? t.recurLabel(group.daysAgo) : t.kindLabels[group.kind]);
+    const ORDER = { new: 0, spike: 1, recur: 2, usual: 2, unknown: 2, chronic: 3 };
+    const windowStart = Date.parse(window.from);
     const kinds = [...groups.values()].map((group) => {
       const before = past.get(group.title);
       const count = group.rows.length;
       const average = before ? before.previous / 7 : 0;
-      const kind = !history ? "unknown" : !before || before.previous === 0 ? "new"
+      // None in the 7 days: "new" only when none in 30 days either - else it is back again.
+      const kind = !history ? "unknown" : !before || (before.previous === 0 && before.older === 0) ? "new"
+        : before.previous === 0 ? "recur"
         : count >= RULES.spike * Math.max(average, 1) && count - average >= 3 ? "spike"
         : before.days >= RULES.chronicDays ? "chronic" : "usual";
       const starts = group.rows.map((row) => Date.parse(row.start)).filter(Number.isFinite).sort((a, b) => a - b);
       const gaps = starts.slice(1).map((value, index) => Math.round((value - starts[index]) / 60000));
-      return { ...group, count, average, lastWeek: before ? before.lastWeek : 0, kind, gap: median(gaps) };
+      const daysAgo = before && before.last > 0 && Number.isFinite(windowStart) ? Math.max(1, Math.round((windowStart - before.last) / 86400000)) : null;
+      return { ...group, count, average, lastWeek: before ? before.lastWeek : 0, kind, daysAgo, gap: median(gaps) };
     }).sort((a, b) => (ORDER[a.kind] - ORDER[b.kind]) || (b.count - a.count));
 
     if (history) {
@@ -662,6 +689,8 @@ function buildBriefing(byName, window, language, environmentUrl) {
       const lines = [t.problemTotals(opened.length, lastWeekTotal, average) + t.usualWord[where], t.groupsLine(kinds.length, chronic.length, share)];
       const fresh = kinds.filter((group) => group.kind === "new");
       if (fresh.length > 0) lines.push(t.newTypes(fresh.slice(0, 5).map((group) => "'" + short(group.title, 60) + "' " + fmt(group.count)).join(", ")));
+      const back = kinds.filter((group) => group.kind === "recur");
+      if (back.length > 0) lines.push(t.recurTypes(back.slice(0, 5).map((group) => "'" + short(group.title, 60) + "' " + fmt(group.count) + (group.daysAgo ? " (" + t.afterDays(group.daysAgo) + ")" : "")).join(", ")));
       lines.push(t.openAtEnd(openAtEnd.length) + (longOpen.length > 0 ? t.longOpen(longOpen.length, THRESHOLDS.longOpenDays) : ""));
       problemParts.push(lines.join(" "));
       kpi.push([t.kpi.problems, fmt(opened.length), fmt(lastWeekTotal), fmt(average), t.usual[where]]);
@@ -670,6 +699,8 @@ function buildBriefing(byName, window, language, environmentUrl) {
         add("warning", 4, F.problemsAbove(opened.length, lastWeekTotal, average, top ? short(top.title, 60) : ""));
       }
       for (const group of fresh.slice(0, 3)) add("warning", 5, F.newProblem(short(group.title, 60), group.count, [...group.names].slice(0, 2).join(", ")));
+      // Back again: worth a look, not an alarm - it has come and gone before.
+      for (const group of back.slice(0, 3)) add("note", 18, F.recurProblem(short(group.title, 60), group.count, group.daysAgo));
       for (const group of kinds.filter((item) => item.kind === "spike").slice(0, 3)) add("warning", 5, F.spikeProblem(short(group.title, 60), group.count, round1(group.average)));
       if (chronic.length > 0 && share >= 50) add("note", 20, F.noise(share, chronic.slice(0, 2).map((group) => "'" + short(group.title, 50) + "' " + fmt(group.count)).join(", ")));
     } else {
@@ -678,15 +709,15 @@ function buildBriefing(byName, window, language, environmentUrl) {
     }
     kpi.push([t.kpi.openAtEnd, fmt(openAtEnd.length), "-", "-", openAtEnd.length > 0 ? t.open : "-", openAtEnd.length > 0 ? "🟠" : "🟢"]);
     if (opened.length > 0) {
-      problemParts.push(t.layout.kinds + NL + NL + bars(kinds.slice(0, 8).map((group) => [short(group.title, 60) + " · " + t.kindLabels[group.kind], group.count]), opened.length, t.layout.unit));
+      problemParts.push(t.layout.kinds + NL + NL + bars(kinds.slice(0, 8).map((group) => [short(group.title, 60) + " · " + kindText(group), group.count]), opened.length, t.layout.unit));
       const buckets = [0, 0, 0, 0];
       for (const row of opened) { const ms = Date.parse(row.start); if (Number.isFinite(ms)) buckets[Math.floor(new Date(ms + 9 * 3600000).getUTCHours() / 6)] += 1; }
       problemParts.push(t.layout.hours + NL + NL + bars(buckets.map((count, index) => [String(index * 6).padStart(2, "0") + ":00-" + String(index * 6 + 6).padStart(2, "0") + ":00", count]), opened.length, t.layout.unit));
     }
-    if (kinds.length > 0) problemParts.push(t.sub.kinds + NL + NL + table(t.groupHeaders, kinds.slice(0, 15).map((group) => [short(group.title, 70), t.kindLabels[group.kind], fmt(group.count), history ? fmt(round1(group.average)) : "-", history ? fmt(group.lastWeek) : "-", short([...group.names].slice(0, 3).join(", "), 70), t.gap(group.gap)])) + (kinds.length > 15 ? NL + NL + t.more(kinds.length - 15) : ""));
+    if (kinds.length > 0) problemParts.push(t.sub.kinds + NL + NL + table(t.groupHeaders, kinds.slice(0, 15).map((group) => [short(group.title, 70), kindText(group), fmt(group.count), history ? fmt(round1(group.average)) : "-", history ? fmt(group.lastWeek) : "-", short([...group.names].slice(0, 3).join(", "), 70), t.gap(group.gap)])) + (kinds.length > 15 ? NL + NL + t.more(kinds.length - 15) : ""));
 
-    // The ones to look at: open at midnight, or of a new or spiking title - not the chronic ones.
-    const notable = new Set(kinds.filter((group) => group.kind === "new" || group.kind === "spike").flatMap((group) => group.rows.map((row) => row.display_id)));
+    // The ones to look at: open at midnight, or of a new, spiking or returning title - not the chronic ones.
+    const notable = new Set(kinds.filter((group) => group.kind === "new" || group.kind === "spike" || group.kind === "recur").flatMap((group) => group.rows.map((row) => row.display_id)));
     const check = problems.filter((row) => truthy(row.open_at_end) || notable.has(row.display_id))
       .sort((a, b) => (truthy(b.open_at_end) - truthy(a.open_at_end)) || (num(b.duration_minutes) - num(a.duration_minutes)));
     problemParts.push(t.sub.check + NL + NL + (check.length === 0 ? t.noCheck : table(t.problemHeaders, check.slice(0, 15).map((row) => [problemLink(row), short(row.title, 80), row.category, kst(row.start), t.duration(num(row.duration_minutes)), truthy(row.open_at_end) ? t.open : t.closed, short(row.root_cause, 60), fmt(row.affected_users)])) + (check.length > 15 ? NL + NL + t.more(check.length - 15) : "")));
@@ -802,11 +833,11 @@ function buildBriefing(byName, window, language, environmentUrl) {
     const spikes = new Map();
     for (const item of kinds.filter((entry) => entry.kind === "spike")) {
       const entry = spikes.get(item.row.source);
-      if (entry) { entry.count += item.count; entry.average += item.average; }
-      else spikes.set(item.row.source, { ...item });
+      if (entry) { entry.count += item.count; entry.average += item.average; entry.messages += 1; }
+      else spikes.set(item.row.source, { ...item, messages: 1 });
     }
     for (const item of [...spikes.values()].slice(0, 3)) {
-      add("warning", 5, F.logSpike(short(item.row.source, 50), short(item.row.message, 100), item.count, item.average));
+      add("warning", 5, F.logSpike(short(item.row.source, 50) + (item.messages > 1 ? t.mergedMessages(item.messages) : ""), short(item.row.message, 100), item.count, item.average));
       signal(item.row.host, "log", short(item.row.source, 40));
     }
     for (const item of kinds.filter((entry) => entry.kind === "new").slice(0, 3)) {
@@ -849,10 +880,10 @@ function buildBriefing(byName, window, language, environmentUrl) {
     const daily = frequent.filter(chronic);
     infraParts.push(t.processLine(crashes.reduce((sum, row) => sum + num(row.events), 0), fresh.length, daily.length));
     infraParts.push(table(t.processHeaders, processes.slice(0, 15).map((row) => [isCrash(row) ? t.crash : t.restart, short(row.process, 60), short(row.host, 50), fmt(row.events), fmt(row.previous), isCrash(row) ? t.investigate : num(row.events) >= THRESHOLDS.restart ? (chronic(row) ? t.chronicRestart : t.fresh) : "-"])));
-    kpi.push([t.kpi.restarts, fmt(crashes.length + frequent.length), "-", "-", crashes.length + fresh.length > 0 ? t.usual.above : t.usual.usual, crashes.length > 0 ? "🔴" : fresh.length > 0 ? "🟠" : "🟢"]);
+    kpi.push([t.kpi.restarts, fmt(crashes.length + frequent.length) + (fresh.length > 0 && daily.length > 0 ? t.kpiFresh(fresh.length) : ""), "-", "-", crashes.length + fresh.length > 0 ? t.usual.above : t.usual.usual, crashes.length > 0 ? "🔴" : fresh.length > 0 ? "🟠" : "🟢"]);
     for (const row of crashes.slice(0, 3)) { add("critical", 1, F.crash(row.process || "-", row.host || "-", num(row.events))); signal(row.host, "process", row.process); }
     for (const row of fresh.slice(0, 3)) { add("warning", 4, F.restart(row.process || "-", row.host || "-", num(row.events), num(row.previous))); signal(row.host, "process", row.process); }
-    for (const row of daily.slice(0, 2)) add("note", 25, F.chronicRestart(row.process || "-", num(row.events)));
+    for (const row of daily.slice(0, 2)) add("note", 25, F.chronicRestart((row.process || "-") + (row.host ? " (" + row.host + ")" : ""), num(row.events)));
   }
   infraParts.push(t.sub.events);
   const events = rowsOf("davis_events");

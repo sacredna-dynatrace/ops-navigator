@@ -114,8 +114,9 @@ for (const set of sets) {
     const briefing = report.buildBriefing(byName, window, language, "https://example.apps.dynatrace.com");
     const text = [briefing.top, briefing.kpi, briefing.actions, "## Candidates", briefing.candidates.map((line, index) => index + 1 + ". " + line).join("\n"), ...briefing.sections.map((section) => section.title + "\n\n" + section.body)].join("\n\n");
     writeFileSync(join(work, `${set}-${language}.md`), text);
-    // Browser error messages quote "undefined" themselves ("Cannot read properties of undefined").
-    const scrubbed = text.replace(/`[^`\n]*`/g, "").replace(/\b(of|is|be) undefined\b/g, "");
+    // Browser error messages quote "undefined" themselves ("Cannot read properties of undefined",
+    // "TypeError: undefined is not an object" - tenant B's top RUM error, 2026-12-10).
+    const scrubbed = text.replace(/`[^`\n]*`/g, "").replace(/\b(of|is|be) undefined\b|\bundefined is not\b/g, "");
     const bad = ["undefined", "NaN", "[object Object]", "Infinity"].filter((word) => scrubbed.includes(word));
     if (bad.length > 0) fail(`${set} (${language}): the briefing shows ${bad.join(", ")}`);
     else ok(`${set} (${language}): ${briefing.candidates.length} candidates, five sections (tmp/morning-check/${set}-${language}.md)`);

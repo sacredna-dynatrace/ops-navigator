@@ -1,4 +1,7 @@
-fetch dt.davis.problems, from: "{PREV_FROM}", to: "{TO}"
+// 30 days back, so a kind that last came 9 days ago is "recurring", not "new": the 7-day window called
+// tenant E's OrgEmployeeController slowdown new on 2026-12-09 after 12 of them in November. The counts
+// below stay on the 7 days (day 0-6) and yesterday (day 7); older days are negative.
+fetch dt.davis.problems, from: toTimestamp("{PREV_FROM}") - 23d, to: "{TO}"
 | filter dt.davis.is_duplicate == false
 | sort timestamp asc
 | summarize {
@@ -7,13 +10,15 @@ fetch dt.davis.problems, from: "{PREV_FROM}", to: "{TO}"
     category = takeLast(event.category),
     entity = takeLast(coalesce(root_cause_entity_name, affected_entity_names[0]))
   }, by: { display_id }
-| filter start >= toTimestamp("{PREV_FROM}") and start < toTimestamp("{TO}")
+| filter start >= toTimestamp("{PREV_FROM}") - 23d and start < toTimestamp("{TO}")
 | fieldsAdd day = floor(toDouble(start - toTimestamp("{PREV_FROM}")) / 86400000000000.0)
 | summarize {
     current = countIf(day == 7),
-    previous = countIf(day < 7),
+    previous = countIf(day >= 0 and day < 7),
+    older = countIf(day < 0),
+    last_before = max(if(day < 7, start)),
     last_week = countIf(day == 0),
-    previous_days = countDistinct(if(day < 7, day))
+    previous_days = countDistinct(if(day >= 0 and day < 7, day))
   }, by: { title, category, entity }
 | sort current desc, previous desc
 | limit 5000
