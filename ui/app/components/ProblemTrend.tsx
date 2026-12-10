@@ -94,6 +94,7 @@ export const ProblemTrend = ({ problems, timeframe, range, onRange, isLoading }:
   return <section className="graph-panel problem-trend" aria-label="Problem 추이">
     <div className="problem-trend-heading">
       <h2>Problem 추이 <span className="panel-badge">{problems.length}</span></h2>
+      <span className="problem-trend-legend">{Object.values(SERIES).map((series) => <span key={series.name}><i style={{ background: series.color }} />{series.name}</span>)}</span>
       <p>시작 시각 기준, {stepLabel(step)} 단위. 막대의 툴팁 메뉴나 드래그로 구간을 고르면 목록이 그 시간대로 좁혀집니다.</p>
       {range && <span className="problem-trend-range">
         <b>{formatRange(range)}</b>
@@ -117,7 +118,10 @@ export const ProblemTrend = ({ problems, timeframe, range, onRange, isLoading }:
       <XYChart.XAxis id="trend-x" type="time" position="bottom" min={new Date(timeframe.from)} max={new Date(timeframe.to)} />
       <XYChart.YAxis id="trend-y" type="numerical" position="left" />
       <XYChart.Select actions={selectAction} />
-      <XYChart.Legend position="right" />
+      {/* Strato's legend reads the first series' type and throws on a chart with none - empty while
+          loading, or a timeframe without problems ("Cannot read properties of undefined (reading
+          'type')", strato-components 3.14.1). The heading carries the legend instead. */}
+      <XYChart.Legend hidden />
     </XYChart>
   </section>;
 };
