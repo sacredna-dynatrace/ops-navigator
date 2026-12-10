@@ -21,7 +21,7 @@ import { linkifyEntities } from "./problemAnalysis";
  */
 
 /** Bump when the tasks change; the settings sheet then offers to create the new version. */
-export const TEMPLATE_VERSION = 7;
+export const TEMPLATE_VERSION = 8;
 export type WorkflowKind = "auto" | "onDemand";
 export const WORKFLOW_TITLES: Record<WorkflowKind, string> = {
   auto: "Analyze Problem (auto)",
@@ -126,15 +126,30 @@ const linkify = (text, environmentUrl) => {
     const route = ROUTES[id.startsWith("SERVICE-") ? "SERVICE-" : "HOST-"];
     return base + route[0] + "?" + route[1] + "&" + route[2] + encodeURIComponent(id);
   };
+  // Each id is linked where it first appears; later mentions stay plain. A link is about 120
+  // characters, and P-261273's report grew from 10,293 to 13,577 characters with every mention linked
+  // - past the annotation's 10,000, which cut it off (tenant E, 2026-12-09).
+  const linked = new Set();
+  const first = (id) => {
+    if (linked.has(id)) return false;
+    linked.add(id);
+    return true;
+  };
   return text.split(PROTECTED).map((part, index) => {
-    if (index % 2 === 0) return part.replace(LINKABLE_ID, (match, id) => "[" + id + "](" + link(id) + ")");
+    if (index % 2 === 0) return part.replace(LINKABLE_ID, (match, id) => (first(id) ? "[" + id + "](" + link(id) + ")" : id));
     const classic = /\/ui\/entity\/((?:SERVICE|HOST)-[0-9A-F]{16})/.exec(part);
-    if (classic && part.startsWith("[")) return part.replace(/^\[[^\]]*\]/, (label) => label.replace("/ui/entity/", "")).replace(/\]\([^)\s]*\)$/, "](" + link(classic[1]) + ")");
-    if (classic) return link(classic[1]);
+    if (classic && part.startsWith("[")) {
+      linked.add(classic[1]);
+      return part.replace(/^\[[^\]]*\]/, (label) => label.replace("/ui/entity/", "")).replace(/\]\([^)\s]*\)$/, "](" + link(classic[1]) + ")");
+    }
+    if (classic) return first(classic[1]) ? link(classic[1]) : classic[1];
     const code = /^\x60((?:SERVICE|HOST)-[0-9A-F]{16})\x60$/.exec(part);
-    return code ? "[" + part + "](" + link(code[1]) + ")" : part;
+    return code && first(code[1]) ? "[" + part + "](" + link(code[1]) + ")" : part;
   }).join("");
 };`;
+
+/** What annotate-and-link keeps of an annotation's description; the rest is dropped without notice. */
+export const ANNOTATION_LIMIT = 10000;
 
 const CLEAN_SCRIPT = String.raw`import { executionsClient } from "@dynatrace-sdk/client-automation";
 
@@ -142,12 +157,33 @@ const CLEAN_SCRIPT = String.raw`import { executionsClient } from "@dynatrace-sdk
 // same rules as cleanReport and linkifyEntities in the app.
 ${REPORT_HELPERS_JS}
 
+// The annotation keeps ${ANNOTATION_LIMIT} characters and drops the rest without a word (P-261273 ended
+// mid-word, "에러 로"). A longer report is cut at a paragraph boundary and says so, with a link to this
+// run, where the whole report stays in this task's result.
+const LIMIT = ${ANNOTATION_LIMIT};
+const fit = (text, runLink) => {
+  if (text.length <= LIMIT) return text;
+  const note = (shown) => "\n\n---\n⚠️ 보고서가 길어 뒷부분을 생략했습니다 (전체 " + text.length.toLocaleString("en-US") + "자 중 " + shown.toLocaleString("en-US") + "자 표시). " + (runLink ? "전체 보고서: [workflow 실행 결과](" + runLink + ") → clean_report 결과" : "전체 보고서는 workflow 실행 결과의 clean_report에 있습니다.");
+  const budget = LIMIT - note(text.length).length - 10;
+  let cut = text.slice(0, budget);
+  const boundary = Math.max(cut.lastIndexOf("\n\n"), cut.lastIndexOf("\n#"));
+  if (boundary > budget * 0.5) cut = cut.slice(0, boundary);
+  // No heading or rule left hanging over nothing ("## 10. 증거 목록" with its list cut away).
+  const lines = cut.trimEnd().split("\n");
+  while (lines.length > 1 && /^\s*(#{1,6}\s.*|---+|\*\*\*+)?\s*$/.test(lines[lines.length - 1])) lines.pop();
+  cut = lines.join("\n");
+  if ((cut.match(/\x60\x60\x60/g) ?? []).length % 2 === 1) cut += "\n\x60\x60\x60";
+  return cut.trimEnd() + note(cut.trimEnd().length);
+};
+
 export default async function ({ execution_id }) {
   const task = await executionsClient.getTaskExecution({ executionId: execution_id, id: "${AGENT_TASK}" });
   const prompt = await executionsClient.getTaskExecution({ executionId: execution_id, id: "build_prompt" });
   const text = clean(String(task.result?.text ?? ""));
   const environmentUrl = prompt.result?.environmentUrl;
-  return { text: environmentUrl ? linkify(text, environmentUrl) : text };
+  const base = environmentUrl ? environmentUrl.replace(/\/$/, "") : "";
+  const full = environmentUrl ? linkify(text, environmentUrl) : text;
+  return { text: fit(full, base ? base + "/ui/apps/dynatrace.automations/executions/" + execution_id : ""), full, length: full.length };
 }
 `;
 
@@ -164,6 +200,8 @@ export const AGENT_BUDGET = [
   "Hard budget: at most 12 tool calls in total. The run is cut off at its step limit and then returns nothing usable, so after about 10 calls stop investigating and write the complete report with what you have; an open verdict is better than no report.",
   // v4: the P-2611383 report opened with "이제 수집된 모든 데이터를 바탕으로 최종 보고서를 작성하겠습니다."
   "Start the answer directly with the Verdict heading: no planning, progress or transition sentence anywhere in it.",
+  // v8: P-261273's report ran to 10,293 characters and the annotation cut it at 10,000 (tenant E).
+  "Keep the whole report under 7,000 characters: list each piece of evidence once, keep tables to the essential rows, and do not repeat the problem's own description.",
 ].join(" ");
 
 /** Annotation names: the page reads progress from them. */

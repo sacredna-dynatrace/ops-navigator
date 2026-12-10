@@ -760,6 +760,10 @@ both on would analyze every problem twice). Facts checked on diw85600, 2026-11-0
   - **reads** the answer from Grail: `annotate-and-link` writes a `CUSTOM_ANNOTATION` event with
     `annotation.id`, `annotation.problem_ids`, `event.name` (our progress marker) and the full text in
     `event.description` (5,762 characters, intact). `storage:events:read` is enough.
+    **The description keeps 10,000 characters and drops the rest without notice**: P-261273's report
+    (10,293 characters, 13,577 with every entity id linked) ended mid-word on tenant E. Since
+    template v8 the agent is asked for under 7,000, ids are linked once, and a longer report is cut at a
+    paragraph with a note that links the run (`ANNOTATION_LIMIT` in analyzeWorkflow.ts).
   A workflow has one trigger, so there are two - auto (Davis problems) and on demand - from one template.
 - **A new workflow needs twelve permissions consented in its Authorization settings** (tenant B,
   2026-11-09; `WORKFLOW_PERMISSIONS` in analyzeWorkflow.ts). In order:
