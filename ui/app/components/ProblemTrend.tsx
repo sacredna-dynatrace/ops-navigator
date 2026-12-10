@@ -77,7 +77,7 @@ export const ProblemTrend = ({ problems, timeframe, range, onRange, isLoading }:
   }, [problems, step]);
 
   // One array per range: a new one on every render would move the chart back each time.
-  const zoom = useMemo<[Date, Date]>(() => (range ? [new Date(range.from), new Date(range.to)] : [new Date(timeframe.from), new Date(timeframe.to)]), [range?.from, range?.to, timeframe.from, timeframe.to]);
+  const zoom = useMemo<[Date, Date]>(() => (range ? [new Date(range.from), new Date(range.to)] : [new Date(timeframe.from), new Date(timeframe.to)]), [range, timeframe.from, timeframe.to]);
 
   const narrow = (next: TimeRange | null) => <ChartSeriesAction>
     <ChartSeriesAction.Item disabled={!next} onSelect={() => onRange(next)}>

@@ -813,7 +813,9 @@ const checkData = (byName) => {
   const clusters = examplesOf(byName.k8s_cluster_cpu);
   // Workloads but no cluster: the cluster query lost every cluster (v28 draft on diw85600 - a metric
   // without data in a multi-metric timeseries drops the cluster from the result).
-  if (Array.isArray(byName.k8s_cluster_cpu) && byName.k8s_cluster_cpu.length === 0 && Array.isArray(byName.k8s_workload_cpu) && byName.k8s_workload_cpu.length > 0) add("k8s_cluster_cpu", "clusters", "no cluster while the workload query has workloads");
+  const clusterRows = byName.k8s_cluster_cpu;
+  const workloadRows = byName.k8s_workload_cpu;
+  if (Array.isArray(clusterRows) && clusterRows.length === 0 && Array.isArray(workloadRows) && workloadRows.length > 0) add("k8s_cluster_cpu", "clusters", "no cluster while the workload query has workloads");
   for (const row of clusters) {
     const item = String(row["k8s.cluster.name"]);
     const nodes = num(row.avg_node_count);
