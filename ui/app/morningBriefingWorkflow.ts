@@ -61,7 +61,11 @@ import { answerLanguageLine } from "./problemAnalysis";
  * row says how many are newly frequent, daily restarts name their host, and a log spike that adds up a
  * source's messages says so.
  */
-export const MB_TEMPLATE_VERSION = 8;
+/**
+ * v9: an error message's host is the first by name with how many more (takeAny changed it between
+ * runs), and a message on several hosts no longer counts as one host's signal.
+ */
+export const MB_TEMPLATE_VERSION = 9;
 export const MB_WORKFLOW_TITLE = "[Ops Navigator] Morning Briefing";
 export const MB_WORKFLOW_SEARCH = "Morning Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -229,6 +233,7 @@ const TEXT = {
     kindLabels: { new: "새 유형", recur: "재발", spike: "급증", chronic: "만성", usual: "평소", rare: "드묾", unknown: "-" },
     recurLabel: (days) => "재발 (" + fmt(days) + "일 만)",
     afterDays: (days) => fmt(days) + "일 만",
+    moreHosts: (n) => " 외 " + fmt(n) + "대",
     kpiFresh: (n) => " (새로 잦아짐 " + fmt(n) + ")",
     mergedMessages: (n) => " (메시지 " + fmt(n) + "개 합계)",
     groupHeaders: ["제목", "분류", "어제", "지난 7일 평균/일", "지난주 같은 요일", "대상 (일부)", "간격 (중앙값)"],
@@ -424,6 +429,7 @@ const TEXT = {
     kindLabels: { new: "new", recur: "back again", spike: "spike", chronic: "chronic", usual: "usual", rare: "rare", unknown: "-" },
     recurLabel: (days) => "back after " + fmt(days) + " days",
     afterDays: (days) => "after " + fmt(days) + " days",
+    moreHosts: (n) => " and " + fmt(n) + " more",
     kpiFresh: (n) => " (" + fmt(n) + " newly frequent)",
     mergedMessages: (n) => " (" + fmt(n) + " messages together)",
     groupHeaders: ["Title", "Kind", "Yesterday", "7-day avg/day", "Same weekday last week", "Targets (some)", "Interval (median)"],
@@ -803,12 +809,15 @@ function buildBriefing(byName, window, language, environmentUrl) {
     // into # but session ids keep their letters ("chrome on LINUX (#bc#a#c#d#fb#)"), and each new id
     // made a "new" error kind every day on diw85600.
     const errorKey = (row) => String(row.source) + "|" + String(row.message || "").replace(/[A-Za-z0-9_#-]*#[A-Za-z0-9_#-]*/g, "#");
+    // One host, or the first of several with how many more; a message on several hosts is no one host's signal.
+    const hostCell = (row) => short(row.host, 40) + (num(row.hosts) > 1 ? t.moreHosts(num(row.hosts) - 1) : "");
+    const oneHost = (row) => (num(row.hosts) > 1 ? null : row.host);
     const merge = (rows) => {
       const merged = new Map();
       for (const row of rows) {
         const key = errorKey(row);
         const entry = merged.get(key);
-        if (entry) { entry.count = num(entry.count) + num(row.count); entry.days = Math.max(num(entry.days), num(row.days)); }
+        if (entry) { entry.count = num(entry.count) + num(row.count); entry.days = Math.max(num(entry.days), num(row.days)); entry.hosts = Math.max(num(entry.hosts), num(row.hosts)); if (row.host && (!entry.host || String(row.host) < String(entry.host))) entry.host = row.host; }
         else merged.set(key, { ...row, count: num(row.count) });
       }
       return merged;
@@ -827,7 +836,7 @@ function buildBriefing(byName, window, language, environmentUrl) {
     }).sort((a, b) => (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) || (b.count - a.count));
     const counted = (kind) => kinds.filter((item) => item.kind === kind).length;
     serviceParts.push(t.sub.logKinds + NL + NL + (pastErrors ? t.logKindsLine(kinds.length, counted("new"), counted("spike"), counted("chronic")) + " " : t.noBaseline + " ") + t.logKindsNote + NL + NL
-      + table(t.logHeaders, kinds.slice(0, 12).map((item) => [short(item.row.source, 50), code(short(item.row.message, 140)), fmt(item.count), pastErrors ? fmt(item.average) : "-", t.kindLabels[item.kind], short(item.row.host, 40)])));
+      + table(t.logHeaders, kinds.slice(0, 12).map((item) => [short(item.row.source, 50), code(short(item.row.message, 140)), fmt(item.count), pastErrors ? fmt(item.average) : "-", t.kindLabels[item.kind], hostCell(item.row)])));
     // One finding per source: tenant A's batch scheduler spiked in two messages that differ only past
     // the 100 characters shown, and read as the same line twice.
     const spikes = new Map();
@@ -838,11 +847,11 @@ function buildBriefing(byName, window, language, environmentUrl) {
     }
     for (const item of [...spikes.values()].slice(0, 3)) {
       add("warning", 5, F.logSpike(short(item.row.source, 50) + (item.messages > 1 ? t.mergedMessages(item.messages) : ""), short(item.row.message, 100), item.count, item.average));
-      signal(item.row.host, "log", short(item.row.source, 40));
+      signal(oneHost(item.row), "log", short(item.row.source, 40));
     }
     for (const item of kinds.filter((entry) => entry.kind === "new").slice(0, 3)) {
       add("warning", 6, F.logNew(short(item.row.source, 50), short(item.row.message, 100), item.count));
-      signal(item.row.host, "log", short(item.row.source, 40));
+      signal(oneHost(item.row), "log", short(item.row.source, 40));
     }
     if (counted("chronic") > 0) add("note", 24, F.chronicLogs(counted("chronic")));
   } else if (levels && !errors) serviceParts.push(t.sub.logKinds + NL + NL + t.failed);
