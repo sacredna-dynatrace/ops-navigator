@@ -77,6 +77,20 @@ Mixing the two breaks things:
 - `sum(m, scalar: true)` then `arraySum(...)` — array function on a scalar.
 - `avg(m)` then `arrayAvg(...)` — correct.
 
+**A multi-metric `timeseries` drops a group that lacks one metric.** Adding balloon-pod requests (a
+per-metric `filter:`) to the cluster CPU query emptied it on diw85600, which has no balloon pods: the
+cluster had no series for that metric and left the result. Put an optional metric in a `lookup` of its
+own (or use `union: TRUE` where every metric's nulls are handled).
+
+**GKE Autopilot balloon pods are requests, not load.** `gke-system-balloon-*` pods hold spare capacity:
+tenant E's two Autopilot clusters had 190-200 cores and 942 GiB requested by them, no use, 62-85% of all
+requests - the infra report read "add nodes" at 2% CPU use. They are renamed as they come and go (9,966
+"workloads" in 7 days). Autopilot nodes are `ek-*` instance types; GKE runs them and bills pod requests.
+
+**Queries that are compared should end on the hour.** Two queries run seconds apart with `from: now()-7d,
+to: now(), interval: 1h` disagreed by 3.5% when the run straddled an hour (15:01). `from: bin(now(), 1h)
+- 7d, to: bin(now(), 1h)` gives both the same 168 buckets.
+
 **Percentiles cannot be averaged.** `arrayAvg` over bucket-level p50s is not the window's p50. On a
 low-traffic service where most buckets are empty it was off by ~300x:
 

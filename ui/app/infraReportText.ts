@@ -84,6 +84,10 @@ export const MEANINGS: Record<string, Text> = {
   ),
   "cluster SCALE_UP": text("요청을 담기에 노드가 부족합니다. 노드를 추가하세요.", "The nodes cannot hold the requests; add nodes."),
   "cluster NOMINAL": text("노드 수가 요청에 맞습니다.", "The node count fits the requests."),
+  "cluster AUTOPILOT": text(
+    "GKE Autopilot 클러스터입니다. 노드는 GKE가 관리하므로 노드 수는 판단하지 않습니다. 비용은 Pod 요청 기준이라 요청을 권장값으로 맞추는 것이 곧 비용 절감입니다.",
+    "A GKE Autopilot cluster: GKE runs the nodes, so no node count is judged. Pod requests are what is billed, so bringing them to the recommendations is the saving.",
+  ),
   "host UNUSED": text("CPU와 메모리를 거의 쓰지 않습니다. 종료 후보입니다.", "Hardly any CPU or memory is used: candidates to shut down."),
   "host OVERPROVISIONED": text("자원이 남습니다. 더 작은 인스턴스로 옮기세요 (종료 대상은 아닙니다).", "Resources are left over: move to smaller instances (not to shut down)."),
   "host UNDERPROVISIONED": text("평소에도 CPU가 부족합니다 (지속 부하 80% 초과). 더 큰 인스턴스로 옮기세요.", "CPU runs short even at the usual load (sustained over 80%): move to larger instances."),
@@ -122,6 +126,7 @@ export const CRITERIA: Record<string, { Korean: string[]; English: string[] }> =
       "요청: 사용량이 요청보다 크면 늘리고, 요청이 사용량의 2배(메모리는 1.5배)를 넘으면 줄입니다. 권장값은 사용량의 120%입니다 (최소 CPU 50 mcores, 메모리 64 MiB).",
       "제한(limits): CPU는 스로틀링이 있으면서 사용량이 제한의 90% 이상이면, 메모리는 OOMKill이 있거나 사용량이 제한의 90% 이상이면 늘립니다. 사용량보다 훨씬 크면(CPU 3배, 메모리 2.5배 초과) 줄일 수 있습니다.",
       "클러스터: 요청 합계를 노드당 할당 가능량의 85%로 나눠 필요한 노드 수를 구합니다. 지금 노드가 그보다 많으면 축소 가능, 적으면 확장 필요입니다.",
+      "GKE Autopilot 클러스터(노드 유형 ek-*)는 노드를 GKE가 관리하므로 노드 수를 판단하지 않고, 과금 기준인 Pod 요청만 봅니다. 자리 확보용 balloon Pod(gke-system-balloon-*)는 요청만 있고 사용이 없어 모든 계산에서 뺍니다.",
     ],
     English: [
       "The last 7 days. 'p95' is the highest value once the busiest 5% of the time is set aside - it was higher only about an hour a day. Values are per pod.",
@@ -129,6 +134,7 @@ export const CRITERIA: Record<string, { Korean: string[]; English: string[] }> =
       "Requests: raised when the use is above them, lowered when they are over twice the use (1.5x for memory). The recommendation is 120% of the use (at least 50 mcores CPU, 64 MiB memory).",
       "Limits: CPU is raised when it throttles at 90% of the limit or more, memory when it was OOM-killed or uses 90% of the limit or more. Limits far above the use (over 3x CPU, 2.5x memory) can come down.",
       "Clusters: the requests divided by 85% of a node's allocatable give the nodes needed. More nodes than that can be removed; fewer means scale up.",
+      "GKE Autopilot clusters (ek-* nodes) get no node count - GKE runs the nodes - only the pod requests, which are what is billed. Balloon placeholder pods (gke-system-balloon-*) hold requests with no use and are left out of every figure.",
     ],
   },
   host: {
@@ -252,6 +258,27 @@ const resourceWord = (kind, language) => (kind === "memory" ? (isKorean(language
 const queryOfKind = (kind) => (kind === "memory" ? "k8s_workload_memory" : "k8s_workload_cpu");
 const DATABASE_MARKS = ["mongo", "mysql", "maria", "postgres", "pgdata", "oracle", "elastic", "opensearch", "kafka", "cassandra", "redis", "valkey", "clickhouse", "db"];
 
+// GKE Autopilot: no node counts; the requests now and after rightsizing, which are what is billed.
+const autopilotLine = (cluster, resized, language) => {
+  const ko = isKorean(language);
+  const name = String(cluster["k8s.cluster.name"]);
+  let line = "**" + name + "**: " + (ko
+    ? "GKE Autopilot 클러스터라 노드(현재 " + counted(cluster.avg_node_count, language, "machine") + ")는 GKE가 관리합니다. 비용은 Pod 요청 기준이며, 지금 CPU 요청은 할당 가능량의 " + fmt(cluster.requests_percent_of_allocatable) + "%, 사용량은 " + fmt(cluster.usage_percent_of_allocatable) + "%입니다."
+    : "a GKE Autopilot cluster, so GKE runs its nodes (" + fmt(cluster.avg_node_count) + " now). Pod requests are what is billed; CPU requests are " + fmt(cluster.requests_percent_of_allocatable) + "% of allocatable and use " + fmt(cluster.usage_percent_of_allocatable) + "%.");
+  if (resized) line += ko
+    ? " Pod 요청을 권장값으로 바꾸면 CPU 요청 " + fmt(resized.cpu_requests_now_mcores) + " → " + fmt(resized.cpu_requests_after_mcores) + " mcores, 메모리 요청 " + fmt(resized.mem_requests_now_gib) + " → " + fmt(resized.mem_requests_after_gib) + " GiB입니다 (추정)."
+    : " With the recommended pod requests, CPU requests go " + fmt(resized.cpu_requests_now_mcores) + " → " + fmt(resized.cpu_requests_after_mcores) + " mcores and memory " + fmt(resized.mem_requests_now_gib) + " → " + fmt(resized.mem_requests_after_gib) + " GiB (an estimate).";
+  return line;
+};
+const balloonNote = (clusters, language) => {
+  const rows = clusters.filter((cluster) => (num(cluster.balloon_cpu_requests_mcores) ?? 0) > 0 || (num(cluster.balloon_mem_requests_gib) ?? 0) > 0);
+  if (rows.length === 0) return null;
+  const each = rows.map((cluster) => String(cluster["k8s.cluster.name"]) + " CPU " + fmt(cluster.balloon_cpu_requests_mcores) + " mcores, " + (isKorean(language) ? "메모리 " : "memory ") + fmt(cluster.balloon_mem_requests_gib) + " GiB").join("; ");
+  return isKorean(language)
+    ? "- 자리 확보용 balloon Pod(gke-system-balloon-*)의 요청은 사용이 없어 모든 계산에서 뺐습니다: " + each + "."
+    : "- Balloon placeholder pods (gke-system-balloon-*) hold requests with no use and are left out of every figure: " + each + ".";
+};
+
 const writeKubernetes = (byName, language, titles) => {
   const ko = isKorean(language);
   const overview = [];
@@ -266,6 +293,10 @@ const writeKubernetes = (byName, language, titles) => {
     overview.push("- " + (ko ? "클러스터 " + counted(total, language) + ": " : total + (total === 1 ? " cluster: " : " clusters: ")) + parts.join(", ") + ".");
     for (const cluster of examplesOf(clusterCpu)) {
       const name = String(cluster["k8s.cluster.name"]);
+      if (cluster.finding === "AUTOPILOT") {
+        overview.push("- " + autopilotLine(cluster, after.find((row) => row["k8s.cluster.name"] === name), language));
+        continue;
+      }
       let line = "**" + name + "**: " + (ko
         ? "현재 노드 " + counted(cluster.avg_node_count, language, "machine") + ". CPU 기준 " + counted(cluster.nodes_needed_for_cpu, language, "machine") + ", 메모리 기준 " + counted(cluster.nodes_needed_for_memory, language, "machine") + "가 필요해 최소 " + counted(cluster.minimum_nodes, language, "machine") + "입니다."
         : fmt(cluster.avg_node_count) + " nodes now. CPU needs " + fmt(cluster.nodes_needed_for_cpu) + " nodes and memory " + fmt(cluster.nodes_needed_for_memory) + ", so at least " + fmt(cluster.minimum_nodes) + " are needed.");
@@ -339,6 +370,8 @@ const writeKubernetes = (byName, language, titles) => {
     const names = partial[kind];
     if (names.length > 0) notes.push(ko ? "- 일부 컨테이너에만 " + resourceWord(kind, language) + " 제한이 있어 " + resourceWord(kind, language) + " 제한은 판단하지 않은 워크로드: " + someNames(names, names.length, language) : "- " + someNames(names, names.length, language) + ": only some containers set a " + resourceWord(kind, language) + " limit, so that limit is not judged.");
   }
+  const balloons = balloonNote(examplesOf(byName.k8s_cluster_cpu), language);
+  if (balloons) notes.push(balloons);
   if (atLimit.length > 0) notes.push(ko ? "- 작업 세트가 메모리 제한과 거의 같은 워크로드: " + someNames(atLimit, atLimit.length, language) + ". 페이지 캐시가 제한까지 찬 것일 수 있으니, 제한을 올리기 전에 실제 필요량을 확인하세요." : "- " + someNames(atLimit, atLimit.length, language) + ": the working set is almost at the memory limit. That can be page cache filling up to it, so check the actual need before raising the limit.");
   return { overview, priorities, notes };
 };
@@ -562,6 +595,16 @@ const rankItems = (byName, language, scope) => {
     for (const cluster of examplesOf(byName.k8s_cluster_cpu)) {
       const name = String(cluster["k8s.cluster.name"]);
       const resized = after.find((row) => row["k8s.cluster.name"] === name);
+      if (cluster.finding === "AUTOPILOT") {
+        const cut = resized ? -(num(resized.cpu_requests_change_mcores) ?? 0) : 0;
+        if (cut <= 0) continue;
+        const action = ko
+          ? "Pod 요청을 권장값으로 바꾸면 CPU 요청 " + fmt(resized.cpu_requests_now_mcores) + " → " + fmt(resized.cpu_requests_after_mcores) + " mcores, 메모리 요청 " + fmt(resized.mem_requests_now_gib) + " → " + fmt(resized.mem_requests_after_gib) + " GiB (Autopilot은 요청 기준 과금)"
+          : "with the recommended pod requests, CPU requests " + fmt(resized.cpu_requests_now_mcores) + " → " + fmt(resized.cpu_requests_after_mcores) + " mcores and memory " + fmt(resized.mem_requests_now_gib) + " → " + fmt(resized.mem_requests_after_gib) + " GiB (Autopilot bills the requests)";
+        const state = "GKE Autopilot";
+        savings.push(item("saving", "kubernetes", name, state, action, ko ? "Autopilot 요금 절감" : "Lower Autopilot bill", tag("kubernetes") + name + " - " + state + ": " + action));
+        continue;
+      }
       const now = num(cluster.removable_nodes) ?? 0;
       const later = resized ? num(resized.removable_nodes_after) ?? 0 : 0;
       if (now <= 0 && later <= 0) continue;
@@ -784,6 +827,8 @@ const resourcesLine = (byName, language, scope) => {
     const after = Array.isArray(byName.k8s_rightsizing) ? byName.k8s_rightsizing : [];
     const nodes = after.filter((row) => (num(row.removable_nodes_after) ?? 0) > 0).map((row) => String(row["k8s.cluster.name"]) + " " + counted(row.removable_nodes_after, language, "machine"));
     if (nodes.length > 0) parts.push((ko ? "노드 " : "nodes ") + nodes.join(", ") + (ko ? " (Pod 요청 조정 후)" : " (after pod rightsizing)"));
+    const billed = after.filter((row) => row.autopilot === true && (num(row.cpu_requests_change_mcores) ?? 0) < 0).map((row) => String(row["k8s.cluster.name"]) + " " + fmt(-num(row.cpu_requests_change_mcores)) + " mcores");
+    if (billed.length > 0) parts.push((ko ? "Autopilot CPU 요청 " : "Autopilot CPU requests ") + billed.join(", "));
   }
   if (scope.disk === true) {
     const total = num(Array.isArray(byName.disk_underutilized) ? byName.disk_underutilized[0]?.total_reclaimable_gib : null);

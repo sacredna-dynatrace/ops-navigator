@@ -8,13 +8,18 @@
 // CPU use is the p95 of 10-minute averages: requests reserve the usual load, and a peak of a few seconds
 // set them (v26). It is the average pod too, as VPA reads it. Memory stays on the busiest pod's
 // peaks - over the limit is an OOM kill.
+// GKE Autopilot (tenant E, 2026-12-10): gke-system-balloon-* pods are placeholders that hold spare
+// capacity - 190 cores and 942 GiB of requests per cluster, no use - and they made both clusters read
+// "92% requested, add nodes" at 2% CPU use. They are left out of every request, use and count here.
+// Autopilot nodes (ek-* instance types) are GKE's to run: no node count is judged for them, and pod
+// requests are what is billed. Windows end on the hour, so queries run seconds apart see the same hours.
 timeseries {
   usage = avg(dt.kubernetes.container.cpu_usage),
   throttled = max(dt.kubernetes.container.cpu_throttled),
   requests = max(dt.kubernetes.container.requests_cpu),
   limits = max(dt.kubernetes.container.limits_cpu)
-}, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name),
-from: now()-7d, to: now(), interval: 10m
+}, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"),
+from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
 | fieldsAdd usage = arrayPercentile(usage, 95), throttled = arrayPercentile(throttled, 95), requests = arrayPercentile(requests, 95), limits = arrayPercentile(limits, 95)
 // A request or limit of 0 is none set. A sum over containers that set none came out 0, not null, so
 // NO_REQUESTS_SET never fired and missing limits read as "limit 0" (diw85600, notebook 9cf855a3).
@@ -33,7 +38,7 @@ from: now()-7d, to: now(), interval: 10m
 // Replicas: the p95 of the hourly pod count. Values above are per pod.
 | fieldsAdd key = concat(k8s.cluster.name, "/", k8s.workload.name)
 | lookup [
-  timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: now()-7d, to: now(), interval: 1h
+  timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 1h
   | fields key = concat(k8s.cluster.name, "/", k8s.workload.name), pods = round(arrayPercentile(pods, 95))
 ], sourceField: key, lookupField: key, fields: { pods }
 // Pods without a controller (Spark executors, Longhorn instance-managers) and static pods (the control

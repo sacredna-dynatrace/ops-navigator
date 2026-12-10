@@ -1,0 +1,106 @@
+{
+ "description": "GKE Autopilot (tenant E): no node counts, an Autopilot finding, and an estimate within the cluster's requests",
+ "queries": {
+  "k8s_cluster_cpu": [
+   {
+    "finding": "AUTOPILOT",
+    "count_clusters_with_finding": 1,
+    "examples": [
+     {
+      "k8s.cluster.name": "ap-ok",
+      "finding": "AUTOPILOT",
+      "avg_node_count": 12.5,
+      "p95_cpu_allocatable_mcores": 330000,
+      "p95_cpu_usage_mcores": 6600,
+      "p95_cpu_requests_mcores": 90371,
+      "requests_percent_of_allocatable": 27,
+      "usage_percent_of_allocatable": 2,
+      "cpu_allocatable_per_node_mcores": 26400,
+      "nodes_needed_for_cpu": null,
+      "nodes_needed_for_memory": null,
+      "minimum_nodes": null,
+      "binding_resource": null,
+      "removable_nodes": null,
+      "cloudType": "gce",
+      "instanceType": "ek-standard-8",
+      "autopilot": true,
+      "balloon_cpu_requests_mcores": 189520,
+      "balloon_mem_requests_gib": 942.5
+     }
+    ]
+   },
+   {
+    "finding": "SCALE_UP",
+    "count_clusters_with_finding": 1,
+    "examples": [
+     {
+      "k8s.cluster.name": "ap-scaled",
+      "finding": "SCALE_UP",
+      "avg_node_count": 12.5,
+      "p95_cpu_allocatable_mcores": 330000,
+      "p95_cpu_usage_mcores": 6600,
+      "p95_cpu_requests_mcores": 90371,
+      "requests_percent_of_allocatable": 27,
+      "usage_percent_of_allocatable": 2,
+      "cpu_allocatable_per_node_mcores": 26400,
+      "nodes_needed_for_cpu": 14,
+      "nodes_needed_for_memory": 15,
+      "minimum_nodes": 15,
+      "binding_resource": null,
+      "removable_nodes": 0,
+      "cloudType": "gce",
+      "instanceType": "ek-standard-8",
+      "autopilot": true,
+      "balloon_cpu_requests_mcores": 189520,
+      "balloon_mem_requests_gib": 942.5
+     }
+    ]
+   }
+  ],
+  "k8s_cluster_memory": [],
+  "k8s_rightsizing": [
+   {
+    "k8s.cluster.name": "ap-ok",
+    "avg_node_count": 12.5,
+    "analyzed_cpu_requests_percent": 100,
+    "analyzed_mem_requests_percent": 100,
+    "excluded_names": [],
+    "cpu_requests_now_mcores": 90371,
+    "cpu_requests_change_mcores": -58033,
+    "cpu_requests_after_mcores": 32338,
+    "nodes_needed_after_for_cpu": null,
+    "mem_requests_now_gib": 198.1,
+    "mem_requests_change_gib": 25.8,
+    "mem_requests_after_gib": 223.9,
+    "nodes_needed_after_for_memory": null,
+    "minimum_nodes_after": null,
+    "removable_nodes_after": null,
+    "autopilot": true
+   },
+   {
+    "k8s.cluster.name": "ap-share",
+    "avg_node_count": 12.6,
+    "analyzed_cpu_requests_percent": 128,
+    "analyzed_mem_requests_percent": 100,
+    "excluded_names": [],
+    "cpu_requests_now_mcores": 74977,
+    "cpu_requests_change_mcores": -44178,
+    "cpu_requests_after_mcores": 30799,
+    "nodes_needed_after_for_cpu": null,
+    "mem_requests_now_gib": 166.6,
+    "mem_requests_change_gib": 36.6,
+    "mem_requests_after_gib": 203.2,
+    "nodes_needed_after_for_memory": null,
+    "minimum_nodes_after": 15,
+    "removable_nodes_after": null,
+    "autopilot": true
+   }
+  ]
+ },
+ "expect": [
+  "ap-scaled: an Autopilot cluster with the node finding SCALE_UP",
+  "ap-scaled: node counts for an Autopilot cluster",
+  "ap-share: analyzed_cpu_requests_percent is 128",
+  "ap-share: node counts for an Autopilot cluster"
+ ]
+}

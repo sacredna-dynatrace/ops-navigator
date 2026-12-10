@@ -1,0 +1,24 @@
+{
+ "description": "a cluster query that lost every cluster while workloads exist (v28 draft, diw85600)",
+ "queries": {
+  "k8s_cluster_cpu": [],
+  "k8s_workload_cpu": [
+   {
+    "total_workloads": 1,
+    "analyzed_workloads": 1,
+    "excluded_workloads": 0,
+    "findings": [
+     {
+      "finding": "NOMINAL",
+      "count_workloads_with_finding": 1,
+      "sample_names": null,
+      "examples": []
+     }
+    ]
+   }
+  ]
+ },
+ "expect": [
+  "no cluster while the workload query has workloads"
+ ]
+}

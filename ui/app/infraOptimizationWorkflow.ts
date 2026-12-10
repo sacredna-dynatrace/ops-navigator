@@ -95,6 +95,13 @@ import { answerLanguageLine } from "./problemAnalysis";
  * finding, disks that can shrink), and a header table.
  */
 /**
+ * v28: GKE Autopilot (tenant E). gke-system-balloon-* placeholder pods held 62-70% of the CPU requests
+ * and 83-85% of the memory requests with no use, and both clusters read "add nodes" at 2% CPU use: they
+ * are left out of every Kubernetes query and named in the report. Autopilot clusters (ek-* nodes) get
+ * no node count - GKE runs the nodes and bills the pod requests. The rightsizing estimate stops at the
+ * cluster's own requests, and Kubernetes windows end on the hour so the queries agree.
+ */
+/**
  * v27: no host or disk metrics (tenant B: EC2 hosts from the AWS integration only) gave one all-null
  * record, and the data check reported "the groups add up to 0, not null". Those queries now return no
  * record, the report says there is no data, disk_overutilized counts the disks it looked at, and
@@ -116,7 +123,7 @@ import { answerLanguageLine } from "./problemAnalysis";
  * 10-minute peaks. Tenant D: 168 of 220 hosts "under-provisioned" on one spike each, 11 after.
  * Workload queries give no record, not an all-null one, when there is no Kubernetes data.
  */
-export const INFRA_TEMPLATE_VERSION = 27;
+export const INFRA_TEMPLATE_VERSION = 28;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";
@@ -240,6 +247,8 @@ const TABLES: Record<InfraQueryName, TableSpec> = {
       col("removable_nodes", "줄일 수 있는 노드", "Nodes that can go"),
       col("cloudType", "클라우드 유형", "Cloud type"),
       col("instanceType", "인스턴스 유형", "Instance type"),
+      col("balloon_cpu_requests_mcores", "제외한 balloon Pod CPU 요청 (mcores)", "Balloon pod CPU requests left out (mcores)"),
+      col("balloon_mem_requests_gib", "제외한 balloon Pod 메모리 요청 (GiB)", "Balloon pod memory requests left out (GiB)"),
     ],
   },
   k8s_cluster_memory: {
@@ -388,6 +397,7 @@ const FINDINGS: [string, string, string][] = [
   ["REDUCE_REQUESTS", "요청 감소 가능", "Reduce requests"],
   ["REDUCE_LIMITS", "제한 감소 가능", "Reduce limits"],
   ["SCALE_DOWN", "축소 가능", "Scale down"],
+  ["AUTOPILOT", "Autopilot (노드는 GKE가 관리)", "Autopilot (GKE runs the nodes)"],
   ["OVERPROVISIONED", "과다 프로비저닝", "Over-provisioned"],
   ["UNUSED", "미사용 추정", "Possibly unused"],
   ["BURSTY", "짧은 피크", "Short peaks"],
@@ -795,11 +805,20 @@ const checkData = (byName) => {
   }
 
   const clusters = examplesOf(byName.k8s_cluster_cpu);
+  // Workloads but no cluster: the cluster query lost every cluster (v28 draft on diw85600 - a metric
+  // without data in a multi-metric timeseries drops the cluster from the result).
+  if (Array.isArray(byName.k8s_cluster_cpu) && byName.k8s_cluster_cpu.length === 0 && Array.isArray(byName.k8s_workload_cpu) && byName.k8s_workload_cpu.length > 0) add("k8s_cluster_cpu", "clusters", "no cluster while the workload query has workloads");
   for (const row of clusters) {
     const item = String(row["k8s.cluster.name"]);
     const nodes = num(row.avg_node_count);
     const minimum = num(row.minimum_nodes);
     const removable = num(row.removable_nodes);
+    // Autopilot: GKE runs the nodes, so there is no node count to check - only that none is given.
+    if (row.autopilot === true) {
+      if (row.finding !== "AUTOPILOT") add("k8s_cluster_cpu", item, "an Autopilot cluster with the node finding " + row.finding);
+      if (minimum !== null || removable !== null) add("k8s_cluster_cpu", item, "node counts for an Autopilot cluster");
+      continue;
+    }
     if (minimum !== Math.max(num(row.nodes_needed_for_cpu) ?? 0, num(row.nodes_needed_for_memory) ?? 0)) add("k8s_cluster_cpu", item, "minimum_nodes is not the larger of the CPU and memory node counts");
     if (removable !== Math.max(Math.floor(nodes - minimum), 0)) add("k8s_cluster_cpu", item, "removable_nodes does not follow from the node counts");
     const expected = minimum > nodes ? "SCALE_UP" : removable > 0 ? "SCALE_DOWN" : "NOMINAL";
@@ -818,11 +837,15 @@ const checkData = (byName) => {
       const share = num(row[field]);
       if (share !== null && (share < 0 || share > 101)) add("k8s_rightsizing", item, field + " is " + share);
     }
+    const cpu = clusters.find((entry) => entry["k8s.cluster.name"] === row["k8s.cluster.name"]);
+    if (cpu && num(cpu.p95_cpu_requests_mcores) !== num(row.cpu_requests_now_mcores)) add("k8s_rightsizing", item, "CPU requests now differ from the cluster query (" + row.cpu_requests_now_mcores + " / " + cpu.p95_cpu_requests_mcores + ")");
+    if (row.autopilot === true) {
+      if (num(row.minimum_nodes_after) !== null || num(row.removable_nodes_after) !== null) add("k8s_rightsizing", item, "node counts for an Autopilot cluster");
+      continue;
+    }
     const minimum = num(row.minimum_nodes_after);
     if (minimum !== Math.max(num(row.nodes_needed_after_for_cpu) ?? 0, num(row.nodes_needed_after_for_memory) ?? 0)) add("k8s_rightsizing", item, "minimum_nodes_after is not the larger of the node counts after");
     if (num(row.removable_nodes_after) !== Math.max(Math.floor(num(row.avg_node_count) - minimum), 0)) add("k8s_rightsizing", item, "removable_nodes_after does not follow from the node counts");
-    const cpu = clusters.find((entry) => entry["k8s.cluster.name"] === row["k8s.cluster.name"]);
-    if (cpu && num(cpu.p95_cpu_requests_mcores) !== num(row.cpu_requests_now_mcores)) add("k8s_rightsizing", item, "CPU requests now differ from the cluster query (" + row.cpu_requests_now_mcores + " / " + cpu.p95_cpu_requests_mcores + ")");
   }
 
   const hosts = byName.host_utilization;

@@ -5,13 +5,18 @@
 // 30m/100m CPU, 30/60 MiB, no usage). Kubernetes does not add them to the running containers'
 // requests, and here they made mongodb's limits "partly unset" and gave harbor-database a 60 MiB limit
 // that was the init container's (diw85600). They are left out everywhere.
+// GKE Autopilot (tenant E, 2026-12-10): gke-system-balloon-* pods are placeholders that hold spare
+// capacity - 190 cores and 942 GiB of requests per cluster, no use - and they made both clusters read
+// "92% requested, add nodes" at 2% CPU use. They are left out of every request, use and count here.
+// Autopilot nodes (ek-* instance types) are GKE's to run: no node count is judged for them, and pod
+// requests are what is billed. Windows end on the hour, so queries run seconds apart see the same hours.
 timeseries {
   cpu_allocatable = sum(dt.kubernetes.node.cpu_allocatable, rollup: avg),
-  cpu_requests = sum(dt.kubernetes.container.requests_cpu, rollup: avg, filter: isNotNull(k8s.container.name)),
+  cpu_requests = sum(dt.kubernetes.container.requests_cpu, rollup: avg, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon")),
   mem_allocatable = sum(dt.kubernetes.node.memory_allocatable, rollup: avg),
-  mem_requests = sum(dt.kubernetes.container.requests_memory, rollup: avg, filter: isNotNull(k8s.container.name)),
+  mem_requests = sum(dt.kubernetes.container.requests_memory, rollup: avg, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon")),
   nodes = avg(dt.kubernetes.nodes)
-}, by: { k8s.cluster.name }, from: now()-7d, to: now(), interval: 1h
+}, by: { k8s.cluster.name }, from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 1h
 | fieldsAdd avg_node_count = round(arrayAvg(nodes), decimals: 1),
     cpu_requests_now_mcores = round(arrayPercentile(cpu_requests, 95)),
     mem_requests_now_gib = round(arrayPercentile(mem_requests, 95) / 1073741824, decimals: 1)
@@ -24,14 +29,14 @@ timeseries {
     // CPU use: 10-minute averages, as k8s_workload_cpu.
     use = avg(dt.kubernetes.container.cpu_usage),
     req = max(dt.kubernetes.container.requests_cpu)
-  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name), from: now()-7d, to: now(), interval: 10m
+  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"), from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
   | fieldsAdd use = arrayPercentile(use, 95), req = arrayPercentile(req, 95)
   | fieldsAdd req = if(req > 0, req)
   | summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), use = round(sum(use)) }
   | fieldsAdd req = if(with_req > 0, round(sum_req))
   | fieldsAdd key = concat(k8s.cluster.name, "/", k8s.workload.name)
   | lookup [
-    timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: now()-7d, to: now(), interval: 1h
+    timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 1h
     | fields key = concat(k8s.cluster.name, "/", k8s.workload.name), pods = round(arrayPercentile(pods, 95))
   ], sourceField: key, lookupField: key, fields: { pods }
   | fieldsAdd pods = coalesce(pods, 1), excluded = in(k8s.workload.kind, {"pod", "staticpod"})
@@ -48,14 +53,14 @@ timeseries {
   timeseries {
     req = max(dt.kubernetes.container.requests_memory),
     ws = max(dt.kubernetes.container.memory_working_set)
-  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name), from: now()-7d, to: now(), interval: 10m
+  }, union: TRUE, by: { k8s.cluster.name, k8s.workload.name, k8s.workload.kind, k8s.container.name }, filter: isNotNull(k8s.container.name) and not startsWith(k8s.pod.name, "gke-system-balloon"), from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 10m
   | fieldsAdd req = arrayPercentile(req, 95), ws = arrayPercentile(ws, 95)
   | fieldsAdd req = if(req > 0, req)
   | summarize by:{ k8s.cluster.name, k8s.workload.name, k8s.workload.kind }, { with_req = countIf(isNotNull(req)), sum_req = sum(req), working_set_mib = round(sum(ws) / 1048576) }
   | fieldsAdd requests_mib = if(with_req > 0, round(sum_req / 1048576))
   | fieldsAdd key = concat(k8s.cluster.name, "/", k8s.workload.name)
   | lookup [
-    timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: now()-7d, to: now(), interval: 1h
+    timeseries pods = sum(dt.kubernetes.pods, rollup: avg), by: { k8s.cluster.name, k8s.workload.name }, from: bin(now(), 1h) - 7d, to: bin(now(), 1h), interval: 1h
     | fields key = concat(k8s.cluster.name, "/", k8s.workload.name), pods = round(arrayPercentile(pods, 95))
   ], sourceField: key, lookupField: key, fields: { pods }
   | fieldsAdd pods = coalesce(pods, 1), excluded = in(k8s.workload.kind, {"pod", "staticpod"})
@@ -68,8 +73,15 @@ timeseries {
 ], sourceField: k8s.cluster.name, lookupField: k8s.cluster.name, fields: { mem_change_mib, mem_analyzed_mib }
 // How much of the cluster's requests the analyzed workloads hold; the rest belongs to the pods left out
 // (excluded_names: a few of this cluster's), which rightsizing does not touch.
-| fieldsAdd analyzed_cpu_requests_percent = if(cpu_requests_now_mcores > 0, round(100 * coalesce(cpu_analyzed, 0) / cpu_requests_now_mcores)),
-    analyzed_mem_requests_percent = if(mem_requests_now_gib > 0, round(100 * coalesce(mem_analyzed_mib, 0) / 1024 / mem_requests_now_gib))
+// Each workload's p95 requests times its p95 replicas can add up to more than the cluster's p95 of the
+// summed requests - replicas that come and go, as DaemonSets on Autopilot's changing nodes (tenant E:
+// 128% of the cluster's CPU requests). The analyzed share stops at 100%, and the change is scaled down
+// by the same overshoot so the estimate does not cut more than the cluster holds.
+| fieldsAdd cpu_scale = if(coalesce(cpu_analyzed, 0) > cpu_requests_now_mcores and cpu_requests_now_mcores > 0, cpu_requests_now_mcores / cpu_analyzed, else: 1.0),
+    mem_scale = if(coalesce(mem_analyzed_mib, 0) / 1024 > mem_requests_now_gib and mem_requests_now_gib > 0, mem_requests_now_gib * 1024 / mem_analyzed_mib, else: 1.0)
+| fieldsAdd cpu_change = cpu_change * cpu_scale, mem_change_mib = mem_change_mib * mem_scale
+| fieldsAdd analyzed_cpu_requests_percent = if(cpu_requests_now_mcores > 0, arrayMin(array(100, round(100 * coalesce(cpu_analyzed, 0) / cpu_requests_now_mcores)))),
+    analyzed_mem_requests_percent = if(mem_requests_now_gib > 0, arrayMin(array(100, round(100 * coalesce(mem_analyzed_mib, 0) / 1024 / mem_requests_now_gib))))
 | fieldsAdd excluded_names = arrayRemoveNulls(excluded_names)
 | fieldsAdd cpu_requests_change_mcores = round(coalesce(cpu_change, 0)),
     mem_requests_change_gib = round(coalesce(mem_change_mib, 0) / 1024, decimals: 1)
@@ -79,9 +91,17 @@ timeseries {
     nodes_needed_after_for_memory = if(mem_per_node_gib > 0, ceil(mem_requests_after_gib / (mem_per_node_gib * 0.85)))
 | fieldsAdd minimum_nodes_after = arrayMax(array(nodes_needed_after_for_cpu, nodes_needed_after_for_memory))
 | fieldsAdd removable_nodes_after = arrayMax(array(floor(avg_node_count - minimum_nodes_after), 0))
+| lookup [
+  smartscapeNodes "K8S_NODE"
+  | fieldsAdd node.labels = `tags:k8s.labels`
+  | summarize { autopilot = countIf(startsWith(toString(node.labels[`node.kubernetes.io/instance-type`]), "ek-")) > 0 }, by: { k8s.cluster.name }
+], sourceField: k8s.cluster.name, lookupField: k8s.cluster.name, fields: { autopilot }
+| fieldsAdd autopilot = coalesce(autopilot, false)
+| fieldsAdd nodes_needed_after_for_cpu = if(not autopilot, nodes_needed_after_for_cpu), nodes_needed_after_for_memory = if(not autopilot, nodes_needed_after_for_memory),
+    minimum_nodes_after = if(not autopilot, minimum_nodes_after), removable_nodes_after = if(not autopilot, removable_nodes_after)
 | sort cpu_requests_now_mcores desc
 | fields k8s.cluster.name, avg_node_count,
     analyzed_cpu_requests_percent, analyzed_mem_requests_percent, excluded_names,
     cpu_requests_now_mcores, cpu_requests_change_mcores, cpu_requests_after_mcores, nodes_needed_after_for_cpu,
     mem_requests_now_gib, mem_requests_change_gib, mem_requests_after_gib, nodes_needed_after_for_memory,
-    minimum_nodes_after, removable_nodes_after
+    minimum_nodes_after, removable_nodes_after, autopilot
