@@ -291,10 +291,12 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
         </div>
         </div>
         <div className={`flow-stage${focus ? " has-details" : ""}`}>
+        <div className="flow-stage-main">
         {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
         {canvas === "overview"
           ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} />
           : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} />}
+        </div>
         {focus && <aside className="details-panel flow-details" aria-label={`${focus.name} details`}>
           <div className="panel-heading"><div><h2>{focus.name}</h2><p>{focus.kind === "app" ? "RUM application" : serviceTypeLabel(focus.type)}</p></div>
             <Button size="condensed" variant="default" aria-label="Close details" onClick={() => setFocusId(null)}><Button.Prefix><XmarkIcon /></Button.Prefix></Button></div>

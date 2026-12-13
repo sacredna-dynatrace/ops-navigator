@@ -1040,4 +1040,6 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
 - **The graph is the first thing on the page.** "Start from" was a 300 px list panel beside an
   empty "Selected node" panel, both above the graph. The start is now a searchable select in the
   graph's heading (All services, RUM applications, services - grouped), and a selected node's
-  details float over the graph's right edge, only while something is selected.
+  details open in a column beside the graph, only while something is selected. Floating over the
+  graph hid a deep flow's last column - often the selected node itself - so the panel takes its own
+  340 px and Overview / Fit to width re-fit into the rest (below 1,100 px it drops under the graph).

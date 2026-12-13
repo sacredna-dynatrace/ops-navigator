@@ -351,9 +351,15 @@
 .flow-title > :last-child { min-width: 260px; max-width: 520px; }
 .flow-panel .flow-title + .panel-heading { padding-top: 6px; }
 .flow-start-meta { margin-left: 6px; color: var(--dashboard-muted); font-size: 11px; }
-.flow-stage { position: relative; }
-.flow-stage.has-details { min-height: 440px; }
-.flow-stage > .flow-details { min-height: 0; position: absolute; top: 4px; right: 14px; z-index: 3; width: 340px; max-height: 520px; overflow: auto; box-shadow: 0 8px 24px rgba(15, 23, 42, .18); }
+/*
+ * The details panel takes its own column and the graph re-fits into what is left (both canvases
+ * measure their width), so a deep flow's last column is never under the panel. Below 1100 px the
+ * panel drops under the graph instead of squeezing it.
+ */
+.flow-stage { display: flex; align-items: flex-start; gap: 12px; }
+.flow-stage-main { flex: 1 1 auto; min-width: 0; }
+.flow-stage > .flow-details { flex: none; min-height: 0; width: 340px; margin: 4px 14px 12px 0; position: sticky; top: 8px; max-height: calc(100vh - 32px); overflow: auto; box-shadow: 0 8px 24px rgba(15, 23, 42, .12); }
+@media (max-width: 1100px) { .flow-stage { flex-direction: column; } .flow-stage > .flow-details { position: static; width: auto; margin: 0 14px 12px; max-height: none; } }
 .flow-stage > .flow-details .panel-heading { flex-wrap: nowrap; padding: 14px 16px 6px; }
 .flow-stage > .flow-details .panel-heading h2 { font-size: 14px; overflow-wrap: anywhere; }
 .flow-stage > .flow-details .flow-detail-body { grid-template-columns: 1fr; gap: 12px; padding: 0 16px 14px; }
