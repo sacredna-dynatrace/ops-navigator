@@ -114,7 +114,7 @@ const infrastructureQuery = (timeframe: ResolvedTimeframe, order: QueryOrder) =>
  *
  * `dt.service.request.response_time` is in microseconds.
  */
-const serviceHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries {
+export const serviceHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries {
     p50 = percentile(dt.service.request.response_time, 50, scalar: true),
     p95 = percentile(dt.service.request.response_time, 95, scalar: true),
     requests = sum(dt.service.request.count, default: 0, scalar: true),
@@ -561,8 +561,8 @@ const serviceWorkloadQuery = (timeframe: ResolvedTimeframe) => `timeseries reque
 /**
  * How many other services call each service, to tell entry points from internal services.
  *
- * Smartscape has no SERVICE-to-SERVICE `calls` edge on the reference tenant (only PROCESS and HOST
- * ones), so this is the one place that still reads the classic entity model. That model only holds
+ * Smartscape holds only a fraction of the SERVICE-to-SERVICE `calls` edges (a subset of classic on
+ * every tenant measured - see "Service flow view" in the notes), so this reads the classic entity model. That model only holds
  * OneAgent services, so an OTLP-only service is simply absent. Absent services are still offered to
  * the external-callers node as candidates, marked as such, because otherwise an OTLP-only tenant
  * would never get a front end at all.

@@ -44,7 +44,7 @@ ${tags.length > 0 ? `| filter ${tagArrayCondition("entity_tags", tags)}\n` : ""}
 /**
  * Who calls whom, from the classic entity model.
  *
- * Smartscape has no SERVICE-to-SERVICE \`calls\` edge (see the notes), so \`called_by\` is the only
+ * Smartscape holds only a fraction of the SERVICE-to-SERVICE \`calls\` edges (see "Service flow view" in the notes), so \`called_by\` is the only
  * call graph there is. It covers OneAgent services only - an OTLP-only service has no callers here
  * and the rings stop at it. The platform caps very long relationship lists (it warns, it does not
  * fail), so a service with hundreds of callers shows a subset.

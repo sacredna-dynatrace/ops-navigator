@@ -1,0 +1,243 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { Timeframe } from "@dynatrace/strato-components/core";
+import { SearchInput, Select, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
+import { Button } from "@dynatrace/strato-components/buttons";
+import { Text } from "@dynatrace/strato-components/typography";
+import { ExternalLinkIcon, FormatListNumberedIcon } from "@dynatrace/strato-icons";
+import { useSearchParams } from "react-router-dom";
+import { buildEntityLink } from "./TileLinks";
+import { StatusIcon } from "./StatusMark";
+import { FAILING_PERCENT, ServiceFlowGraph, buildServiceFlow, describeRate, serviceTypeLabel, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
+import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
+import { STATUS, TIER, VIRTUAL } from "../theme/colors";
+
+/** The URL value that opens the Topology page on this view, as in /topology?view=flow. */
+export const FLOW_VIEW = "flow";
+/** The query string that opens the flow from one RUM application or service. */
+export const flowSearch = (start: { app: string } | { service: string } | null) => {
+  const params = new URLSearchParams({ view: FLOW_VIEW });
+  if (start && "app" in start) params.set("app", start.app);
+  if (start && "service" in start) params.set("service", start.service);
+  return `?${params.toString()}`;
+};
+
+const QUERY_LABELS: Record<FlowQueryKey, string> = { services: "Service call graph", frontends: "RUM-to-service", health: "Service health" };
+/** The services list is searchable; drawing hundreds of rows at once only slows the page. */
+const LIST_LIMIT = 200;
+
+type ListKind = "app" | "service";
+
+/**
+ * Services drawn per column. This view draws every service by default - the point is the whole
+ * flow - unlike the map's Top N, so it keeps its own remembered choice. 0 means all.
+ */
+const CAP_OPTIONS = [0, 10, 20, 30] as const;
+const CAP_KEY = "ops-navigator.flow.perColumn";
+const readCap = (): number => {
+  try {
+    const stored = window.localStorage.getItem(CAP_KEY);
+    const value = Number(stored);
+    return stored !== null && (CAP_OPTIONS as readonly number[]).includes(value) ? value : 0;
+  } catch {
+    return 0;
+  }
+};
+const capLabel = (value: number) => (value === 0 ? "All services" : `Top ${value}`);
+const CapControl = ({ value, onChange }: { value: number; onChange: (value: number) => void }) => (
+  <Select name="flow-per-column" aria-label="Services drawn per column" value={String(value)} onChange={(next) => {
+    const count = Number(next);
+    if (!(CAP_OPTIONS as readonly number[]).includes(count)) return;
+    try { window.localStorage.setItem(CAP_KEY, String(count)); } catch { /* the choice just is not remembered */ }
+    onChange(count);
+  }}>
+    <Select.Trigger>
+      <Select.DisplayValue>
+        <Select.Prefix><FormatListNumberedIcon /></Select.Prefix>
+        <Text as="p">{capLabel(value)}</Text>
+      </Select.DisplayValue>
+    </Select.Trigger>
+    <Select.Content>
+      {CAP_OPTIONS.map((count) => <Select.Option key={count} value={String(count)}>{count === 0 ? "All services per column" : `Top ${count} per column`}</Select.Option>)}
+    </Select.Content>
+  </Select>
+);
+
+/**
+ * The Topology page's second view: where requests go after they enter the backend. The whole
+ * tenant's call graph by default, or the flow from one RUM application or one service, drawn by call
+ * depth. The traffic map shows only the first tier - the services a frontend calls - because
+ * Smartscape holds few service-to-service calls; this view reads them from the classic call graph.
+ * See "Service flow view" in the notes. Mounted only while the view is open, so its queries do not
+ * slow the traffic map. It takes the page's timeframe and refresh, and ignores segments: a segment
+ * would cut calls out of the graph.
+ */
+export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timeframe; refreshedAt: number }) => {
+  const [perColumn, setPerColumn] = useState(readCap);
+  const [fit, setFit] = useState(true);
+  const [search, setSearch] = useState("");
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const { services, apps, health, resolved, isLoading, errors, truncated, refetch } = useServiceFlowData(timeframe, refreshedAt);
+
+  const appParam = params.get("app");
+  const serviceParam = params.get("service");
+  const [listKind, setListKind] = useState<ListKind>(serviceParam ? "service" : "app");
+
+  // A relative timeframe resolves to new timestamps on a refresh, which reruns the queries by itself.
+  // A fully absolute one resolves to the same window, so it has to be refetched explicitly.
+  const isAbsolute = timeframe.from.type === "iso8601" && timeframe.to.type === "iso8601";
+  const lastRefresh = useRef(refreshedAt);
+  useEffect(() => {
+    if (lastRefresh.current === refreshedAt) return;
+    lastRefresh.current = refreshedAt;
+    if (isAbsolute) void refetch();
+  }, [isAbsolute, refetch, refreshedAt]);
+
+  const rates = useMemo(() => {
+    const minutes = Math.max(1, resolved.seconds / 60);
+    return new Map<string, FlowRate>([...health].map(([id, value]) => [id, { perMinute: value.requests / minutes, failureRate: value.failureRate, p50: value.p50 }]));
+  }, [health, resolved.seconds]);
+
+  /** Services worth starting from: busiest first, and the ones that call nothing last. */
+  const serviceList = useMemo(() => [...services.values()].sort((a, b) =>
+    Number(b.calls.length > 0) - Number(a.calls.length > 0) || (rates.get(b.id)?.perMinute ?? 0) - (rates.get(a.id)?.perMinute ?? 0) || a.name.localeCompare(b.name)), [rates, services]);
+
+  // With nothing picked, the whole tenant: every RUM application and every service, the ones no
+  // RUM application reaches included.
+  const start = useMemo<FlowStart | null>(() => {
+    if (appParam) {
+      const app = apps.find((candidate) => candidate.id === appParam);
+      return app ? { kind: "app", app } : null;
+    }
+    if (serviceParam) return { kind: "service", id: serviceParam };
+    return { kind: "all", apps };
+  }, [appParam, apps, serviceParam]);
+  const startId = appParam ?? serviceParam ?? null;
+
+  const pick = (kind: ListKind | "all", id = "") => {
+    setFocusId(null);
+    setParams(new URLSearchParams(flowSearch(kind === "all" ? null : kind === "app" ? { app: id } : { service: id })));
+  };
+
+  const layout = useMemo(() => (start === null || (start.kind === "all" && services.size === 0) ? null : buildServiceFlow(start, services, rates, perColumn)), [perColumn, rates, services, start]);
+  const drawnServices = layout ? layout.nodes.filter((node) => node.kind === "service") : [];
+  const connectedServices = drawnServices.length - (layout?.isolatedCount ?? 0);
+  const failingCount = drawnServices.filter((node) => { const rate = rates.get(node.id); return rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT; }).length;
+  const hiddenTotal = layout ? layout.hidden.reduce((sum, count) => sum + count, 0) : 0;
+  const connectedDepths = layout ? [...layout.columnLabels.values()].filter((label) => label.startsWith("Call depth")).length + 1 : 0;
+
+  const needle = search.trim().toLowerCase();
+  const visibleApps = apps.filter((app) => !needle || app.name.toLowerCase().includes(needle));
+  const matchingServices = serviceList.filter((service) => !needle || service.name.toLowerCase().includes(needle) || service.id.toLowerCase() === needle);
+  const visibleServices = matchingServices.slice(0, LIST_LIMIT);
+
+  const startName = start === null ? "" : start.kind === "all" ? "All services" : start.kind === "app" ? start.app.name : services.get(start.id)?.name ?? start.id;
+  const focus = layout?.nodes.find((node) => node.id === focusId) ?? null;
+  const focusCalls = focus && layout ? layout.edges.filter((edge) => edge.source === focus.id).flatMap((edge) => layout.nodes.filter((node) => node.id === edge.target)) : [];
+  const focusCallers = focus && layout ? layout.edges.filter((edge) => edge.target === focus.id).flatMap((edge) => layout.nodes.filter((node) => node.id === edge.source)) : [];
+  const focusRate = focus ? rates.get(focus.id) : undefined;
+  const focusLink = focus ? (focus.kind === "app" ? buildEntityLink("rum", focus.id.replace(/^app:/, ""), timeframe) : focus.unknown ? null : buildEntityLink("service", focus.id, timeframe)) : null;
+
+  return <>
+    {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the service flow’s queries failed.</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div></div>}
+    {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((key) => QUERY_LABELS[key]).join(", ")} hit the result limit, so the flow may be incomplete. Narrow the timeframe.</div>}
+    {isLoading && <div className="query-message" role="status">Loading the service call graph…</div>}
+    <section className="flow-top">
+      <aside className="graph-panel flow-start">
+        <div className="panel-heading"><div><h2>Start from</h2><p>The whole tenant, or one RUM application or service</p></div></div>
+        <div className="blast-controls">
+          <div className="blast-problems flow-all">
+            <button type="button" className={start?.kind === "all" ? "is-selected" : undefined} onClick={() => pick("all")}>
+              <span className="blast-problem-top"><b>All services</b></span>
+              <span className="blast-problem-meta">{apps.length} RUM application{apps.length === 1 ? "" : "s"} · {services.size} services, including those no RUM application reaches</span>
+            </button>
+          </div>
+          <div className="blast-controls-row">
+            <ToggleButtonGroup value={listKind} onChange={(value) => setListKind(value as ListKind)} aria-label="Start from">
+              <ToggleButtonGroup.Item value="app">RUM apps ({apps.length})</ToggleButtonGroup.Item>
+              <ToggleButtonGroup.Item value="service">Services ({services.size})</ToggleButtonGroup.Item>
+            </ToggleButtonGroup>
+          </div>
+          <SearchInput value={search} onChange={setSearch} placeholder={listKind === "app" ? "Search applications" : "Search services"} aria-label="Search" />
+        </div>
+        <ol className="blast-problems">
+          {listKind === "app" ? <>
+            {visibleApps.map((app) => <li key={app.id}>
+              <button type="button" className={app.id === startId ? "is-selected" : undefined} onClick={() => pick("app", app.id)}>
+                <span className="blast-problem-top"><b>{app.name}</b></span>
+                <span className="blast-problem-meta">{app.entries.length} entry service{app.entries.length === 1 ? "" : "s"}</span>
+              </button>
+            </li>)}
+            {!isLoading && visibleApps.length === 0 && <li className="blast-empty">{apps.length === 0 ? "No RUM application calls a monitored service in this timeframe. Start from a service instead." : "No applications match."}</li>}
+          </> : <>
+            {visibleServices.map((service) => {
+              const rate = rates.get(service.id);
+              const failing = Boolean(rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT);
+              return <li key={service.id}>
+                <button type="button" className={service.id === startId ? "is-selected" : undefined} onClick={() => pick("service", service.id)}>
+                  <span className="blast-problem-top">{failing && <StatusIcon problem />}<b>{service.name}</b></span>
+                  <span className="blast-problem-meta">{serviceTypeLabel(service.type)} · calls {service.calls.length} · {describeRate(rate)}</span>
+                </button>
+              </li>;
+            })}
+            {matchingServices.length > visibleServices.length && <li className="blast-empty">{matchingServices.length - visibleServices.length} more - search to narrow the list.</li>}
+            {!isLoading && matchingServices.length === 0 && <li className="blast-empty">No services match.</li>}
+          </>}
+        </ol>
+      </aside>
+      <aside className="details-panel flow-details">
+        <div className="panel-heading"><div><h2>{focus ? focus.name : "Selected node"}</h2><p>{focus ? (focus.kind === "app" ? "RUM application" : serviceTypeLabel(focus.type)) : "Click a node in the flow below to see what it calls and what calls it"}</p></div></div>
+        {focus && <div className="selected-detail flow-detail-body">
+          <div>
+            {focus.kind === "service" && <>
+              <div className="detail-type">Requests</div>
+              <strong className="flow-detail-rate">{describeRate(focusRate)}</strong>
+              <span className="flow-detail-sub">{focusRate?.p50 !== null && focusRate?.p50 !== undefined ? `Median response ${(focusRate.p50 / 1000).toFixed(focusRate.p50 >= 100_000 ? 0 : 1)} ms · ` : ""}{layout?.columnLabels.get(focus.depth) ?? `Call depth ${focus.depth}`}</span>
+            </>}
+            {focusLink && <a className="entity-link" href={focusLink} target="_blank" rel="noopener noreferrer">Open {focus.name} in Dynatrace<ExternalLinkIcon /></a>}
+            {focus.kind === "service" && focus.id !== startId && !focus.unknown && <div className="flow-restart"><Button size="condensed" onClick={() => { setListKind("service"); pick("service", focus.id); }}>Start the flow here</Button></div>}
+            {focus.unknown && <p className="virtual-note">Not in the classic service model - typically an OTLP-only service - so what it calls is unknown.</p>}
+          </div>
+          <div>
+            <div className="detail-type">Calls ({focusCalls.length}{focus.hiddenCalls > 0 ? ` + ${focus.hiddenCalls} not drawn` : ""})</div>
+            <ul className="flow-relations">{focusCalls.map((node) => <li key={node.id}><button type="button" onClick={() => setFocusId(node.id)}>{node.name}</button></li>)}{focusCalls.length === 0 && <li>—</li>}</ul>
+          </div>
+          <div>
+            <div className="detail-type">Called by, in this flow ({focusCallers.length})</div>
+            <ul className="flow-relations">{focusCallers.map((node) => <li key={node.id}><button type="button" onClick={() => setFocusId(node.id)}>{node.name}</button></li>)}{focusCallers.length === 0 && <li>—</li>}</ul>
+          </div>
+        </div>}
+      </aside>
+    </section>
+    <section className="graph-panel flow-panel">
+      {layout && start !== null ? <>
+        <div className="panel-heading"><div>
+          <h2>Service flow · {startName}</h2>
+          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} failing (≥${FAILING_PERCENT}% failed)` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
+        </div>
+        <div className="flow-panel-tools">
+          <div className="flow-legend">
+            <span><b className="flow-swatch" style={{ background: TIER.rum }} />RUM application</span>
+            <span><b className="flow-swatch" style={{ background: TIER.service }} />service</span>
+            <span><b className="flow-swatch" style={{ background: TIER.paas }} />database</span>
+            <span><b className="flow-swatch is-unknown" style={{ background: VIRTUAL.stroke }} />external / unknown</span>
+            <span><b className="flow-swatch" style={{ background: STATUS.problem }} />failing (≥{FAILING_PERCENT}% failed)</span>
+            <span className="flow-legend-divider" />
+            <span><i className="is-call" />calls (faster dashes = more requests)</span>
+            <span><i className="is-idle" />no requests</span>
+            <span><i className="is-failing" />calls into a failing service</span>
+            <span><i className="is-back" />↺ calls back to an earlier column (selected node only)</span>
+          </div>
+          <CapControl value={perColumn} onChange={setPerColumn} />
+          <ToggleButtonGroup value={fit ? "fit" : "actual"} onChange={(value) => setFit(value === "fit")} aria-label="Canvas size">
+            <ToggleButtonGroup.Item value="fit">Fit to width</ToggleButtonGroup.Item>
+            <ToggleButtonGroup.Item value="actual">Actual size</ToggleButtonGroup.Item>
+          </ToggleButtonGroup>
+        </div>
+        </div>
+        {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
+        <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={layout} rates={rates} selectedId={focusId} onSelect={setFocusId} fit={fit} />
+      </> : <p className="map-state" role="status">{isLoading ? "Loading…" : appParam ? "This RUM application calls no monitored service in this timeframe." : "No services in this timeframe."}</p>}
+    </section>
+  </>;
+};

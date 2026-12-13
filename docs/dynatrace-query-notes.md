@@ -273,7 +273,7 @@ OS_SERVICE --runs_on--->  PROCESS
 
 `PROCESS` nodes carry `dt.process_group.id`, `dt.process_group.detected_name`, `host.name`,
 `process.containerized` and `id_classic` (`PROCESS_GROUP_INSTANCE-…`). Smartscape `HOST` ids equal
-the classic `HOST-…` ids. There is no `SERVICE calls SERVICE` edge (see the external-callers notes).
+the classic `HOST-…` ids. `SERVICE calls SERVICE` edges exist but are sparse - see "Service flow view".
 
 There is **no direct pod→host edge**. Go through the container: `CONTAINER is_part_of K8S_POD` joined
 with `CONTAINER runs_on HOST`. `K8S_NODE` is a different entity from the monitored `HOST` that the
@@ -531,8 +531,9 @@ Only two hops on the map have a measured volume, and only those are drawn as San
   service caller and no RUM edge.
 
 Entry services come from the classic `dt.entity.service` `called_by[dt.entity.service]`, because
-**Smartscape has no `SERVICE calls SERVICE` edge** - on diw85600 `smartscapeEdges calls` held only
-`PROCESS→PROCESS` and `HOST→HOST`. The classic model holds OneAgent services only, so an OTLP-only
+**Smartscape holds only a fraction of the `SERVICE calls SERVICE` edges** - when this was written
+diw85600 had none (only `PROCESS→PROCESS` and `HOST→HOST`); re-measured 2026-12-11 it had 14 against
+18 classic, and see "Service flow view" for the other tenants. The classic model holds OneAgent services only, so an OTLP-only
 service has no caller data. Those are included as candidates (their edge is labelled "callers
 unknown (OTLP)") - excluding them left OTLP tenants with no front end. Unknown only counts once the
 callers query has answered; while it loads or after it fails nothing is attached, otherwise every
@@ -566,7 +567,7 @@ the rest have none and are drawn with a dashed "problem" centre ringed by the af
 
 - **Rings come from the call graph, not from time.** Every event in a problem carries the same
   start minute, so there is no propagation order to replay. Ring 1 is the root's `called_by`
-  (classic `dt.entity.service`; Smartscape has no SERVICE calls SERVICE), or the services on a
+  (classic `dt.entity.service`; Smartscape holds only a fraction of SERVICE calls SERVICE), or the services on a
   root host/process; ring 2 their callers; the last ring is RUM apps (Smartscape FRONTEND calls).
 - **Confirmed vs exposed.** Davis's `affected_entity_ids` are red; the rest of the fan is muted.
   e.g. DB service hjesmn: 31 callers, 3 confirmed affected.
@@ -967,3 +968,46 @@ every page. How each page applies them, verified on tenant B:
   Davis attached, hosts included. Whether segments narrow `dt.davis.problems` could not be checked:
   dtctl has no option to apply a segment.
 - Selector values escape `~` and `"` with a leading `~`.
+
+## Service flow view
+
+The Topology page's second view (`/topology?view=flow`; the old `/service-flow` tab redirects
+there, keeping `?app=`/`?service=`) draws the whole tenant's call graph by default - every RUM application and every
+service, the ones no RUM application reaches included - or the flow from one RUM application or
+service, left to right by call depth. It drops the segment selector with the traffic map's panel - a segment would cut calls out
+of the graph, so its queries use `filterSegments: []` - and its queries run only while the view is open. The topology map only shows the first tier - the services a frontend calls - because the map's
+relationships come from Smartscape, and Smartscape holds few service-to-service calls.
+
+Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE against classic
+`calls[dt.entity.service]`):
+
+| Tenant | Smartscape | Classic | Smartscape edges also in classic |
+| --- | --- | --- | --- |
+| tenant D | 48 | 408 | 48 / 48 |
+| diw85600 | 14 | 18 | 14 / 14 |
+| tenant E | 11 | 217 | 11 / 11 |
+
+- Smartscape's edges were a **subset** of classic on all three, so a union adds nothing there and the
+  page reads classic only. Revisit on an OTLP-heavy tenant: classic has no OTLP-only services, and
+  Smartscape could be the only source of their calls.
+- The classic-only edges are **real traffic**, not leftovers: every distinct callee had requests in
+  `dt.service.request.count`. They are calls to database and external services (which Smartscape does
+  not model as SERVICE - tenant D: 51 databases, 4 externals) and service pairs Smartscape has no edge for.
+- Smartscape `SERVICE` ids equal the classic `SERVICE-…` ids (13/13 on diw85600), so the RUM entry
+  edges (Smartscape FRONTEND→SERVICE) key straight into the classic call graph.
+- Shape: one tenant D frontend ran 9 depths deep with 51 services at depth 3; tenant E has no RUM
+  applications at all, which is why the page also starts from a service.
+- Whole-tenant roots: the services RUM calls first, every service no other service calls, and for a
+  cycle nothing outside calls into, its busiest member. Services with no calls either way get a
+  column of their own at the end (tenant D: 5, tenant E: 8).
+- **Depth is the longest call chain, not the shortest.** With the shortest (BFS), a database reached
+  in two hops by one caller and four by another sat in column 2, and the second call pointed
+  backwards: 228 of 414 calls on tenant D's whole-tenant view. With the longest only calls that close
+  a cycle point back (17 of 414); the rest point right, some across columns. The cost is width:
+  tenant D runs 17 columns deep (19 with RUM and the no-calls column), so "Fit to width" shrinks
+  to 0.3 and the labels are only readable at "Actual size".
+- Columns draw every service by default; a Top N cap is optional, and it stops the walk: a service
+  left out does not pull in what only it calls. Failing services (≥5% failed) take the slots first.
+- A call that closes a cycle is drawn only for the selected node, and the highlight follows forward
+  calls only - through a cycle everything is upstream of everything.
+- Edges carry no volume; a per-edge rate would need a raw span scan.

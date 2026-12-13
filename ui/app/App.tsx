@@ -1,7 +1,7 @@
 import { SegmentsProvider } from "@dynatrace/strato-components/filters";
 import { PageLayout } from "@dynatrace/strato-components/layouts";
 import React from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Header } from "./components/Header";
 import { usePageSettings } from "./hooks/usePageSettings";
 import { SegmentQueryScope } from "./components/SegmentQueryScope";
@@ -9,7 +9,16 @@ import { TagFilterProvider } from "./components/SharedFilters";
 import { Automation } from "./pages/Automation";
 import { BlastRadius } from "./pages/BlastRadius";
 import { Home } from "./pages/Home";
+import { flowSearch } from "./components/ServiceFlowView";
 import { Starfield } from "./pages/Starfield";
+
+/** The service flow was its own tab; it is now a view of the Topology page. Old links keep their start. */
+const ServiceFlowRedirect = () => {
+  const params = new URLSearchParams(useLocation().search);
+  const app = params.get("app");
+  const service = params.get("service");
+  return <Navigate to={`/topology${flowSearch(app ? { app } : service ? { service } : null)}`} replace />;
+};
 
 export const App = () => {
   const { showStarfield, isLoading } = usePageSettings();
@@ -31,6 +40,7 @@ export const App = () => {
                 <Route path="/automation" element={<Automation />} />
                 <Route path="/blast-radius" element={<BlastRadius />} />
                 <Route path="/topology" element={<Home />} />
+                <Route path="/service-flow" element={<ServiceFlowRedirect />} />
                 {/* Switched off in the app settings: a bookmarked link lands on the first page instead. */}
                 <Route path="/starfield" element={showStarfield ? (isLoading ? null : <Starfield />) : <Navigate to="/blast-radius" replace />} />
               </Routes>

@@ -158,9 +158,10 @@ ui/
     App.tsx                  # Root component: router setup and route definitions
     components/
       Header.tsx             # Top nav bar: app title and navigation links
+      ServiceFlowView.tsx    # Topology's Service flow view — every service a RUM app or service reaches, by call depth (classic `calls`)
     pages/
       BlastRadius.tsx        # "/blast-radius" route (landing page; "/" redirects here) — a Davis problem drawn as rings around its root cause
-      Home.tsx               # "/topology" route — topology map
+      Home.tsx               # "/topology" route — topology map, and its Service flow view (?view=flow; "/service-flow" redirects here)
       Automation.tsx         # "/automation" route (rightmost nav item) — cards that create ready-made workflows
   assets/                    # Static images and SVGs bundled with the app
   app/problemAnalysis.ts     # Analyze-problem prompt (no imports) - shared by the page and the action

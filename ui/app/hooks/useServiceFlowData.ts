@@ -1,0 +1,108 @@
+import { useMemo } from "react";
+import type { Timeframe } from "@dynatrace/strato-components/core";
+import { useDql } from "@dynatrace-sdk/react-hooks";
+import { resolveTimeframe, serviceHealthQuery, type ResolvedTimeframe } from "./useTopologyData";
+import { strings, text } from "../problemAnalysis";
+
+type DqlRecord = Record<string, unknown>;
+
+export type FlowQueryKey = "services" | "frontends" | "health";
+
+export type FlowService = { id: string; name: string; type: string; calls: string[] };
+export type FlowApp = { id: string; name: string; entries: string[] };
+export type FlowHealth = { requests: number; failureRate: number; p50: number | null };
+
+const QUERY_LIMITS = { maxResultRecords: 25000, maxResultBytes: 50_000_000 } as const;
+/** A result sitting on its cap was cut off - the same silent-truncation rule as the other pages. */
+export const FLOW_CAPS: Record<FlowQueryKey, number> = { services: 25000, frontends: 5000, health: 25000 };
+
+const timeWindow = (timeframe: ResolvedTimeframe) => `from: "${timeframe.from}", to: "${timeframe.to}"`;
+
+/**
+ * Who calls whom, from the classic entity model.
+ *
+ * Smartscape does have `SERVICE calls SERVICE` edges, but on three tenants every one of them was
+ * also in the classic `calls` list, which held 1.3x to 20x as many (tenant D: 48 against 408,
+ * tenant E: 11 against 217). The classic-only edges are real traffic: their callees include the
+ * database and external services Smartscape does not model as SERVICE, and service pairs it has no
+ * edge for. So this is the one source. It covers OneAgent services only - an OTLP-only service
+ * shows no callees and the flow stops at it.
+ */
+const servicesQuery = (timeframe: ResolvedTimeframe) => `fetch dt.entity.service, ${timeWindow(timeframe)}
+| fields id, name = entity.name, service_type = serviceType, calls = calls[dt.entity.service]
+| limit ${FLOW_CAPS.services}`;
+
+/**
+ * RUM applications and the services they call first. Smartscape `SERVICE` ids equal the classic
+ * `SERVICE-…` ids, so these targets key straight into the call graph above.
+ */
+const frontendsQuery = (timeframe: ResolvedTimeframe) => `smartscapeEdges calls, ${timeWindow(timeframe)}
+| filter source_type == "FRONTEND" and target_type == "SERVICE"
+| fields app = toString(source_id), svc = toString(target_id)
+| lookup [
+    smartscapeNodes FRONTEND, ${timeWindow(timeframe)}
+    | fields app = toString(id), app_name = name
+  ], sourceField: app, lookupField: app, fields: { app_name }
+| limit ${FLOW_CAPS.frontends}`;
+
+const records = (data: { records?: unknown[] } | undefined): DqlRecord[] =>
+  data && Array.isArray(data.records) ? data.records.filter((record): record is DqlRecord => Boolean(record && typeof record === "object")) : [];
+const numberOf = (record: DqlRecord, field: string): number | null => {
+  const value = record[field];
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+/**
+ * The call graph is the whole picture, so segments do not narrow it: a segment would cut services
+ * out of the middle of a flow and draw a chain that is not there.
+ */
+export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) => {
+  const resolved = useMemo(() => resolveTimeframe(timeframe, refreshedAt), [timeframe, refreshedAt]);
+  const queries = useMemo<Record<FlowQueryKey, string>>(() => ({
+    services: servicesQuery(resolved),
+    frontends: frontendsQuery(resolved),
+    health: serviceHealthQuery(resolved),
+  }), [resolved]);
+  const services = useDql({ query: queries.services, ...QUERY_LIMITS, filterSegments: [] });
+  const frontends = useDql({ query: queries.frontends, ...QUERY_LIMITS, filterSegments: [] });
+  const health = useDql({ query: queries.health, ...QUERY_LIMITS, filterSegments: [] });
+
+  const serviceMap = useMemo(() => new Map<string, FlowService>(records(services.data).flatMap((record) => {
+    const id = text(record, "id");
+    return id ? [[id, { id, name: text(record, "name") || id, type: text(record, "service_type"), calls: strings(record, "calls") }] as const] : [];
+  })), [services.data]);
+
+  const apps = useMemo<FlowApp[]>(() => {
+    const byId = new Map<string, FlowApp>();
+    for (const record of records(frontends.data)) {
+      const id = text(record, "app");
+      const serviceId = text(record, "svc");
+      if (!id || !serviceId) continue;
+      const app = byId.get(id) ?? { id, name: text(record, "app_name") || id, entries: [] };
+      if (!app.entries.includes(serviceId)) app.entries.push(serviceId);
+      byId.set(id, app);
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [frontends.data]);
+
+  const healthMap = useMemo(() => new Map<string, FlowHealth>(records(health.data).flatMap((record) => {
+    const id = text(record, "entity_id");
+    return id ? [[id, { requests: numberOf(record, "requests") ?? 0, failureRate: numberOf(record, "failure_rate") ?? 0, p50: numberOf(record, "p50") }] as const] : [];
+  })), [health.data]);
+
+  const counts: Record<FlowQueryKey, number> = { services: records(services.data).length, frontends: records(frontends.data).length, health: records(health.data).length };
+  return {
+    queries,
+    resolved,
+    services: serviceMap,
+    apps,
+    health: healthMap,
+    isLoading: services.isLoading || frontends.isLoading,
+    // Per query: one failure does not blank the others.
+    errors: ([["Service call graph", services.error], ["RUM-to-service", frontends.error], ["Service health", health.error]] as const)
+      .flatMap(([label, error]) => (error ? [{ label, message: error.message }] : [])),
+    truncated: (Object.keys(counts) as FlowQueryKey[]).filter((key) => counts[key] > 0 && counts[key] >= FLOW_CAPS[key]),
+    refetch: async () => { await Promise.all([services.refetch(), frontends.refetch(), health.refetch()]); },
+  };
+};
