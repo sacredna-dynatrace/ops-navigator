@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STATUS } from "../theme/colors";
-import { accent, describeRate, isFailing, pathThrough, serviceTypeLabel, type FlowNode, type FlowRate, type ServiceFlowLayout } from "./ServiceFlowGraph";
+import { accent, describeRate, pathThrough, serviceTypeLabel, type FlowNode, type FlowRate, type ServiceFlowLayout } from "./ServiceFlowGraph";
 
 /**
  * The whole flow on one screen, for tenants with too many services to read node by node. Tenant A
@@ -78,11 +78,13 @@ const fitRows = (groups: Group[], width: number) => {
 type ServiceFlowOverviewProps = {
   layout: ServiceFlowLayout;
   rates: Map<string, FlowRate>;
+  /** Services drawn red, by the highlight rule the user picked. */
+  alerted: Set<string>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 };
 
-export const ServiceFlowOverview = ({ layout, rates, selectedId, onSelect }: ServiceFlowOverviewProps) => {
+export const ServiceFlowOverview = ({ layout, rates, alerted, selectedId, onSelect }: ServiceFlowOverviewProps) => {
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -160,14 +162,14 @@ export const ServiceFlowOverview = ({ layout, rates, selectedId, onSelect }: Ser
         })}</g>}
         {lit && <g className="flow-overview-edges is-lit">{litEdges.map((edge) => {
           const d = curve(edge.source, edge.target, edge.back);
-          const failing = isFailing(rates.get(edge.target));
+          const failing = alerted.has(edge.target);
           return d ? <path key={`${edge.source}>${edge.target}`} d={d} className={`${edge.back ? "is-back" : ""}${failing ? " is-failing" : ""}`} /> : null;
         })}</g>}
         {layout.nodes.map((node) => {
           const at = position.get(node.id);
           if (!at) return null;
           const rate = rates.get(node.id);
-          const failing = isFailing(rate);
+          const failing = alerted.has(node.id);
           const selected = node.id === selectedId;
           const dimmed = lit !== null && !lit.has(node.id);
           const select = (event: React.SyntheticEvent) => { event.stopPropagation(); onSelect(selected ? null : node.id); };

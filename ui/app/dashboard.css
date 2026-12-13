@@ -399,6 +399,8 @@
 .flow-block.is-dimmed { opacity: .14; }
 .flow-block-name { fill: #fff; font-size: 9.5px; font-weight: 600; pointer-events: none; }
 .flow-overview-count { fill: var(--dashboard-muted); font-size: 10px; }
+.flow-alert-control { display: flex; align-items: center; gap: 4px; }
+.flow-alert-threshold { width: 104px; }
 .flow-legend .flow-swatch { display: inline-block; width: 4px; height: 13px; border-radius: 2px; }
 .flow-legend .flow-swatch.is-unknown { outline: 1px dashed var(--dashboard-muted); outline-offset: 1px; }
 .flow-legend-divider { width: 1px; height: 12px; background: var(--dashboard-line); }

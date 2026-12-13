@@ -1,20 +1,20 @@
 import { useMemo } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { useDql } from "@dynatrace-sdk/react-hooks";
-import { resolveTimeframe, serviceHealthQuery, type ResolvedTimeframe } from "./useTopologyData";
+import { affectedEntitiesQuery, resolveTimeframe, serviceHealthQuery, type ResolvedTimeframe } from "./useTopologyData";
 import { strings, text } from "../problemAnalysis";
 
 type DqlRecord = Record<string, unknown>;
 
-export type FlowQueryKey = "services" | "frontends" | "health";
+export type FlowQueryKey = "services" | "frontends" | "health" | "problems";
 
 export type FlowService = { id: string; name: string; type: string; calls: string[] };
 export type FlowApp = { id: string; name: string; entries: string[] };
-export type FlowHealth = { requests: number; failureRate: number; p50: number | null };
+export type FlowHealth = { requests: number; failureRate: number; p50: number | null; p95: number | null };
 
 const QUERY_LIMITS = { maxResultRecords: 25000, maxResultBytes: 50_000_000 } as const;
 /** A result sitting on its cap was cut off - the same silent-truncation rule as the other pages. */
-export const FLOW_CAPS: Record<FlowQueryKey, number> = { services: 25000, frontends: 5000, health: 25000 };
+export const FLOW_CAPS: Record<FlowQueryKey, number> = { services: 25000, frontends: 5000, health: 25000, problems: 25000 };
 
 const timeWindow = (timeframe: ResolvedTimeframe) => `from: "${timeframe.from}", to: "${timeframe.to}"`;
 
@@ -63,10 +63,13 @@ export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) =>
     services: servicesQuery(resolved),
     frontends: frontendsQuery(resolved),
     health: serviceHealthQuery(resolved),
+    // The map's own query: entities an ACTIVE problem names, for the "open problem" highlight.
+    problems: affectedEntitiesQuery(resolved),
   }), [resolved]);
   const services = useDql({ query: queries.services, ...QUERY_LIMITS, filterSegments: [] });
   const frontends = useDql({ query: queries.frontends, ...QUERY_LIMITS, filterSegments: [] });
   const health = useDql({ query: queries.health, ...QUERY_LIMITS, filterSegments: [] });
+  const problems = useDql({ query: queries.problems, ...QUERY_LIMITS, filterSegments: [] });
 
   const serviceMap = useMemo(() => new Map<string, FlowService>(records(services.data).flatMap((record) => {
     const id = text(record, "id");
@@ -88,21 +91,23 @@ export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) =>
 
   const healthMap = useMemo(() => new Map<string, FlowHealth>(records(health.data).flatMap((record) => {
     const id = text(record, "entity_id");
-    return id ? [[id, { requests: numberOf(record, "requests") ?? 0, failureRate: numberOf(record, "failure_rate") ?? 0, p50: numberOf(record, "p50") }] as const] : [];
+    return id ? [[id, { requests: numberOf(record, "requests") ?? 0, failureRate: numberOf(record, "failure_rate") ?? 0, p50: numberOf(record, "p50"), p95: numberOf(record, "p95") }] as const] : [];
   })), [health.data]);
+  const problemIds = useMemo(() => new Set(records(problems.data).map((record) => text(record, "entity_id")).filter(Boolean)), [problems.data]);
 
-  const counts: Record<FlowQueryKey, number> = { services: records(services.data).length, frontends: records(frontends.data).length, health: records(health.data).length };
+  const counts: Record<FlowQueryKey, number> = { services: records(services.data).length, frontends: records(frontends.data).length, health: records(health.data).length, problems: records(problems.data).length };
   return {
     queries,
     resolved,
     services: serviceMap,
     apps,
     health: healthMap,
+    problemIds,
     isLoading: services.isLoading || frontends.isLoading,
     // Per query: one failure does not blank the others.
-    errors: ([["Service call graph", services.error], ["RUM-to-service", frontends.error], ["Service health", health.error]] as const)
+    errors: ([["Service call graph", services.error], ["RUM-to-service", frontends.error], ["Service health", health.error], ["Open problems", problems.error]] as const)
       .flatMap(([label, error]) => (error ? [{ label, message: error.message }] : [])),
     truncated: (Object.keys(counts) as FlowQueryKey[]).filter((key) => counts[key] > 0 && counts[key] >= FLOW_CAPS[key]),
-    refetch: async () => { await Promise.all([services.refetch(), frontends.refetch(), health.refetch()]); },
+    refetch: async () => { await Promise.all([services.refetch(), frontends.refetch(), health.refetch(), problems.refetch()]); },
   };
 };

@@ -21,7 +21,8 @@ import { ACTIVE, STATUS, TIER, VIRTUAL } from "../theme/colors";
  * would take a raw span scan this app does not run.
  */
 
-export type FlowRate = { perMinute: number; failureRate: number; p50: number | null };
+/** Response times are in microseconds, as `dt.service.request.response_time` reports them. */
+export type FlowRate = { perMinute: number; failureRate: number; p50: number | null; p95: number | null };
 
 export type FlowNode = {
   id: string;
@@ -60,8 +61,19 @@ export type FlowStart = { kind: "all"; apps: FlowApp[] } | { kind: "app"; app: F
  * view; this only guards against a pathological graph.
  */
 export const MAX_DEPTH = 30;
-/** At or above this failure share a service is drawn as failing, matching the map's error highlight. */
-export const FAILING_PERCENT = 5;
+/**
+ * What draws a service red: a failure share, a slow p95, or an open Davis problem - the user picks.
+ * The default, 5% failed, matches the map's error highlight. Both thresholds are kept so switching
+ * back restores the one the user set.
+ */
+export type AlertRule = { kind: "failure" | "slow" | "problem"; percent: number; ms: number };
+export const DEFAULT_ALERT: AlertRule = { kind: "failure", percent: 5, ms: 1000 };
+/** As the legend and the summary line say it: "failing (≥5% failed)". */
+export const alertLabel = (rule: AlertRule) => rule.kind === "failure" ? `failing (≥${rule.percent}% failed)`
+  : rule.kind === "slow" ? `slow (p95 ≥ ${rule.ms.toLocaleString()} ms)` : "with an open problem";
+/** A service with no requests in the timeframe is never failing or slow; a problem counts regardless. */
+export const isAlerted = (rule: AlertRule, rate: FlowRate | undefined, hasProblem: boolean) => rule.kind === "problem" ? hasProblem
+  : Boolean(rate && rate.perMinute > 0 && (rule.kind === "failure" ? rate.failureRate >= rule.percent : rate.p95 !== null && rate.p95 / 1000 >= rule.ms));
 
 /** One trip of a particle along a highlighted call, in seconds. */
 const PARTICLE_SECONDS = 1.8;
@@ -74,7 +86,6 @@ const streamSeconds = (rate: FlowRate | undefined) => {
   const seconds = 2.6 - Math.log10(rate.perMinute + 1) * 0.5;
   return Math.round(Math.min(2.6, Math.max(0.5, seconds)) * 100) / 100;
 };
-export const isFailing = (rate: FlowRate | undefined) => Boolean(rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT);
 
 /** Callees other than the service itself: a self-call is not a step in the flow. */
 const calleesOf = (services: Map<string, FlowService>, id: string) => (services.get(id)?.calls ?? []).filter((callee) => callee !== id);
@@ -116,7 +127,7 @@ const tenantRoots = (apps: FlowApp[], services: Map<string, FlowService>, rates:
  * Builds the columns for one flow. Pure, so the page can show the counts the graph will draw.
  * `perColumn` 0 draws every service.
  */
-export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowService>, rates: Map<string, FlowRate>, perColumn: number, { isolated = true }: { isolated?: boolean } = {}): ServiceFlowLayout => {
+export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowService>, rates: Map<string, FlowRate>, perColumn: number, { isolated = true, alerted = new Set<string>() }: { isolated?: boolean; alerted?: Set<string> } = {}): ServiceFlowLayout => {
   const cap = perColumn > 0 ? perColumn : Number.POSITIVE_INFINITY;
   const nodes: FlowNode[] = [];
   const placed = new Map<string, FlowNode>();
@@ -128,9 +139,9 @@ export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowSer
     const service = services.get(id);
     return { id, name: nameOf(id), kind: "service", type: service?.type ?? "", depth, row: 0, hiddenCalls: 0, unknown: !service };
   };
-  // What fills the slots: failing services first, so the cap never hides the one that is broken,
+  // What fills the slots: highlighted services first, so the cap never hides the one that is broken,
   // then the busiest.
-  const rank = (ids: string[]) => [...ids].sort((a, b) => Number(isFailing(rates.get(b))) - Number(isFailing(rates.get(a)))
+  const rank = (ids: string[]) => [...ids].sort((a, b) => Number(alerted.has(b)) - Number(alerted.has(a))
     || (rates.get(b)?.perMinute ?? 0) - (rates.get(a)?.perMinute ?? 0)
     || nameOf(a).localeCompare(nameOf(b)));
 
@@ -319,6 +330,8 @@ export const pathThrough = (id: string, edges: FlowEdge[]) => {
 type ServiceFlowGraphProps = {
   layout: ServiceFlowLayout;
   rates: Map<string, FlowRate>;
+  /** Services drawn red, by the highlight rule the user picked. */
+  alerted: Set<string>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   /** Shrink the canvas to the panel's width so the whole flow is in view, down to MIN_SCALE. */
@@ -338,7 +351,7 @@ const MAX_NODE_GROWTH = 104;
 /** About how wide one character of a node's name is, for cutting names to the node. */
 const CHAR_WIDTH = 6.6;
 
-export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: ServiceFlowGraphProps) => {
+export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect, fit }: ServiceFlowGraphProps) => {
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
   useEffect(() => {
@@ -413,7 +426,7 @@ export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: S
             const mid = (x1 + x2) / 2;
             path = `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2 - 2} ${y2}`;
           }
-          const failing = isFailing(rates.get(edge.target));
+          const failing = alerted.has(edge.target);
           const flowSeconds = streamSeconds(rates.get(edge.target));
           return <g key={`${edge.source}>${edge.target}`} className={`flow-edge${edge.back ? " is-back" : ""}${active ? " is-active" : ""}${dimmed ? " is-dimmed" : ""}${failing ? " is-failing" : ""}`}>
             <path d={path} markerEnd={`url(#${active ? "flow-arrow-active" : "flow-arrow"})`} />
@@ -427,7 +440,7 @@ export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: S
           const at = position.get(node.id);
           if (!at) return null;
           const rate = rates.get(node.id);
-          const failing = isFailing(rate);
+          const failing = alerted.has(node.id);
           const selected = node.id === selectedId;
           const dimmed = lit !== null && !lit.has(node.id);
           const select = (event: React.SyntheticEvent) => { event.stopPropagation(); onSelect(selected ? null : node.id); };

@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
-import { SearchInput, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
+import { NumberInputV2, SearchInput, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Text } from "@dynatrace/strato-components/typography";
 import { ExternalLinkIcon, FormatListNumberedIcon } from "@dynatrace/strato-icons";
 import { useSearchParams } from "react-router-dom";
 import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
-import { FAILING_PERCENT, ServiceFlowGraph, buildServiceFlow, relatedOnly, describeRate, serviceTypeLabel, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
+import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, relatedOnly, describeRate, serviceTypeLabel, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
 import { ServiceFlowOverview } from "./ServiceFlowOverview";
 import type { FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
@@ -23,7 +23,7 @@ export const flowSearch = (start: { app: string } | { service: string } | null) 
   return `?${params.toString()}`;
 };
 
-const QUERY_LABELS: Record<FlowQueryKey, string> = { services: "Service call graph", frontends: "RUM-to-service", health: "Service health" };
+const QUERY_LABELS: Record<FlowQueryKey, string> = { services: "Service call graph", frontends: "RUM-to-service", health: "Service health", problems: "Open problems" };
 /** The services list is searchable; drawing hundreds of rows at once only slows the page. */
 const LIST_LIMIT = 200;
 
@@ -58,6 +58,8 @@ const readCap = (): number => {
     return 0;
   }
 };
+/** Microseconds as the details panel shows them: "2.1 ms", "1,240 ms". */
+const formatMs = (micros: number) => `${(micros / 1000).toLocaleString(undefined, { maximumFractionDigits: micros >= 100_000 ? 0 : 1 })} ms`;
 const capLabel = (value: number) => (value === 0 ? "All services" : `Top ${value}`);
 const CapControl = ({ value, onChange }: { value: number; onChange: (value: number) => void }) => (
   <Select name="flow-per-column" aria-label="Services drawn per column" value={String(value)} onChange={(next) => {
@@ -78,6 +80,53 @@ const CapControl = ({ value, onChange }: { value: number; onChange: (value: numb
   </Select>
 );
 
+/** What draws a service red - failure share, p95 response time or an open problem - remembered per browser. */
+const ALERT_KEY = "ops-navigator.flow.highlight";
+const ALERT_KINDS: { value: AlertRule["kind"]; label: string }[] = [
+  { value: "failure", label: "Failure rate" },
+  { value: "slow", label: "Response time (p95)" },
+  { value: "problem", label: "Open problem" },
+];
+const readAlert = (): AlertRule => {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(ALERT_KEY) ?? "null") as Partial<AlertRule> | null;
+    if (!stored || !ALERT_KINDS.some((kind) => kind.value === stored.kind)) return DEFAULT_ALERT;
+    const positive = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback);
+    return { kind: stored.kind as AlertRule["kind"], percent: positive(stored.percent, DEFAULT_ALERT.percent), ms: positive(stored.ms, DEFAULT_ALERT.ms) };
+  } catch {
+    return DEFAULT_ALERT;
+  }
+};
+const AlertControl = ({ value, onChange }: { value: AlertRule; onChange: (value: AlertRule) => void }) => {
+  const change = (next: AlertRule) => {
+    try { window.localStorage.setItem(ALERT_KEY, JSON.stringify(next)); } catch { /* the choice just is not remembered */ }
+    onChange(next);
+  };
+  return <div className="flow-alert-control">
+    <Select name="flow-highlight" aria-label="Highlight services by" value={value.kind} onChange={(next) => {
+      const kind = ALERT_KINDS.find((candidate) => candidate.value === next)?.value;
+      if (kind) change({ ...value, kind });
+    }}>
+      <Select.Trigger>
+        <Select.DisplayValue>
+          <Text as="p">Red: {ALERT_KINDS.find((kind) => kind.value === value.kind)?.label}</Text>
+        </Select.DisplayValue>
+      </Select.Trigger>
+      <Select.Content>
+        {ALERT_KINDS.map((kind) => <Select.Option key={kind.value} value={kind.value}>{kind.label}</Select.Option>)}
+      </Select.Content>
+    </Select>
+    {value.kind !== "problem" && <NumberInputV2 key={value.kind} className="flow-alert-threshold" aria-label={value.kind === "failure" ? "Failure rate threshold in percent" : "p95 response time threshold in milliseconds"}
+      value={value.kind === "failure" ? value.percent : value.ms} min={value.kind === "failure" ? 0.1 : 1} step={value.kind === "failure" ? 1 : 100}
+      onChange={(next: number | null) => {
+        if (next === null || !Number.isFinite(next) || next <= 0) return;
+        change(value.kind === "failure" ? { ...value, percent: next } : { ...value, ms: next });
+      }}>
+      <NumberInputV2.Suffix>{value.kind === "failure" ? "%" : "ms"}</NumberInputV2.Suffix>
+    </NumberInputV2>}
+  </div>;
+};
+
 /**
  * The Topology page's second view: where requests go after they enter the backend. The whole
  * tenant's call graph by default, or the flow from one RUM application or one service, drawn by call
@@ -90,6 +139,7 @@ const CapControl = ({ value, onChange }: { value: number; onChange: (value: numb
 export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timeframe; refreshedAt: number }) => {
   const [perColumn, setPerColumn] = useState(readCap);
   const [canvasChoice, setCanvasChoice] = useState<Canvas | null>(null);
+  const [alertRule, setAlertRule] = useState(readAlert);
   const [hideIdle, setHideIdle] = useState(false);
   const [hideNoCalls, setHideNoCalls] = useState(false);
   /** With a node selected, draw only its flow - what it calls and what calls it, all the way - and drop the rest. */
@@ -97,7 +147,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   const [search, setSearch] = useState("");
   const [focusId, setFocusId] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
-  const { services, apps, health, resolved, isLoading, errors, truncated, refetch } = useServiceFlowData(timeframe, refreshedAt);
+  const { services, apps, health, problemIds, resolved, isLoading, errors, truncated, refetch } = useServiceFlowData(timeframe, refreshedAt);
 
   const appParam = params.get("app");
   const serviceParam = params.get("service");
@@ -115,8 +165,11 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
 
   const rates = useMemo(() => {
     const minutes = Math.max(1, resolved.seconds / 60);
-    return new Map<string, FlowRate>([...health].map(([id, value]) => [id, { perMinute: value.requests / minutes, failureRate: value.failureRate, p50: value.p50 }]));
+    return new Map<string, FlowRate>([...health].map(([id, value]) => [id, { perMinute: value.requests / minutes, failureRate: value.failureRate, p50: value.p50, p95: value.p95 }]));
   }, [health, resolved.seconds]);
+
+  /** The services drawn red under the chosen rule. */
+  const alerted = useMemo(() => new Set([...new Set([...services.keys(), ...rates.keys()])].filter((id) => isAlerted(alertRule, rates.get(id), problemIds.has(id)))), [alertRule, problemIds, rates, services]);
 
   /** Services worth starting from: busiest first, and the ones that call nothing last. */
   const serviceList = useMemo(() => [...services.values()].sort((a, b) =>
@@ -151,17 +204,17 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
     return start.kind === "app" ? { kind: "app", app: { ...start.app, entries: busy(start.app.entries) } } : { kind: "all", apps: start.apps.map((app) => ({ ...app, entries: busy(app.entries) })).filter((app) => app.entries.length > 0) };
   }, [hideIdle, pool, start]);
   const idleHidden = services.size - pool.size;
-  const layout = useMemo(() => (poolStart === null || (poolStart.kind === "all" && pool.size === 0) ? null : buildServiceFlow(poolStart, pool, rates, perColumn, { isolated: !hideNoCalls })), [hideNoCalls, perColumn, pool, poolStart, rates]);
+  const layout = useMemo(() => (poolStart === null || (poolStart.kind === "all" && pool.size === 0) ? null : buildServiceFlow(poolStart, pool, rates, perColumn, { isolated: !hideNoCalls, alerted })), [alerted, hideNoCalls, perColumn, pool, poolStart, rates]);
   const drawnServices = layout ? layout.nodes.filter((node) => node.kind === "service") : [];
   const connectedServices = drawnServices.length - (layout?.isolatedCount ?? 0);
-  const failingCount = drawnServices.filter((node) => { const rate = rates.get(node.id); return rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT; }).length;
+  const failingCount = drawnServices.filter((node) => alerted.has(node.id)).length;
   const hiddenTotal = layout ? layout.hidden.reduce((sum, count) => sum + count, 0) : 0;
   // The selection's path comes from the whole layout, so picking another node in the cut-down
   // graph shows that node's whole path, not what is left of it.
   const shown = useMemo(() => (layout && pathOnly && focusId && layout.nodes.some((node) => node.id === focusId) ? relatedOnly(layout, focusId) : layout), [focusId, layout, pathOnly]);
   const shownServices = shown ? shown.nodes.filter((node) => node.kind === "service").length : 0;
-  // From what is drawn: a selected path of 30 services reads node by node even on a large tenant.
-  const canvas: Canvas = canvasChoice ?? (shownServices > OVERVIEW_FROM ? "overview" : "fit");
+  // From the whole flow, not the selected path: switching to the path keeps the canvas the user was on.
+  const canvas: Canvas = canvasChoice ?? (drawnServices.length > OVERVIEW_FROM ? "overview" : "fit");
   const connectedDepths = layout ? [...layout.columnLabels.values()].filter((label) => label.startsWith("Call depth")).length + 1 : 0;
 
   const needle = search.trim().toLowerCase();
@@ -210,7 +263,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
           </> : <>
             {visibleServices.map((service) => {
               const rate = rates.get(service.id);
-              const failing = Boolean(rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT);
+              const failing = alerted.has(service.id);
               return <li key={service.id}>
                 <button type="button" className={service.id === startId ? "is-selected" : undefined} onClick={() => pick("service", service.id)}>
                   <span className="blast-problem-top">{failing && <StatusIcon problem />}<b>{service.name}</b></span>
@@ -230,7 +283,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
             {focus.kind === "service" && <>
               <div className="detail-type">Requests</div>
               <strong className="flow-detail-rate">{describeRate(focusRate)}</strong>
-              <span className="flow-detail-sub">{focusRate?.p50 !== null && focusRate?.p50 !== undefined ? `Median response ${(focusRate.p50 / 1000).toFixed(focusRate.p50 >= 100_000 ? 0 : 1)} ms · ` : ""}{layout?.columnLabels.get(focus.depth) ?? `Call depth ${focus.depth}`}</span>
+              <span className="flow-detail-sub">{focusRate?.p50 !== null && focusRate?.p50 !== undefined ? `Median response ${formatMs(focusRate.p50)} · ` : ""}{focusRate?.p95 !== null && focusRate?.p95 !== undefined ? `p95 ${formatMs(focusRate.p95)} · ` : ""}{problemIds.has(focus.id) ? "open problem · " : ""}{layout?.columnLabels.get(focus.depth) ?? `Call depth ${focus.depth}`}</span>
             </>}
             {focusLink && <a className="entity-link" href={focusLink} target="_blank" rel="noopener noreferrer">Open {focus.name} in Dynatrace<ExternalLinkIcon /></a>}
             {focus.kind === "service" && focus.id !== startId && !focus.unknown && <div className="flow-restart"><Button size="condensed" onClick={() => { setListKind("service"); pick("service", focus.id); }}>Start the flow here</Button></div>}
@@ -251,7 +304,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
       {layout && start !== null ? <>
         <div className="panel-heading"><div>
           <h2>Service flow · {startName}</h2>
-          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} failing (≥${FAILING_PERCENT}% failed)` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
+          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} ${alertLabel(alertRule)}` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
         </div>
         <div className="flow-panel-tools">
           <div className="flow-legend">
@@ -259,15 +312,16 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
             <span><b className="flow-swatch" style={{ background: TIER.service }} />service</span>
             <span><b className="flow-swatch" style={{ background: TIER.paas }} />database</span>
             <span><b className="flow-swatch is-unknown" style={{ background: VIRTUAL.stroke }} />external / unknown</span>
-            <span><b className="flow-swatch" style={{ background: STATUS.problem }} />failing (≥{FAILING_PERCENT}% failed)</span>
+            <span><b className="flow-swatch" style={{ background: STATUS.problem }} />{alertLabel(alertRule)}</span>
             <span className="flow-legend-divider" />
             {canvas === "overview" ? <span>Hover or click a service to trace what it calls and what calls it</span> : <>
               <span><i className="is-call" />calls (faster dashes = more requests)</span>
               <span><i className="is-idle" />no requests</span>
-              <span><i className="is-failing" />calls into a failing service</span>
+              <span><i className="is-failing" />calls into a red service</span>
               <span><i className="is-back" />↺ calls back to an earlier column (selected node only)</span>
             </>}
           </div>
+          <AlertControl value={alertRule} onChange={setAlertRule} />
           <Switch value={hideIdle} onChange={setHideIdle}>Hide idle</Switch>
           {start.kind === "all" && <Switch value={hideNoCalls} onChange={setHideNoCalls}>Hide no-call services</Switch>}
           <Switch value={pathOnly} onChange={setPathOnly}>Selected path only</Switch>
@@ -281,8 +335,8 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
         </div>
         {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
         {canvas === "overview"
-          ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} selectedId={focusId} onSelect={setFocusId} />
-          : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} />}
+          ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} />
+          : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} />}
       </> : <p className="map-state" role="status">{isLoading ? "Loading…" : appParam ? "This RUM application calls no monitored service in this timeframe." : "No services in this timeframe."}</p>}
     </section>
   </>;

@@ -1026,4 +1026,11 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   downstream over forward calls, plus its own cycle calls) and lays the rest out again, empty
   columns removed and headings kept. On tenant A "Requests to public networks" (1,600 req/min, 33%
   failed) keeps 67 of 467 services. The path is taken from the whole flow, so picking another
-  service in the cut-down graph shows that service's whole path.
+  service in the cut-down graph shows that service's whole path. The canvas stays where it was (the default is
+  chosen from the whole flow): jumping from the overview to node boxes on a click was disorienting.
+- **What is red** is the user's pick, remembered per browser: failure rate (default 5%), p95
+  response time (default 1,000 ms) or an open problem. p95 comes from the same health query, in
+  microseconds; a service with no requests is never failing or slow. "Open problem" reuses the map's
+  `affectedEntitiesQuery` (ACTIVE, non-duplicate, `affected_entity_ids` + hosts), so it can be empty
+  for services when the open problems name hosts or processes: on tenant A over 24 h the 3 entities
+  with an open problem held no service, while 47 of 592 services had a p95 of 1 s or more.

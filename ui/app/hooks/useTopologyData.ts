@@ -206,7 +206,7 @@ const rumErrorsQuery = (timeframe: ResolvedTimeframe) => `timeseries e = sum(dt.
  * lifecycle to one. `ACTIVE` is what an alert badge means: a problem that opened and closed inside
  * the window is history, not a current impact.
  */
-const affectedEntitiesQuery = (timeframe: ResolvedTimeframe) => `fetch dt.davis.problems, ${timeWindow(timeframe)}
+export const affectedEntitiesQuery = (timeframe: ResolvedTimeframe) => `fetch dt.davis.problems, ${timeWindow(timeframe)}
 | filter event.status == "ACTIVE" and dt.davis.is_duplicate == false
 | fieldsAdd ids = arrayConcat(coalesce(affected_entity_ids, array()), coalesce(dt.entity.host, array()))
 | expand ids
