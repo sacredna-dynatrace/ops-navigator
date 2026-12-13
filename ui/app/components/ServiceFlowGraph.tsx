@@ -14,7 +14,8 @@ import { ACTIVE, STATUS, TIER, VIRTUAL } from "../theme/colors";
  *
  * Columns can be capped (the cap also stops the walk: a service left out does not pull in what only
  * it calls). Tenant D's whole-tenant view ran 17 columns deep with 26 services in one column, so
- * the canvas shrinks to the panel's width down to MIN_SCALE and scrolls past that.
+ * the canvas shrinks to the panel's width down to MIN_SCALE and scrolls past that. A flow narrower
+ * than the panel is spread to fill it instead: wider nodes, then wider gaps.
  *
  * Edges carry no volume: the call graph says who calls whom, not how often, and the per-edge rate
  * would take a raw span scan this app does not run.
@@ -73,7 +74,7 @@ const streamSeconds = (rate: FlowRate | undefined) => {
   const seconds = 2.6 - Math.log10(rate.perMinute + 1) * 0.5;
   return Math.round(Math.min(2.6, Math.max(0.5, seconds)) * 100) / 100;
 };
-const isFailing = (rate: FlowRate | undefined) => Boolean(rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT);
+export const isFailing = (rate: FlowRate | undefined) => Boolean(rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT);
 
 /** Callees other than the service itself: a self-call is not a step in the flow. */
 const calleesOf = (services: Map<string, FlowService>, id: string) => (services.get(id)?.calls ?? []).filter((callee) => callee !== id);
@@ -115,7 +116,7 @@ const tenantRoots = (apps: FlowApp[], services: Map<string, FlowService>, rates:
  * Builds the columns for one flow. Pure, so the page can show the counts the graph will draw.
  * `perColumn` 0 draws every service.
  */
-export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowService>, rates: Map<string, FlowRate>, perColumn: number): ServiceFlowLayout => {
+export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowService>, rates: Map<string, FlowRate>, perColumn: number, { isolated = true }: { isolated?: boolean } = {}): ServiceFlowLayout => {
   const cap = perColumn > 0 ? perColumn : Number.POSITIVE_INFINITY;
   const nodes: FlowNode[] = [];
   const placed = new Map<string, FlowNode>();
@@ -214,7 +215,7 @@ export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowSer
 
   // Services with no calls either way: one column after the flow, wrapped into as many columns as it
   // takes to stay no taller than the flow, so a long list does not stretch the canvas downwards.
-  if (tenant && tenant.isolated.length > 0) {
+  if (isolated && tenant && tenant.isolated.length > 0) {
     const ranked = rank(tenant.isolated);
     const kept = ranked.slice(0, cap);
     const first = Math.max(0, ...nodes.map((node) => node.depth)) + 1;
@@ -241,6 +242,36 @@ export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowSer
   return { nodes, edges, hidden, deeper, columnLabels, isolatedCount };
 };
 
+/**
+ * Only what a node's flow touches: everything upstream and downstream of it over the forward calls,
+ * plus its own calls that close a cycle. Rows close up and empty columns drop out, so the path is
+ * drawn as compactly as a flow of its own; each column keeps its heading, so "Call depth 4" next to
+ * "Call depth 2" still says how deep it sits in the whole flow.
+ */
+export const relatedOnly = (layout: ServiceFlowLayout, id: string): ServiceFlowLayout => {
+  const keep = pathThrough(id, layout.edges.filter((edge) => !edge.back));
+  for (const edge of layout.edges) if (edge.back && (edge.source === id || edge.target === id)) { keep.add(edge.source); keep.add(edge.target); }
+  const kept = layout.nodes.filter((node) => keep.has(node.id));
+  const depths = [...new Set(kept.map((node) => node.depth))].sort((a, b) => a - b);
+  const newDepth = new Map(depths.map((depth, index) => [depth, index]));
+  const labelOf = (depth: number) => {
+    for (let at = depth; at >= 0; at -= 1) { const label = layout.columnLabels.get(at); if (label !== undefined) return label; }
+    return "";
+  };
+  const columnLabels = new Map<number, string>();
+  depths.forEach((depth, index) => { const label = labelOf(depth); if (index === 0 || label !== labelOf(depths[index - 1])) columnLabels.set(index, label); });
+  const rowIn = new Map<number, number>();
+  const nodes = [...kept].sort((a, b) => a.depth - b.depth || a.row - b.row).map((node) => {
+    const depth = newDepth.get(node.depth) ?? 0;
+    const row = rowIn.get(depth) ?? 0;
+    rowIn.set(depth, row + 1);
+    return { ...node, depth, row };
+  });
+  const edges = layout.edges.filter((edge) => keep.has(edge.source) && keep.has(edge.target) && (!edge.back || edge.source === id || edge.target === id));
+  const isolatedCount = kept.filter((node) => labelOf(node.depth) === "No service calls").length;
+  return { nodes, edges, hidden: [], deeper: false, columnLabels, isolatedCount };
+};
+
 const TYPE_LABELS: Record<string, string> = {
   WEB_REQUEST_SERVICE: "Web request", WEB_SERVICE: "Web service", DATABASE_SERVICE: "Database",
   EXTERNAL: "External", MESSAGING_SERVICE: "Messaging", RMI_SERVICE: "RMI", CUSTOM_SERVICE: "Custom",
@@ -263,10 +294,10 @@ const HEADER = 34;
 const truncate = (value: string, length: number) => (value.length > length ? `${value.slice(0, length - 1)}…` : value);
 
 /** The colour of a node's left bar: its tier on the map, so the two pages read alike. */
-const accent = (node: FlowNode) => node.kind === "app" ? TIER.rum : node.type === "DATABASE_SERVICE" ? TIER.paas : node.type === "EXTERNAL" || node.unknown ? VIRTUAL.stroke : TIER.service;
+export const accent = (node: FlowNode) => node.kind === "app" ? TIER.rum : node.type === "DATABASE_SERVICE" ? TIER.paas : node.type === "EXTERNAL" || node.unknown ? VIRTUAL.stroke : TIER.service;
 
 /** Everything upstream and downstream of a node over the forward calls, for the highlight. Back calls are left out: through a cycle every node is upstream of every other. */
-const pathThrough = (id: string, edges: FlowEdge[]) => {
+export const pathThrough = (id: string, edges: FlowEdge[]) => {
   const walk = (from: string, next: (edge: FlowEdge) => [string, string]) => {
     const reached = new Set([from]);
     let frontier = [from];
@@ -299,6 +330,13 @@ type ServiceFlowGraphProps = {
  * labels are then too small to read, which is what the hover title and "Actual size" are for.
  */
 const MIN_SCALE = 0.3;
+/**
+ * When the flow is narrower than the panel, "Fit to width" spreads it instead of leaving the right
+ * side empty: nodes widen first, up to this much, so longer names show; the rest goes to the gaps.
+ */
+const MAX_NODE_GROWTH = 104;
+/** About how wide one character of a node's name is, for cutting names to the node. */
+const CHAR_WIDTH = 6.6;
 
 export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: ServiceFlowGraphProps) => {
   const frame = useRef<HTMLDivElement>(null);
@@ -314,9 +352,19 @@ export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: S
   const firstColumn = Math.min(...layout.nodes.map((node) => node.depth));
   const rows = Math.max(1, ...layout.nodes.map((node) => node.row + 1));
   const backEdges = layout.edges.filter((edge) => edge.back).length;
-  const width = PAD * 2 + (columns - firstColumn - 1) * COLUMN_WIDTH + NODE_WIDTH;
+  const columnCount = columns - firstColumn;
+  const naturalWidth = PAD * 2 + (columnCount - 1) * COLUMN_WIDTH + NODE_WIDTH;
+  // A pixel short of the panel, so rounding never adds a horizontal scrollbar.
+  const room = Math.floor(available) - 2;
+  const spread = fit && room > naturalWidth;
+  const nodeWidth = spread ? NODE_WIDTH + Math.min(MAX_NODE_GROWTH, (room - naturalWidth) / columnCount) : NODE_WIDTH;
+  const columnStep = spread && columnCount > 1 ? (room - PAD * 2 - nodeWidth) / (columnCount - 1) : COLUMN_WIDTH;
+  const width = spread ? room : naturalWidth;
+  /** Characters a name and a meta line hold, at this node width. */
+  const nameChars = 27 + Math.floor((nodeWidth - NODE_WIDTH) / CHAR_WIDTH);
+  const metaChars = 33 + Math.floor((nodeWidth - NODE_WIDTH) / (CHAR_WIDTH - 1));
   const height = HEADER + rows * ROW_HEIGHT + 24 + (backEdges > 0 ? 40 : 0);
-  const position = useMemo(() => new Map(layout.nodes.map((node) => [node.id, { x: PAD + (node.depth - firstColumn) * COLUMN_WIDTH, y: HEADER + node.row * ROW_HEIGHT }])), [firstColumn, layout.nodes]);
+  const position = useMemo(() => new Map(layout.nodes.map((node) => [node.id, { x: PAD + (node.depth - firstColumn) * columnStep, y: HEADER + node.row * ROW_HEIGHT }])), [columnStep, firstColumn, layout.nodes]);
   const lit = useMemo(() => (selectedId && position.has(selectedId) ? pathThrough(selectedId, layout.edges.filter((edge) => !edge.back)) : null), [layout.edges, position, selectedId]);
   const drawnEdges = layout.edges.filter((edge) => !edge.back || edge.source === selectedId || edge.target === selectedId);
   const backOut = useMemo(() => {
@@ -325,7 +373,7 @@ export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: S
     return counts;
   }, [layout.edges]);
   const columnRows = (depth: number) => layout.nodes.filter((node) => node.depth === depth).length;
-  const scale = fit && available > 0 ? Math.min(1, Math.max(MIN_SCALE, available / width)) : 1;
+  const scale = fit && available > 0 && !spread ? Math.min(1, Math.max(MIN_SCALE, available / width)) : 1;
 
   return (
     <div className="flow-scroll" ref={frame}>
@@ -336,7 +384,7 @@ export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: S
         </defs>
         {Array.from({ length: columns - firstColumn }, (_, index) => {
           const depth = firstColumn + index;
-          const x = PAD + index * COLUMN_WIDTH;
+          const x = PAD + index * columnStep;
           return <g key={`column-${depth}`}>
             <text className="flow-column-label" x={x} y={16}>{layout.columnLabels.get(depth) ?? ""}</text>
             {(layout.hidden[depth] ?? 0) > 0 && <text className="flow-hidden" x={x} y={HEADER + columnRows(depth) * ROW_HEIGHT + 4}>+{layout.hidden[depth]} more not drawn</text>}
@@ -351,14 +399,14 @@ export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: S
           let path: string;
           if (edge.back) {
             // Under the nodes, from the caller's bottom to the callee's bottom.
-            const x1 = from.x + NODE_WIDTH / 2;
-            const x2 = to.x + NODE_WIDTH / 2 + (x1 === to.x + NODE_WIDTH / 2 ? 18 : 0);
+            const x1 = from.x + nodeWidth / 2;
+            const x2 = to.x + nodeWidth / 2 + (x1 === to.x + nodeWidth / 2 ? 18 : 0);
             const y1 = from.y + NODE_HEIGHT;
             const y2 = to.y + NODE_HEIGHT;
             const dip = Math.max(y1, y2) + 18 + Math.min(Math.abs(x1 - x2) / 20, 14);
             path = `M ${x1} ${y1} C ${x1} ${dip}, ${x2} ${dip}, ${x2} ${y2}`;
           } else {
-            const x1 = from.x + NODE_WIDTH;
+            const x1 = from.x + nodeWidth;
             const y1 = from.y + NODE_HEIGHT / 2;
             const x2 = to.x;
             const y2 = to.y + NODE_HEIGHT / 2;
@@ -385,12 +433,12 @@ export const ServiceFlowGraph = ({ layout, rates, selectedId, onSelect, fit }: S
           const select = (event: React.SyntheticEvent) => { event.stopPropagation(); onSelect(selected ? null : node.id); };
           return <g key={node.id} className={`flow-node${selected ? " is-selected" : ""}${dimmed ? " is-dimmed" : ""}${failing ? " is-failing" : ""}${node.unknown ? " is-unknown" : ""}`} transform={`translate(${at.x} ${at.y})`}
             role="button" tabIndex={0} aria-pressed={selected} onClick={select} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") select(event); }}>
-            <rect className="flow-box" width={NODE_WIDTH} height={NODE_HEIGHT} rx={6} stroke={selected ? ACTIVE : failing ? STATUS.problem : undefined} />
+            <rect className="flow-box" width={nodeWidth} height={NODE_HEIGHT} rx={6} stroke={selected ? ACTIVE : failing ? STATUS.problem : undefined} />
             <rect width={4} height={NODE_HEIGHT - 8} x={4} y={4} rx={2} fill={failing ? STATUS.problem : accent(node)} />
-            <text className="flow-name" x={14} y={19}>{truncate(node.name, (backOut.get(node.id) ?? 0) > 0 || node.hiddenCalls > 0 ? 23 : 27)}</text>
-            <text className="flow-meta" x={14} y={35}>{truncate(node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${compactRate(rate)}`, node.hiddenCalls > 0 ? 29 : 33)}</text>
-            {node.hiddenCalls > 0 && <text className="flow-more" x={NODE_WIDTH - 6} y={35}>+{node.hiddenCalls}</text>}
-            {(backOut.get(node.id) ?? 0) > 0 && <text className="flow-more" x={NODE_WIDTH - 6} y={19}>↺{backOut.get(node.id)}</text>}
+            <text className="flow-name" x={14} y={19}>{truncate(node.name, (backOut.get(node.id) ?? 0) > 0 || node.hiddenCalls > 0 ? nameChars - 4 : nameChars)}</text>
+            <text className="flow-meta" x={14} y={35}>{truncate(node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${compactRate(rate)}`, node.hiddenCalls > 0 ? metaChars - 4 : metaChars)}</text>
+            {node.hiddenCalls > 0 && <text className="flow-more" x={nodeWidth - 6} y={35}>+{node.hiddenCalls}</text>}
+            {(backOut.get(node.id) ?? 0) > 0 && <text className="flow-more" x={nodeWidth - 6} y={19}>↺{backOut.get(node.id)}</text>}
             <title>{`${node.name}\n${node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${describeRate(rate)}`}${node.hiddenCalls > 0 ? `\nCalls ${node.hiddenCalls} more service${node.hiddenCalls === 1 ? "" : "s"} not drawn` : ""}${(backOut.get(node.id) ?? 0) > 0 ? `\nCalls back to ${backOut.get(node.id)} service${backOut.get(node.id) === 1 ? "" : "s"} drawn earlier - select it to see them` : ""}${node.unknown ? "\nNot in the classic service model (OTLP-only?): its callees are unknown" : ""}`}</title>
           </g>;
         })}

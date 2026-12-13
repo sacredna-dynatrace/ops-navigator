@@ -1011,3 +1011,19 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
 - A call that closes a cycle is drawn only for the selected node, and the highlight follows forward
   calls only - through a cycle everything is upstream of everything.
 - Edges carry no volume; a per-edge rate would need a raw span scan.
+- **Too many services for the node view: the overview.** Tenant A (2026-12-13, today's rates) has
+  467 services in 7 columns: 246 entry points, 116 at depth 2, then 22/15/11/14, and 43 with no
+  calls. Node by node that is a canvas 15,000px tall at full size and still thousands of pixels
+  tall fitted to the width - no shrinking makes it one screen with readable names. The overview
+  draws each service as a small block in its tier colour, wraps each depth into sub-columns so the
+  whole flow fits about 560px, draws every call faintly, and lights up the path of a hovered or
+  selected service. Above 200 services it is the default; tenant D (160) still opens node by node.
+- **Hide idle** (< 0.1 req/min, or no request data) took 68 of tenant A's 467; < 1/min would take
+  170. Filters alone do not make a large tenant fit - the overview does - so the switch is off by
+  default. A hidden service's callees stay: with another caller they keep their place, without one
+  they become entry points. **Hide no-call services** drops the "No service calls" column.
+- **Selected path only** drops everything outside the selected service's flow (upstream and
+  downstream over forward calls, plus its own cycle calls) and lays the rest out again, empty
+  columns removed and headings kept. On tenant A "Requests to public networks" (1,600 req/min, 33%
+  failed) keeps 67 of 467 services. The path is taken from the whole flow, so picking another
+  service in the cut-down graph shows that service's whole path.

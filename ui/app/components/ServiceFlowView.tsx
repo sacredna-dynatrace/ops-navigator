@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
-import { SearchInput, Select, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
+import { SearchInput, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Text } from "@dynatrace/strato-components/typography";
 import { ExternalLinkIcon, FormatListNumberedIcon } from "@dynatrace/strato-icons";
 import { useSearchParams } from "react-router-dom";
 import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
-import { FAILING_PERCENT, ServiceFlowGraph, buildServiceFlow, describeRate, serviceTypeLabel, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
+import { FAILING_PERCENT, ServiceFlowGraph, buildServiceFlow, relatedOnly, describeRate, serviceTypeLabel, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
+import { ServiceFlowOverview } from "./ServiceFlowOverview";
+import type { FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
 import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 
@@ -26,6 +28,20 @@ const QUERY_LABELS: Record<FlowQueryKey, string> = { services: "Service call gra
 const LIST_LIMIT = 200;
 
 type ListKind = "app" | "service";
+type Canvas = "overview" | "fit" | "actual";
+
+/**
+ * Past this many services drawn, the view opens on the overview: tenant A's 467 services ran
+ * thousands of pixels tall even shrunk to the panel's width. Tenant D's 160 still read node by node.
+ */
+const OVERVIEW_FROM = 200;
+/**
+ * "Hide idle" drops services below this many requests a minute. On tenant A that is 68 of 467 -
+ * health checks and batch endpoints that ran a handful of times. A service with no request data at
+ * all counts as idle too. Its callees stay: one with another caller keeps it, one without becomes
+ * an entry point.
+ */
+const IDLE_PER_MINUTE = 0.1;
 
 /**
  * Services drawn per column. This view draws every service by default - the point is the whole
@@ -73,7 +89,11 @@ const CapControl = ({ value, onChange }: { value: number; onChange: (value: numb
  */
 export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timeframe; refreshedAt: number }) => {
   const [perColumn, setPerColumn] = useState(readCap);
-  const [fit, setFit] = useState(true);
+  const [canvasChoice, setCanvasChoice] = useState<Canvas | null>(null);
+  const [hideIdle, setHideIdle] = useState(false);
+  const [hideNoCalls, setHideNoCalls] = useState(false);
+  /** With a node selected, draw only its flow - what it calls and what calls it, all the way - and drop the rest. */
+  const [pathOnly, setPathOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [focusId, setFocusId] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
@@ -119,11 +139,29 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
     setParams(new URLSearchParams(flowSearch(kind === "all" ? null : kind === "app" ? { app: id } : { service: id })));
   };
 
-  const layout = useMemo(() => (start === null || (start.kind === "all" && services.size === 0) ? null : buildServiceFlow(start, services, rates, perColumn)), [perColumn, rates, services, start]);
+  /** The services the flow is drawn from: all of them, or the ones busy enough when idle ones are hidden. The start always stays. */
+  const pool = useMemo(() => {
+    if (!hideIdle) return services;
+    const keep = (id: string) => (rates.get(id)?.perMinute ?? 0) >= IDLE_PER_MINUTE || id === serviceParam;
+    return new Map<string, FlowService>([...services].filter(([id]) => keep(id)).map(([id, service]) => [id, { ...service, calls: service.calls.filter(keep) }]));
+  }, [hideIdle, rates, serviceParam, services]);
+  const poolStart = useMemo<FlowStart | null>(() => {
+    if (!start || !hideIdle || start.kind === "service") return start;
+    const busy = (entries: string[]) => entries.filter((id) => pool.has(id));
+    return start.kind === "app" ? { kind: "app", app: { ...start.app, entries: busy(start.app.entries) } } : { kind: "all", apps: start.apps.map((app) => ({ ...app, entries: busy(app.entries) })).filter((app) => app.entries.length > 0) };
+  }, [hideIdle, pool, start]);
+  const idleHidden = services.size - pool.size;
+  const layout = useMemo(() => (poolStart === null || (poolStart.kind === "all" && pool.size === 0) ? null : buildServiceFlow(poolStart, pool, rates, perColumn, { isolated: !hideNoCalls })), [hideNoCalls, perColumn, pool, poolStart, rates]);
   const drawnServices = layout ? layout.nodes.filter((node) => node.kind === "service") : [];
   const connectedServices = drawnServices.length - (layout?.isolatedCount ?? 0);
   const failingCount = drawnServices.filter((node) => { const rate = rates.get(node.id); return rate && rate.perMinute > 0 && rate.failureRate >= FAILING_PERCENT; }).length;
   const hiddenTotal = layout ? layout.hidden.reduce((sum, count) => sum + count, 0) : 0;
+  // The selection's path comes from the whole layout, so picking another node in the cut-down
+  // graph shows that node's whole path, not what is left of it.
+  const shown = useMemo(() => (layout && pathOnly && focusId && layout.nodes.some((node) => node.id === focusId) ? relatedOnly(layout, focusId) : layout), [focusId, layout, pathOnly]);
+  const shownServices = shown ? shown.nodes.filter((node) => node.kind === "service").length : 0;
+  // From what is drawn: a selected path of 30 services reads node by node even on a large tenant.
+  const canvas: Canvas = canvasChoice ?? (shownServices > OVERVIEW_FROM ? "overview" : "fit");
   const connectedDepths = layout ? [...layout.columnLabels.values()].filter((label) => label.startsWith("Call depth")).length + 1 : 0;
 
   const needle = search.trim().toLowerCase();
@@ -213,7 +251,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
       {layout && start !== null ? <>
         <div className="panel-heading"><div>
           <h2>Service flow · {startName}</h2>
-          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} failing (≥${FAILING_PERCENT}% failed)` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
+          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} failing (≥${FAILING_PERCENT}% failed)` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
         </div>
         <div className="flow-panel-tools">
           <div className="flow-legend">
@@ -223,20 +261,28 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
             <span><b className="flow-swatch is-unknown" style={{ background: VIRTUAL.stroke }} />external / unknown</span>
             <span><b className="flow-swatch" style={{ background: STATUS.problem }} />failing (≥{FAILING_PERCENT}% failed)</span>
             <span className="flow-legend-divider" />
-            <span><i className="is-call" />calls (faster dashes = more requests)</span>
-            <span><i className="is-idle" />no requests</span>
-            <span><i className="is-failing" />calls into a failing service</span>
-            <span><i className="is-back" />↺ calls back to an earlier column (selected node only)</span>
+            {canvas === "overview" ? <span>Hover or click a service to trace what it calls and what calls it</span> : <>
+              <span><i className="is-call" />calls (faster dashes = more requests)</span>
+              <span><i className="is-idle" />no requests</span>
+              <span><i className="is-failing" />calls into a failing service</span>
+              <span><i className="is-back" />↺ calls back to an earlier column (selected node only)</span>
+            </>}
           </div>
+          <Switch value={hideIdle} onChange={setHideIdle}>Hide idle</Switch>
+          {start.kind === "all" && <Switch value={hideNoCalls} onChange={setHideNoCalls}>Hide no-call services</Switch>}
+          <Switch value={pathOnly} onChange={setPathOnly}>Selected path only</Switch>
           <CapControl value={perColumn} onChange={setPerColumn} />
-          <ToggleButtonGroup value={fit ? "fit" : "actual"} onChange={(value) => setFit(value === "fit")} aria-label="Canvas size">
+          <ToggleButtonGroup value={canvas} onChange={(value) => setCanvasChoice(value as Canvas)} aria-label="Canvas size">
+            <ToggleButtonGroup.Item value="overview">Overview</ToggleButtonGroup.Item>
             <ToggleButtonGroup.Item value="fit">Fit to width</ToggleButtonGroup.Item>
             <ToggleButtonGroup.Item value="actual">Actual size</ToggleButtonGroup.Item>
           </ToggleButtonGroup>
         </div>
         </div>
         {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
-        <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={layout} rates={rates} selectedId={focusId} onSelect={setFocusId} fit={fit} />
+        {canvas === "overview"
+          ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} selectedId={focusId} onSelect={setFocusId} />
+          : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} />}
       </> : <p className="map-state" role="status">{isLoading ? "Loading…" : appParam ? "This RUM application calls no monitored service in this timeframe." : "No services in this timeframe."}</p>}
     </section>
   </>;
