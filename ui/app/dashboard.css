@@ -345,16 +345,26 @@
 .automation-card-status > * { max-width: none; }
 
 /* Service flow: a request's path by call depth. The canvas keeps its size and scrolls sideways. */
-.flow-top { display: grid; grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); gap: 20px; max-width: 1440px; margin: 0 auto 20px; align-items: stretch; }
-.flow-start { display: flex; flex-direction: column; max-height: 420px; overflow: hidden; }
-.flow-all { flex: none; padding: 0; overflow: visible; }
-.flow-details { min-height: 0; }
+/* The start picker sits beside the title; the selected node's details float over the graph's right edge. */
+.flow-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 18px 22px 0; }
+.flow-title h2 { margin: 0; font-size: 16px; }
+.flow-title > :last-child { min-width: 260px; max-width: 520px; }
+.flow-panel .flow-title + .panel-heading { padding-top: 6px; }
+.flow-start-meta { margin-left: 6px; color: var(--dashboard-muted); font-size: 11px; }
+.flow-stage { position: relative; }
+.flow-stage.has-details { min-height: 440px; }
+.flow-stage > .flow-details { min-height: 0; position: absolute; top: 4px; right: 14px; z-index: 3; width: 340px; max-height: 520px; overflow: auto; box-shadow: 0 8px 24px rgba(15, 23, 42, .18); }
+.flow-stage > .flow-details .panel-heading { flex-wrap: nowrap; padding: 14px 16px 6px; }
+.flow-stage > .flow-details .panel-heading h2 { font-size: 14px; overflow-wrap: anywhere; }
+.flow-stage > .flow-details .flow-detail-body { grid-template-columns: 1fr; gap: 12px; padding: 0 16px 14px; }
 .flow-detail-body { display: grid; grid-template-columns: minmax(220px, 1.2fr) minmax(160px, 1fr) minmax(160px, 1fr); gap: 4px 28px; padding-top: 4px; }
 .flow-detail-rate { display: block; margin-top: 8px; font-size: 22px; }
 .flow-detail-sub { display: block; margin-top: 4px; color: var(--dashboard-muted); font-size: 12px; }
 .flow-relations { max-height: 230px; overflow-y: auto; }
 .flow-panel { max-width: 1440px; margin: 0 auto; min-height: 420px; min-width: 0; }
-.flow-panel-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+/* Two fixed rows - the legend, then the controls - rather than one row that wraps wherever it runs out. */
+.flow-panel-tools { display: flex; flex: 1 1 100%; flex-direction: column; align-items: flex-start; gap: 10px; }
+.flow-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .flow-scroll { overflow: auto; max-height: calc(100vh - 160px); padding: 0 0 12px; }
 .flow-canvas { display: block; }
 .flow-column-label { fill: var(--dashboard-muted); font-size: 10.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
@@ -413,4 +423,4 @@
 .flow-relations li { padding: 2px 0; }
 .flow-relations button { padding: 0; border: 0; background: none; color: #0369a1; cursor: pointer; font-size: 12px; text-align: left; }
 .flow-relations button:hover { text-decoration: underline; }
-@media (max-width: 1100px) { .flow-top, .flow-detail-body { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .flow-detail-body { grid-template-columns: 1fr; } }

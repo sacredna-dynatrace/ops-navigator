@@ -1034,3 +1034,10 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   `affectedEntitiesQuery` (ACTIVE, non-duplicate, `affected_entity_ids` + hosts), so it can be empty
   for services when the open problems name hosts or processes: on tenant A over 24 h the 3 entities
   with an open problem held no service, while 47 of 592 services had a p95 of 1 s or more.
+- The tools are **two fixed rows**: the legend (node colours, the red rule, the line key), then every
+  control (red rule, switches, per-column cap, canvas). As one wrapping row they needed about
+  1,900 px and broke at an arbitrary control; folding the switches into a menu hid what was on.
+- **The graph is the first thing on the page.** "Start from" was a 300 px list panel beside an
+  empty "Selected node" panel, both above the graph. The start is now a searchable select in the
+  graph's heading (All services, RUM applications, services - grouped), and a selected node's
+  details float over the graph's right edge, only while something is selected.

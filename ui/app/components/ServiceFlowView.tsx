@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
-import { NumberInputV2, SearchInput, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
+import { NumberInputV2, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Text } from "@dynatrace/strato-components/typography";
-import { ExternalLinkIcon, FormatListNumberedIcon } from "@dynatrace/strato-icons";
+import { ExternalLinkIcon, FormatListNumberedIcon, XmarkIcon } from "@dynatrace/strato-icons";
 import { useSearchParams } from "react-router-dom";
 import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
 import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, relatedOnly, describeRate, serviceTypeLabel, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
 import { ServiceFlowOverview } from "./ServiceFlowOverview";
-import type { FlowService } from "../hooks/useServiceFlowData";
+import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
 import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 
@@ -24,10 +24,7 @@ export const flowSearch = (start: { app: string } | { service: string } | null) 
 };
 
 const QUERY_LABELS: Record<FlowQueryKey, string> = { services: "Service call graph", frontends: "RUM-to-service", health: "Service health", problems: "Open problems" };
-/** The services list is searchable; drawing hundreds of rows at once only slows the page. */
-const LIST_LIMIT = 200;
 
-type ListKind = "app" | "service";
 type Canvas = "overview" | "fit" | "actual";
 
 /**
@@ -128,6 +125,33 @@ const AlertControl = ({ value, onChange }: { value: AlertRule; onChange: (value:
 };
 
 /**
+ * Where the flow starts: the whole tenant, one RUM application or one service. A searchable select
+ * in the graph's heading, so the graph starts near the top of the page instead of under a list.
+ */
+const StartPicker = ({ apps, services, serviceCount, alerted, rates, value, label, onChange }: {
+  apps: FlowApp[]; services: FlowService[]; serviceCount: number; alerted: Set<string>; rates: Map<string, FlowRate>; value: string; label: string; onChange: (value: string) => void;
+}) => <Select name="flow-start" aria-label="Start the flow from" value={value} onChange={(next) => { if (typeof next === "string") onChange(next); }}>
+  <Select.Trigger>
+    <Select.DisplayValue><Text as="p">{label || "Choose where to start"}</Text></Select.DisplayValue>
+  </Select.Trigger>
+  <Select.Content>
+    <Select.EmptyState>No application or service matches.</Select.EmptyState>
+    <Select.Filter />
+    <Select.Option value="all" textValue="All services">All services <span className="flow-start-meta">{apps.length} RUM app{apps.length === 1 ? "" : "s"} · {serviceCount} services</span></Select.Option>
+    {apps.length > 0 && <Select.Group>
+      <Select.GroupLabel>RUM applications ({apps.length})</Select.GroupLabel>
+      {apps.map((app) => <Select.Option key={app.id} value={`app:${app.id}`} textValue={app.name}>{app.name} <span className="flow-start-meta">{app.entries.length} entry service{app.entries.length === 1 ? "" : "s"}</span></Select.Option>)}
+    </Select.Group>}
+    <Select.Group>
+      <Select.GroupLabel>Services ({serviceCount})</Select.GroupLabel>
+      {services.map((service) => <Select.Option key={service.id} value={`service:${service.id}`} textValue={service.name}>
+        {alerted.has(service.id) && <StatusIcon problem />}{service.name} <span className="flow-start-meta">{serviceTypeLabel(service.type)} · {describeRate(rates.get(service.id))}</span>
+      </Select.Option>)}
+    </Select.Group>
+  </Select.Content>
+</Select>;
+
+/**
  * The Topology page's second view: where requests go after they enter the backend. The whole
  * tenant's call graph by default, or the flow from one RUM application or one service, drawn by call
  * depth. The traffic map shows only the first tier - the services a frontend calls - because
@@ -144,14 +168,12 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   const [hideNoCalls, setHideNoCalls] = useState(false);
   /** With a node selected, draw only its flow - what it calls and what calls it, all the way - and drop the rest. */
   const [pathOnly, setPathOnly] = useState(false);
-  const [search, setSearch] = useState("");
   const [focusId, setFocusId] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const { services, apps, health, problemIds, resolved, isLoading, errors, truncated, refetch } = useServiceFlowData(timeframe, refreshedAt);
 
   const appParam = params.get("app");
   const serviceParam = params.get("service");
-  const [listKind, setListKind] = useState<ListKind>(serviceParam ? "service" : "app");
 
   // A relative timeframe resolves to new timestamps on a refresh, which reruns the queries by itself.
   // A fully absolute one resolves to the same window, so it has to be refetched explicitly.
@@ -187,7 +209,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   }, [appParam, apps, serviceParam]);
   const startId = appParam ?? serviceParam ?? null;
 
-  const pick = (kind: ListKind | "all", id = "") => {
+  const pick = (kind: "app" | "service" | "all", id = "") => {
     setFocusId(null);
     setParams(new URLSearchParams(flowSearch(kind === "all" ? null : kind === "app" ? { app: id } : { service: id })));
   };
@@ -217,10 +239,6 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   const canvas: Canvas = canvasChoice ?? (drawnServices.length > OVERVIEW_FROM ? "overview" : "fit");
   const connectedDepths = layout ? [...layout.columnLabels.values()].filter((label) => label.startsWith("Call depth")).length + 1 : 0;
 
-  const needle = search.trim().toLowerCase();
-  const visibleApps = apps.filter((app) => !needle || app.name.toLowerCase().includes(needle));
-  const matchingServices = serviceList.filter((service) => !needle || service.name.toLowerCase().includes(needle) || service.id.toLowerCase() === needle);
-  const visibleServices = matchingServices.slice(0, LIST_LIMIT);
 
   const startName = start === null ? "" : start.kind === "all" ? "All services" : start.kind === "app" ? start.app.name : services.get(start.id)?.name ?? start.id;
   const focus = layout?.nodes.find((node) => node.id === focusId) ?? null;
@@ -233,78 +251,15 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
     {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the service flow’s queries failed.</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div></div>}
     {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((key) => QUERY_LABELS[key]).join(", ")} hit the result limit, so the flow may be incomplete. Narrow the timeframe.</div>}
     {isLoading && <div className="query-message" role="status">Loading the service call graph…</div>}
-    <section className="flow-top">
-      <aside className="graph-panel flow-start">
-        <div className="panel-heading"><div><h2>Start from</h2><p>The whole tenant, or one RUM application or service</p></div></div>
-        <div className="blast-controls">
-          <div className="blast-problems flow-all">
-            <button type="button" className={start?.kind === "all" ? "is-selected" : undefined} onClick={() => pick("all")}>
-              <span className="blast-problem-top"><b>All services</b></span>
-              <span className="blast-problem-meta">{apps.length} RUM application{apps.length === 1 ? "" : "s"} · {services.size} services, including those no RUM application reaches</span>
-            </button>
-          </div>
-          <div className="blast-controls-row">
-            <ToggleButtonGroup value={listKind} onChange={(value) => setListKind(value as ListKind)} aria-label="Start from">
-              <ToggleButtonGroup.Item value="app">RUM apps ({apps.length})</ToggleButtonGroup.Item>
-              <ToggleButtonGroup.Item value="service">Services ({services.size})</ToggleButtonGroup.Item>
-            </ToggleButtonGroup>
-          </div>
-          <SearchInput value={search} onChange={setSearch} placeholder={listKind === "app" ? "Search applications" : "Search services"} aria-label="Search" />
-        </div>
-        <ol className="blast-problems">
-          {listKind === "app" ? <>
-            {visibleApps.map((app) => <li key={app.id}>
-              <button type="button" className={app.id === startId ? "is-selected" : undefined} onClick={() => pick("app", app.id)}>
-                <span className="blast-problem-top"><b>{app.name}</b></span>
-                <span className="blast-problem-meta">{app.entries.length} entry service{app.entries.length === 1 ? "" : "s"}</span>
-              </button>
-            </li>)}
-            {!isLoading && visibleApps.length === 0 && <li className="blast-empty">{apps.length === 0 ? "No RUM application calls a monitored service in this timeframe. Start from a service instead." : "No applications match."}</li>}
-          </> : <>
-            {visibleServices.map((service) => {
-              const rate = rates.get(service.id);
-              const failing = alerted.has(service.id);
-              return <li key={service.id}>
-                <button type="button" className={service.id === startId ? "is-selected" : undefined} onClick={() => pick("service", service.id)}>
-                  <span className="blast-problem-top">{failing && <StatusIcon problem />}<b>{service.name}</b></span>
-                  <span className="blast-problem-meta">{serviceTypeLabel(service.type)} · calls {service.calls.length} · {describeRate(rate)}</span>
-                </button>
-              </li>;
-            })}
-            {matchingServices.length > visibleServices.length && <li className="blast-empty">{matchingServices.length - visibleServices.length} more - search to narrow the list.</li>}
-            {!isLoading && matchingServices.length === 0 && <li className="blast-empty">No services match.</li>}
-          </>}
-        </ol>
-      </aside>
-      <aside className="details-panel flow-details">
-        <div className="panel-heading"><div><h2>{focus ? focus.name : "Selected node"}</h2><p>{focus ? (focus.kind === "app" ? "RUM application" : serviceTypeLabel(focus.type)) : "Click a node in the flow below to see what it calls and what calls it"}</p></div></div>
-        {focus && <div className="selected-detail flow-detail-body">
-          <div>
-            {focus.kind === "service" && <>
-              <div className="detail-type">Requests</div>
-              <strong className="flow-detail-rate">{describeRate(focusRate)}</strong>
-              <span className="flow-detail-sub">{focusRate?.p50 !== null && focusRate?.p50 !== undefined ? `Median response ${formatMs(focusRate.p50)} · ` : ""}{focusRate?.p95 !== null && focusRate?.p95 !== undefined ? `p95 ${formatMs(focusRate.p95)} · ` : ""}{problemIds.has(focus.id) ? "open problem · " : ""}{layout?.columnLabels.get(focus.depth) ?? `Call depth ${focus.depth}`}</span>
-            </>}
-            {focusLink && <a className="entity-link" href={focusLink} target="_blank" rel="noopener noreferrer">Open {focus.name} in Dynatrace<ExternalLinkIcon /></a>}
-            {focus.kind === "service" && focus.id !== startId && !focus.unknown && <div className="flow-restart"><Button size="condensed" onClick={() => { setListKind("service"); pick("service", focus.id); }}>Start the flow here</Button></div>}
-            {focus.unknown && <p className="virtual-note">Not in the classic service model - typically an OTLP-only service - so what it calls is unknown.</p>}
-          </div>
-          <div>
-            <div className="detail-type">Calls ({focusCalls.length}{focus.hiddenCalls > 0 ? ` + ${focus.hiddenCalls} not drawn` : ""})</div>
-            <ul className="flow-relations">{focusCalls.map((node) => <li key={node.id}><button type="button" onClick={() => setFocusId(node.id)}>{node.name}</button></li>)}{focusCalls.length === 0 && <li>—</li>}</ul>
-          </div>
-          <div>
-            <div className="detail-type">Called by, in this flow ({focusCallers.length})</div>
-            <ul className="flow-relations">{focusCallers.map((node) => <li key={node.id}><button type="button" onClick={() => setFocusId(node.id)}>{node.name}</button></li>)}{focusCallers.length === 0 && <li>—</li>}</ul>
-          </div>
-        </div>}
-      </aside>
-    </section>
     <section className="graph-panel flow-panel">
+      <div className="flow-title">
+        <h2>Service flow</h2>
+        <StartPicker apps={apps} services={serviceList} serviceCount={services.size} alerted={alerted} rates={rates} value={appParam ? `app:${appParam}` : serviceParam ? `service:${serviceParam}` : "all"} label={startName}
+          onChange={(value) => { if (value === "all") pick("all"); else if (value.startsWith("app:")) pick("app", value.slice(4)); else if (value.startsWith("service:")) pick("service", value.slice(8)); }} />
+      </div>
       {layout && start !== null ? <>
         <div className="panel-heading"><div>
-          <h2>Service flow · {startName}</h2>
-          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} ${alertLabel(alertRule)}` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
+          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} ${alertLabel(alertRule)}` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : !focus ? " · click a node for its details" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
         </div>
         <div className="flow-panel-tools">
           <div className="flow-legend">
@@ -321,6 +276,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
               <span><i className="is-back" />↺ calls back to an earlier column (selected node only)</span>
             </>}
           </div>
+          <div className="flow-controls">
           <AlertControl value={alertRule} onChange={setAlertRule} />
           <Switch value={hideIdle} onChange={setHideIdle}>Hide idle</Switch>
           {start.kind === "all" && <Switch value={hideNoCalls} onChange={setHideNoCalls}>Hide no-call services</Switch>}
@@ -331,12 +287,39 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
             <ToggleButtonGroup.Item value="fit">Fit to width</ToggleButtonGroup.Item>
             <ToggleButtonGroup.Item value="actual">Actual size</ToggleButtonGroup.Item>
           </ToggleButtonGroup>
+          </div>
         </div>
         </div>
+        <div className={`flow-stage${focus ? " has-details" : ""}`}>
         {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
         {canvas === "overview"
           ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} />
           : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} />}
+        {focus && <aside className="details-panel flow-details" aria-label={`${focus.name} details`}>
+          <div className="panel-heading"><div><h2>{focus.name}</h2><p>{focus.kind === "app" ? "RUM application" : serviceTypeLabel(focus.type)}</p></div>
+            <Button size="condensed" variant="default" aria-label="Close details" onClick={() => setFocusId(null)}><Button.Prefix><XmarkIcon /></Button.Prefix></Button></div>
+          {focus && <div className="selected-detail flow-detail-body">
+            <div>
+              {focus.kind === "service" && <>
+                <div className="detail-type">Requests</div>
+                <strong className="flow-detail-rate">{describeRate(focusRate)}</strong>
+                <span className="flow-detail-sub">{focusRate?.p50 !== null && focusRate?.p50 !== undefined ? `Median response ${formatMs(focusRate.p50)} · ` : ""}{focusRate?.p95 !== null && focusRate?.p95 !== undefined ? `p95 ${formatMs(focusRate.p95)} · ` : ""}{problemIds.has(focus.id) ? "open problem · " : ""}{layout?.columnLabels.get(focus.depth) ?? `Call depth ${focus.depth}`}</span>
+              </>}
+              {focusLink && <a className="entity-link" href={focusLink} target="_blank" rel="noopener noreferrer">Open {focus.name} in Dynatrace<ExternalLinkIcon /></a>}
+              {focus.kind === "service" && focus.id !== startId && !focus.unknown && <div className="flow-restart"><Button size="condensed" onClick={() => pick("service", focus.id)}>Start the flow here</Button></div>}
+              {focus.unknown && <p className="virtual-note">Not in the classic service model - typically an OTLP-only service - so what it calls is unknown.</p>}
+            </div>
+            <div>
+              <div className="detail-type">Calls ({focusCalls.length}{focus.hiddenCalls > 0 ? ` + ${focus.hiddenCalls} not drawn` : ""})</div>
+              <ul className="flow-relations">{focusCalls.map((node) => <li key={node.id}><button type="button" onClick={() => setFocusId(node.id)}>{node.name}</button></li>)}{focusCalls.length === 0 && <li>—</li>}</ul>
+            </div>
+            <div>
+              <div className="detail-type">Called by, in this flow ({focusCallers.length})</div>
+              <ul className="flow-relations">{focusCallers.map((node) => <li key={node.id}><button type="button" onClick={() => setFocusId(node.id)}>{node.name}</button></li>)}{focusCallers.length === 0 && <li>—</li>}</ul>
+            </div>
+          </div>}
+          </aside>}
+        </div>
       </> : <p className="map-state" role="status">{isLoading ? "Loading…" : appParam ? "This RUM application calls no monitored service in this timeframe." : "No services in this timeframe."}</p>}
     </section>
   </>;
