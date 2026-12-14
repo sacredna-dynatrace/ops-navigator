@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { nameLines, zoomedText } from "./blockText";
 import { useFlowViewport, type FlowZoom } from "../hooks/useFlowViewport";
 import { ACTIVE, STATUS } from "../theme/colors";
 import { accent, describeRate, pathThrough, serviceTypeLabel, type AlertRule, type FlowNode, type FlowRate, type ServiceFlowLayout } from "./ServiceFlowGraph";
@@ -92,41 +93,6 @@ const fitRows = (groups: Group[], width: number, targetHeight: number) => {
 const NAME_WIDTH = 46;
 const NAME_HEIGHT = 12.5;
 const MAX_NAME_LINES = 3;
-
-/**
- * Text size on screen for a zoom. Text grows slower than the blocks, so zooming in shows more of a
- * name and not only larger letters.
- */
-const zoomedText = (base: number, zoom: number) => base * Math.pow(zoom, 0.35);
-
-/** About how wide a character is, in ems: `will` and `WILL` are both four characters. */
-const charWidth = (char: string) => (/[iljtf.,:;|!'()[\] \-/]/.test(char) ? 0.34 : /[MW@mw]/.test(char) ? 0.88 : /[A-Z]/.test(char) ? 0.67 : char.charCodeAt(0) > 0x2e80 ? 1 : 0.57);
-/** How many characters from the start fit `room` ems. */
-const fitting = (text: string, room: number) => {
-  let used = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    used += charWidth(text[index]);
-    if (used > room) return index;
-  }
-  return text.length;
-};
-
-/** A name over as many lines as the block holds, broken after a separator or between CamelCase words where it can be. */
-const nameLines = (name: string, room: number, lines: number): string[] => {
-  const out: string[] = [];
-  let rest = name;
-  for (;;) {
-    const chars = Math.max(1, fitting(rest, room));
-    if (chars >= rest.length) return [...out, rest];
-    if (out.length >= lines - 1) return [...out, `${rest.slice(0, Math.max(1, fitting(rest, room - 0.8)))}…`];
-    // One character further, to see a word that starts right after the cut.
-    const breaks = [...rest.slice(0, chars + 1).matchAll(/[ ._\-/:]|[a-z0-9](?=[A-Z])/g)].map((match) => match.index + 1).filter((at) => at <= chars);
-    const last = breaks.length > 0 ? breaks[breaks.length - 1] : 0;
-    const cut = last >= chars / 2 ? last : chars;
-    out.push(rest.slice(0, cut).trimEnd());
-    rest = rest.slice(cut).trimStart();
-  }
-};
 
 type ServiceFlowOverviewProps = {
   layout: ServiceFlowLayout;

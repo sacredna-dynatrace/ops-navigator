@@ -445,6 +445,14 @@
 .flow-block.is-dimmed { opacity: .14; }
 .flow-block-name { fill: #fff; font-size: 9.5px; font-weight: 600; pointer-events: none; }
 .flow-overview-count { fill: var(--dashboard-muted); }
+/* Infra map: servers as blocks inside a box per cluster, host group, zone or tag. */
+.infra-box { fill: #f8fafc; stroke: var(--dashboard-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.infra-heading { fill: var(--dashboard-ink); font-weight: 600; }
+.infra-count { fill: var(--dashboard-muted); font-weight: 400; }
+.infra-count.is-red { fill: var(--status-problem); font-weight: 600; }
+.infra-track { fill: #fff; opacity: .3; }
+.infra-fill { fill: #fff; opacity: .95; }
+.infra-value { font-weight: 500; font-variant-numeric: tabular-nums; }
 .flow-alert-control { display: flex; align-items: center; gap: 4px; }
 .flow-alert-threshold { width: 130px; }
 /* The unit shrinks along with the input, whose own default width squeezed "%" and "ms" to 8 px at any

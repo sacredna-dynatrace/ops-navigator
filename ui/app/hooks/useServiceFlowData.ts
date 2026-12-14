@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { useDql } from "@dynatrace-sdk/react-hooks";
 import { affectedEntitiesQuery, resolveTimeframe, serviceHealthQuery, type ResolvedTimeframe } from "./useTopologyData";
+import { useLastResult } from "./useLastResult";
 import { strings, text } from "../problemAnalysis";
 
 type DqlRecord = Record<string, unknown>;
@@ -51,17 +52,6 @@ const numberOf = (record: DqlRecord, field: string): number | null => {
   const value = record[field];
   const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
-};
-
-/**
- * The last result a query gave, held while the next one loads and when it fails. A relative
- * timeframe makes a new query on every refresh, and a new query starts without data: the whole
- * graph would blank out each time.
- */
-const useLastResult = <T>(data: T | undefined): T | undefined => {
-  const [last, setLast] = useState(data);
-  if (data !== undefined && data !== last) setLast(data);
-  return data ?? last;
 };
 
 /**

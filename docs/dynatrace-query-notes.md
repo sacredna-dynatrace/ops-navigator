@@ -1065,3 +1065,26 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
 - **Quiet lines.** From 150 drawn calls on, the node views draw resting calls thin, faint and still,
   calls into a red service in red, and stream only the hovered or selected node's path. Tenant A
   draws 834 calls; streaming all of them merged into solid bands beside the shared databases.
+
+## Infra map
+
+Every monitored host and Kubernetes node as a block, in a box per cluster, host group, zone or tag
+(`/topology?view=infra`, `InfraMapView.tsx`, `useInfraMapData.ts`). Checked 2026-12-14 on tenants A and E
+and diw85600.
+
+- **Grouped, not by call depth.** `HOST calls HOST` edges exist (1,315 on tenant A), but 50 of its hosts
+  call each other in one cycle, so they have no depth, and two shared hosts are called by 184 each.
+- **`timeseries` with several metrics is an inner join.** A host missing one of them is dropped, without
+  an error. OneAgent in Discovery mode sends no disk metrics: 100 of tenant A's 212 hosts disappeared
+  from the CPU + memory + disk query, and from the traffic map's host details, until `union: true`.
+- **A server is drawn once.** `K8S_NODE runs_on HOST` joins the two where OneAgent runs on the node (34 of
+  34 on tenant A, 6 of 6 on diw85600). Tenant E's 26 GKE nodes have no host, so they are drawn from
+  Kubernetes metrics: container usage against the node's allocatable, no disk and no processes. Where both
+  exist the two agree within a few points. The node name is shown, because the hosts of one EKS node
+  group all carried the same name.
+- **Node usage is summed per bucket, then averaged.** `sum(…, scalar: true)` counts every container that
+  ever ran in full: over 24 h one node with replaced pods came out at 5.6 times its CPU.
+- **Grouping.** Tenant A has no host groups at all, but AWS tags on 216 of 221 hosts. A tag is offered when
+  it covers a tenth of the servers and has few enough values to group them; names, ARNs and IPs are not.
+- What runs on a server is read when it is clicked: workloads through `K8S_POD runs_on K8S_NODE`, services
+  from both entity models, processes outside containers through `PROCESS runs_on HOST`.

@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { NumberInputV2, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Text } from "@dynatrace/strato-components/typography";
-import { ExternalLinkIcon, FormatListNumberedIcon, MaximizeIcon, MinimizeIcon, XmarkIcon, ZoomInIcon, ZoomOutIcon } from "@dynatrace/strato-icons";
+import { ExternalLinkIcon, FormatListNumberedIcon, MaximizeIcon, MinimizeIcon, XmarkIcon } from "@dynatrace/strato-icons";
 import { useSearchParams } from "react-router-dom";
 import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
@@ -12,7 +12,7 @@ import { ServiceFlowOverview } from "./ServiceFlowOverview";
 import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
 import { RefreshControl, type RefreshControlProps } from "./RefreshControl";
-import { MAX_ZOOM, MIN_ZOOM, clampZoom, type FlowZoom } from "../hooks/useFlowViewport";
+import { ZoomControl, useZoom } from "./ZoomControl";
 import { useFullScreen } from "../hooks/useFullScreen";
 import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 
@@ -155,9 +155,6 @@ const StartPicker = ({ apps, services, serviceCount, alerted, rule, rates, value
   </Select.Content>
 </Select>;
 
-/** What one press of + or - multiplies the zoom by. */
-const ZOOM_STEP = 1.5;
-
 /**
  * The Topology page's second view: where requests go after they enter the backend. The whole
  * tenant's call graph by default, or the flow from one RUM application or one service, drawn by call
@@ -258,10 +255,7 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
 
   // Zoom belongs to one picture: another start, view or filter is drawn whole again, a refresh is not.
   const pictureKey = [startId, start?.kind, canvas, isFull, perColumn, hideIdle, hideNoCalls, pathOnly ? focusId : ""].join("|");
-  const [zoomed, setZoomed] = useState({ key: pictureKey, zoom: 1 });
-  const zoom = zoomed.key === pictureKey ? zoomed.zoom : 1;
-  const onZoom = useCallback((change: (current: number) => number) => setZoomed((last) => ({ key: pictureKey, zoom: change(last.key === pictureKey ? last.zoom : 1) })), [pictureKey]);
-  const view: FlowZoom = { zoom, onZoom, wheelZooms: isFull };
+  const view = useZoom(pictureKey, isFull);
 
   const fullButton = <Button onClick={toggleFull} aria-pressed={isFull}><Button.Prefix>{isFull ? <MinimizeIcon /> : <MaximizeIcon />}</Button.Prefix>{isFull ? "Exit full screen" : "Full screen"}</Button>;
 
@@ -279,11 +273,7 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
         <h2>Service flow</h2>
         <StartPicker apps={apps} services={serviceList} serviceCount={services.size} alerted={alerted} rule={alertRule} rates={rates} value={appParam ? `app:${appParam}` : serviceParam ? `service:${serviceParam}` : "all"} label={startName}
           onChange={(value) => { if (value === "all") pick("all"); else if (value.startsWith("app:")) pick("app", value.slice(4)); else if (value.startsWith("service:")) pick("service", value.slice(8)); }} />
-        {layout && <div className="flow-zoom" role="group" aria-label="Zoom" title={isFull ? "Scroll over the graph to zoom, drag to move" : "Ctrl + scroll over the graph to zoom, drag to move"}>
-          <Button aria-label="Zoom out" disabled={zoom <= MIN_ZOOM} onClick={() => onZoom((current) => clampZoom(current / ZOOM_STEP))}><Button.Prefix><ZoomOutIcon /></Button.Prefix></Button>
-          <Button className="flow-zoom-reset" aria-label={`Zoom ${Math.round(zoom * 100)}%, reset to 100%`} disabled={zoom === 1} onClick={() => onZoom(() => 1)}>{Math.round(zoom * 100)}%</Button>
-          <Button aria-label="Zoom in" disabled={zoom >= MAX_ZOOM} onClick={() => onZoom((current) => clampZoom(current * ZOOM_STEP))}><Button.Prefix><ZoomInIcon /></Button.Prefix></Button>
-        </div>}
+        {layout && <ZoomControl view={view} />}
         {/* The page heading's own control, covered in full screen. */}
         {isFull && <div className="flow-refresh"><RefreshControl {...refresh} isRefreshing={refresh.isRefreshing || isFetching} /></div>}
       </div>

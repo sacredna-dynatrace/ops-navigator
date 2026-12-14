@@ -48,7 +48,7 @@ export const resolveTimeframe = (timeframe: Timeframe, relativeTo: number): Reso
   return { from, to, seconds: Math.max(1, (Date.parse(to) - Date.parse(from)) / 1000) };
 };
 
-const timeWindow = (timeframe: ResolvedTimeframe) => `from: "${timeframe.from}", to: "${timeframe.to}"`;
+export const timeWindow = (timeframe: ResolvedTimeframe) => `from: "${timeframe.from}", to: "${timeframe.to}"`;
 
 /**
  * Every query splits by entity. Without a `by:` clause the whole environment collapses into a
@@ -124,8 +124,11 @@ export const serviceHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries 
 | fields entity_id = dt.entity.service, p50, p95, requests, failures, failure_rate`;
 
 /**
- * Per-host resource usage for the details panel. All five metrics are reported by every monitored
- * host, unlike the NIC link-utilization metric this dashboard used to rely on.
+ * Per-host resource usage for the details panel.
+ *
+ * `union: true`, because `timeseries` otherwise keeps only the hosts that report every metric in the
+ * list. OneAgent in Discovery mode sends no disk metrics: on tenant A 100 of 212 hosts lost their
+ * CPU, memory and network figures too.
  *
  * Disk is taken as `max` across the host's disks - the fullest volume is what matters - while CPU
  * and memory are host-level averages. `dt.host.disk.util_time` is deliberately not included: it
@@ -138,7 +141,7 @@ const hostHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries {
     disk_used = max(dt.host.disk.used.percent, scalar: true),
     net_rx = sum(dt.host.net.nic.bytes_rx, default: 0, scalar: true),
     net_tx = sum(dt.host.net.nic.bytes_tx, default: 0, scalar: true)
-  }, by: { dt.entity.host }, ${timeWindow(timeframe)}
+  }, by: { dt.entity.host }, union: true, ${timeWindow(timeframe)}
 | fields entity_id = dt.entity.host, cpu, memory, disk_used, net_rx, net_tx`;
 
 /**
@@ -1190,8 +1193,9 @@ export const useTopologyData = (timeframe: Timeframe, refreshedAt: number, sortB
       const id = text(record, "entity_id");
       return id ? [[`infrastructure-${id}`, {
         cpuPercent: numeric(record, "cpu"),
-        memoryPercent: numeric(record, "memory"),
-        diskUsedPercent: numeric(record, "disk_used"),
+        // Not a number when nothing reports it, which the panel shows as a dash rather than 0%.
+        memoryPercent: record.memory === null ? NaN : numeric(record, "memory"),
+        diskUsedPercent: record.disk_used === null ? NaN : numeric(record, "disk_used"),
         // The metrics are byte totals for the window, so the rate needs the window length.
         networkInPerSecond: numeric(record, "net_rx") / resolved.seconds,
         networkOutPerSecond: numeric(record, "net_tx") / resolved.seconds,
