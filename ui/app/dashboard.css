@@ -13,6 +13,13 @@
 .version-badge { display: inline-block; margin-left: 10px; padding: 4px 7px; border: 1px solid #bae6fd; border-radius: 4px; color: #0369a1; background: #f0f9ff; vertical-align: middle; font-size: 11px; font-weight: 700; letter-spacing: .5px; }
 .dashboard-description { max-width: 620px; margin: 10px 0 0; color: var(--dashboard-muted); font-size: 14px; }
 .dashboard-actions { flex: none; display: flex; align-items: center; gap: 10px; color: var(--dashboard-muted); font-size: 12px; font-weight: 600; }
+/* Digits of one width and a fixed slot, so a ticking second never moves the buttons beside it. */
+.refresh-countdown { display: inline-block; min-width: 5ch; font-variant-numeric: tabular-nums; }
+/* Under the button, in the heading's bottom margin: beside it, the row outgrew its line. */
+.refresh-now { position: relative; display: inline-flex; }
+.refresh-updated { position: absolute; top: calc(100% + 4px); right: 0; font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 400; line-height: 14px; white-space: nowrap; }
+/* The description gives way first, so turning auto-refresh on does not push the controls to a line of their own. */
+.topology-heading > :first-child { flex: 1 1 420px; }
 .query-message { display: flex; align-items: center; gap: 12px; max-width: 1440px; margin: 0 auto 18px; padding: 13px 16px; border: 1px solid #bae6fd; border-radius: 6px; background: #f0f9ff; color: #075985; font-size: 12px; }
 .query-message span { flex: 1; }
 .query-error { border-color: #fecaca; background: #fff7f7; color: #991b1b; align-items: start; }
@@ -135,7 +142,7 @@
   .metric-tile { border-bottom: 1px solid var(--dashboard-line); }
   .metric-tile:last-child { border-bottom: 0; }
   .dashboard-heading h1 { font-size: 26px; }
-  .dashboard-actions { flex-wrap: wrap; }
+  .dashboard-actions { flex-wrap: wrap; row-gap: 22px; }
 }
 /* Aligns the Strato message with the tiles and the map below it. */
 .query-notice { max-width: 1440px; margin: 0 auto 18px; }

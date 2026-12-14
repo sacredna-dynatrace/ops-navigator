@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Select } from "@dynatrace/strato-components/forms";
 import { Flex } from "@dynatrace/strato-components/layouts";
@@ -19,14 +19,39 @@ const INTERVALS: { value: string; label: string; ms: number | null }[] = [
   { value: "1h", label: "1 hour", ms: 3_600_000 },
 ];
 
+const secondsUntil = (time: number) => Math.max(0, Math.ceil((time - Date.now()) / 1000));
+const formatCountdown = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+const formatClock = (epoch: number) => new Date(epoch).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+/**
+ * Time left until the next refresh. A component of its own, so a tick redraws these few digits and
+ * not the page. It reads the clock rather than counting ticks: a background tab throttles timers,
+ * and a counted number would come back wrong.
+ */
+const Countdown = ({ until }: { until: number }) => {
+  const [seconds, setSeconds] = useState(() => secondsUntil(until));
+  useEffect(() => {
+    const tick = () => setSeconds(secondsUntil(until));
+    tick();
+    // Four looks a second, so no number is skipped; an unchanged one does not redraw.
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [until]);
+  return <span className="refresh-countdown" aria-hidden="true">{formatCountdown(seconds)}</span>;
+};
+
 type RefreshControlProps = {
   intervalMs: number | null;
+  /** When the next automatic refresh is due, epoch ms; null when it is off. */
+  nextAt: number | null;
+  /** When the page last asked for its data, epoch ms. */
+  refreshedAt: number;
   onIntervalChange: (intervalMs: number | null) => void;
   onRefresh: () => void;
   isRefreshing: boolean;
 };
 
-export const RefreshControl = ({ intervalMs, onIntervalChange, onRefresh, isRefreshing }: RefreshControlProps) => {
+export const RefreshControl = ({ intervalMs, nextAt, refreshedAt, onIntervalChange, onRefresh, isRefreshing }: RefreshControlProps) => {
   const selected = INTERVALS.find((interval) => interval.ms === intervalMs) ?? INTERVALS[0];
 
   return (
@@ -40,7 +65,7 @@ export const RefreshControl = ({ intervalMs, onIntervalChange, onRefresh, isRefr
         <Select.Trigger>
           <Select.DisplayValue>
             <Select.Prefix><RefreshAutoIcon /></Select.Prefix>
-            <Text as="p">{selected.label}</Text>
+            <Text as="p">{selected.label}{nextAt !== null && <> · <Countdown until={nextAt} /></>}</Text>
           </Select.DisplayValue>
         </Select.Trigger>
         <Select.Content>
@@ -49,10 +74,13 @@ export const RefreshControl = ({ intervalMs, onIntervalChange, onRefresh, isRefr
       </Select>
       {/* Emphasized and labelled like the controls beside it: as a bare icon in the default variant it
           sat light on a light background, and people looked for a refresh button that was already there. */}
+      <div className="refresh-now">
       <Button variant="emphasized" aria-label="Refresh now" onClick={onRefresh} loading={isRefreshing}>
         <Button.Prefix><RefreshIcon /></Button.Prefix>
         Refresh
       </Button>
+      <span className="refresh-updated">{isRefreshing ? "Updating…" : `Updated ${formatClock(refreshedAt)}`}</span>
+      </div>
     </Flex>
   );
 };

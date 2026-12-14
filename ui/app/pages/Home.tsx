@@ -19,6 +19,7 @@ import { CheckmarkIcon, CopyIcon, ExternalLinkIcon } from "@dynatrace/strato-ico
 import { useTopologyData, type TopologyQueryKey } from "../hooks/useTopologyData";
 import { useSearchParams } from "react-router-dom";
 import { FLOW_VIEW, ServiceFlowView, flowSearch } from "../components/ServiceFlowView";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useNodeForecast, FORECAST_HORIZON_HOURS } from "../hooks/useNodeForecast";
 
 // Read from the manifest at runtime so the badge cannot drift from app.config.json.
@@ -89,7 +90,6 @@ const yesterdayPreset = { from: "now()-1d@d", to: "now()@d" };
 export const Home = () => {
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
-  const [autoRefreshMs, setAutoRefreshMs] = useState<number | null>(null);
   const [selectedNode, setSelectedNode] = useState<TopologyNode | null>(null);
   /**
    * Two views of one page: the traffic map (first tier, Smartscape) and the service flow (the whole
@@ -213,14 +213,11 @@ export const Home = () => {
     if (isAbsolute) void refetch();
   }, [isAbsolute, refetch]);
 
-  useEffect(() => {
-    if (autoRefreshMs === null) return;
-    const timer = setInterval(() => setRefreshedAt(Date.now()), autoRefreshMs);
-    return () => clearInterval(timer);
-  }, [autoRefreshMs]);
+  // The same function as the button, so an absolute timeframe is refetched on schedule too.
+  const autoRefresh = useAutoRefresh(refreshedAt, refresh);
 
   return <main className="dashboard-page" style={paletteVars as React.CSSProperties}>
-    <section className="dashboard-heading"><div><p className="eyebrow">SERVICE FLOW / LIVE OVERVIEW</p><h1>Application topology</h1><p className="dashboard-description">Follow request traffic from real users through services to the infrastructure carrying the load.</p></div><div className="dashboard-actions"><ToggleButtonGroup value={flowView ? FLOW_VIEW : "map"} onChange={(value) => { if (value === FLOW_VIEW) openFlow(null); else setParams({}); }} aria-label="View"><ToggleButtonGroup.Item value="map">Traffic map</ToggleButtonGroup.Item><ToggleButtonGroup.Item value={FLOW_VIEW}>Service flow</ToggleButtonGroup.Item></ToggleButtonGroup><TimeframeSelector value={timeframe} onChange={(value) => { if (value) { setTimeframe(value); setRefreshedAt(Date.now()); setSelectedNode(null); } }}><TimeframeSelector.Presets>{TIMEFRAME_SELECTOR_PRESETS.map((preset) => <TimeframeSelector.PresetItem key={`${preset.from}-${preset.to}`} value={preset} />)}<TimeframeSelector.PresetItem value={yesterdayPreset}>Yesterday</TimeframeSelector.PresetItem></TimeframeSelector.Presets></TimeframeSelector><RefreshControl intervalMs={autoRefreshMs} onIntervalChange={setAutoRefreshMs} onRefresh={refresh} isRefreshing={isLoading} /></div></section>
+    <section className="dashboard-heading topology-heading"><div><p className="eyebrow">SERVICE FLOW / LIVE OVERVIEW</p><h1>Application topology</h1><p className="dashboard-description">Follow request traffic from real users through services to the infrastructure carrying the load.</p></div><div className="dashboard-actions"><ToggleButtonGroup value={flowView ? FLOW_VIEW : "map"} onChange={(value) => { if (value === FLOW_VIEW) openFlow(null); else setParams({}); }} aria-label="View"><ToggleButtonGroup.Item value="map">Traffic map</ToggleButtonGroup.Item><ToggleButtonGroup.Item value={FLOW_VIEW}>Service flow</ToggleButtonGroup.Item></ToggleButtonGroup><TimeframeSelector value={timeframe} onChange={(value) => { if (value) { setTimeframe(value); setRefreshedAt(Date.now()); setSelectedNode(null); } }}><TimeframeSelector.Presets>{TIMEFRAME_SELECTOR_PRESETS.map((preset) => <TimeframeSelector.PresetItem key={`${preset.from}-${preset.to}`} value={preset} />)}<TimeframeSelector.PresetItem value={yesterdayPreset}>Yesterday</TimeframeSelector.PresetItem></TimeframeSelector.Presets></TimeframeSelector><RefreshControl intervalMs={autoRefresh.intervalMs} nextAt={autoRefresh.nextAt} refreshedAt={refreshedAt} onIntervalChange={autoRefresh.setIntervalMs} onRefresh={refresh} isRefreshing={isLoading} /></div></section>
     {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the dashboard’s queries failed. The rest of the page is still accurate.</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div><button type="button" onClick={refresh}>Retry</button></div>}
     {/* Truncation is silent on the platform side: a capped query returns its maximum and no error.
         A ranking built on a capped result can be wrong without anything on the page looking wrong,

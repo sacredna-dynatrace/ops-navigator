@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { SegmentSelector, TimeframeSelector, TIMEFRAME_SELECTOR_PRESETS, useSegments } from "@dynatrace/strato-components/filters";
 import { Markdown } from "@dynatrace/strato-components/content";
@@ -15,6 +15,7 @@ import { useServiceTagOptions, useTagFilter } from "../components/SharedFilters"
 import { TagControl } from "../components/TagControl";
 import { StatusIcon } from "../components/StatusMark";
 import { buildClusterListLink, buildDiskLink, buildEntityLink, buildProblemFrontendLink, buildProblemLink, buildProcessLink, buildWorkloadLink } from "../components/TileLinks";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useBlastRadiusData, useProblemDescription, type BlastProblem, type BlastQueryKey } from "../hooks/useBlastRadiusData";
 import { paletteVars } from "../theme/colors";
 import { ANSWER_LANGUAGES, ASSIST_INTENT, DEFAULT_ANSWER_LANGUAGE, answerLanguage, explainPrompt, followUpPrompt, type AnswerLanguage } from "../assistPrompt";
@@ -248,7 +249,6 @@ export const BlastRadius = () => {
   const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
   const [category, setCategory] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [autoRefreshMs, setAutoRefreshMs] = useState<number | null>(null);
   const { tags, setTags } = useTagFilter();
   const { segments } = useSegments();
   const tagOptions = useServiceTagOptions();
@@ -264,15 +264,7 @@ export const BlastRadius = () => {
     setRefreshedAt(Date.now());
     if (isAbsolute) void refetch();
   }, [isAbsolute, refetch]);
-  // Through a ref: `refetch` is a new function every render, and a timer that restarted on every
-  // click would keep postponing the refresh while someone works the page.
-  const refreshRef = useRef(refresh);
-  useEffect(() => { refreshRef.current = refresh; }, [refresh]);
-  useEffect(() => {
-    if (autoRefreshMs === null) return;
-    const timer = setInterval(() => refreshRef.current(), autoRefreshMs);
-    return () => clearInterval(timer);
-  }, [autoRefreshMs]);
+  const autoRefresh = useAutoRefresh(refreshedAt, refresh);
 
   const categories = useMemo(() => [...new Set(problems.map((problem) => problem.category))].sort(), [problems]);
   const [status, setStatus] = useState<StatusFilter>("all");
@@ -369,7 +361,7 @@ export const BlastRadius = () => {
         <TimeframeSelector value={timeframe} onChange={(value) => { if (value) { setTimeframe(value); setRefreshedAt(Date.now()); setSelectedId(null); setTimeRange(null); } }}>
           <TimeframeSelector.Presets>{TIMEFRAME_SELECTOR_PRESETS.map((preset) => <TimeframeSelector.PresetItem key={`${preset.from}-${preset.to}`} value={preset} />)}<TimeframeSelector.PresetItem value={yesterdayPreset}>Yesterday</TimeframeSelector.PresetItem></TimeframeSelector.Presets>
         </TimeframeSelector>
-        <RefreshControl intervalMs={autoRefreshMs} onIntervalChange={setAutoRefreshMs} onRefresh={refresh} isRefreshing={isLoading} />
+        <RefreshControl intervalMs={autoRefresh.intervalMs} nextAt={autoRefresh.nextAt} refreshedAt={refreshedAt} onIntervalChange={autoRefresh.setIntervalMs} onRefresh={refresh} isRefreshing={isLoading} />
         <Button variant="emphasized" onClick={() => setSettingsOpen(true)}>자동 분석 설정</Button>
       </div>
     </section>
