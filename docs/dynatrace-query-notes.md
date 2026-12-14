@@ -1028,12 +1028,15 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   failed) keeps 67 of 467 services. The path is taken from the whole flow, so picking another
   service in the cut-down graph shows that service's whole path. The canvas stays where it was (the default is
   chosen from the whole flow): jumping from the overview to node boxes on a click was disorienting.
-- **What is red** is the user's pick, remembered per browser: failure rate (default 5%), p95
-  response time (default 1,000 ms) or an open problem. p95 comes from the same health query, in
-  microseconds; a service with no requests is never failing or slow. "Open problem" reuses the map's
+- **What is red** is the user's pick, remembered per browser: failure rate (default 5%), p50
+  (default 500 ms) or p95 (default 1,000 ms) response time, each with its own threshold, or an open
+  problem. Both percentiles come from the same health query, in microseconds; a service with no requests is never failing or slow. "Open problem" reuses the map's
   `affectedEntitiesQuery` (ACTIVE, non-duplicate, `affected_entity_ids` + hosts), so it can be empty
   for services when the open problems name hosts or processes: on tenant A over 24 h the 3 entities
   with an open problem held no service, while 47 of 592 services had a p95 of 1 s or more.
+- The number beside a service (details, hover title, node line, start list) is the one the red rule goes
+  by: p50 or p95 for response time, "open problem" for problems. With the failure share always there, a slow
+  service in red beside "5.9% failed" read as if the map still went by failures.
 - The tools are **two fixed rows**: the legend (node colours, the red rule, the line key), then every
   control (red rule, switches, per-column cap, canvas). As one wrapping row they needed about
   1,900 px and broke at an arbitrary control; folding the switches into a menu hid what was on.
@@ -1047,7 +1050,18 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   which the iframe may refuse (`useFullScreen.ts`). The document goes full screen, not the panel:
   selects open at the end of the body and would be hidden behind a full-screen panel. There the
   overview fills the measured height instead of 560 px: at 1,800 x 1,000 tenant A's 467 services all
-  fit, with names in the blocks.
+  fit, with names in the blocks. The panel also covers the page heading, so in full screen it draws
+  its own copy of the refresh control and of the query messages.
+- **A refresh keeps the last graph.** A relative timeframe makes a new query string on every refresh,
+  and `useDql` gives a new query no data until it answers, or at all when it fails. `useLastResult`
+  holds the previous result through both; a failure then says that what is drawn may be old.
+- **Names and zoom.** A deep flow has narrow blocks over an empty lower half (tenant D: 18 depths, 83 px
+  a block, one short of the 84 that carry a name), so spare height now goes to two-line blocks, named from
+  58 px on. What still does not fit is zoomed into, up to 4x (`useFlowViewport.ts`): wheel in full screen,
+  Ctrl + wheel elsewhere so the page keeps scrolling, drag to move, the percentage to go back. Block text
+  grows slower than the blocks, so zooming shows more of a name. While zoomed in the measured size is
+  frozen: a scrollbar or the details panel must not lay the flow out again. A refresh keeps the zoom;
+  another start, view or filter resets it.
 - **Quiet lines.** From 150 drawn calls on, the node views draw resting calls thin, faint and still,
   calls into a red service in red, and stream only the hovered or selected node's path. Tenant A
   draws 834 calls; streaming all of them merged into solid bands beside the shared databases.

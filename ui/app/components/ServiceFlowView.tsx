@@ -1,16 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { NumberInputV2, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Text } from "@dynatrace/strato-components/typography";
-import { ExternalLinkIcon, FormatListNumberedIcon, MaximizeIcon, MinimizeIcon, XmarkIcon } from "@dynatrace/strato-icons";
+import { ExternalLinkIcon, FormatListNumberedIcon, MaximizeIcon, MinimizeIcon, XmarkIcon, ZoomInIcon, ZoomOutIcon } from "@dynatrace/strato-icons";
 import { useSearchParams } from "react-router-dom";
 import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
-import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, isQuiet, relatedOnly, describeRate, serviceTypeLabel, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
+import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, isQuiet, relatedOnly, describeRate, formatFailed, formatMs, serviceTypeLabel, slowRule, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
 import { ServiceFlowOverview } from "./ServiceFlowOverview";
 import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
+import { RefreshControl, type RefreshControlProps } from "./RefreshControl";
+import { MAX_ZOOM, MIN_ZOOM, clampZoom, type FlowZoom } from "../hooks/useFlowViewport";
 import { useFullScreen } from "../hooks/useFullScreen";
 import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 
@@ -56,8 +58,6 @@ const readCap = (): number => {
     return 0;
   }
 };
-/** Microseconds as the details panel shows them: "2.1 ms", "1,240 ms". */
-const formatMs = (micros: number) => `${(micros / 1000).toLocaleString(undefined, { maximumFractionDigits: micros >= 100_000 ? 0 : 1 })} ms`;
 const capLabel = (value: number) => (value === 0 ? "All services" : `Top ${value}`);
 const CapControl = ({ value, onChange }: { value: number; onChange: (value: number) => void }) => (
   <Select name="flow-per-column" aria-label="Services drawn per column" value={String(value)} onChange={(next) => {
@@ -72,16 +72,17 @@ const CapControl = ({ value, onChange }: { value: number; onChange: (value: numb
         <Text as="p">{capLabel(value)}</Text>
       </Select.DisplayValue>
     </Select.Trigger>
-    <Select.Content>
+    <Select.Content width="220px">
       {CAP_OPTIONS.map((count) => <Select.Option key={count} value={String(count)}>{count === 0 ? "All services per column" : `Top ${count} per column`}</Select.Option>)}
     </Select.Content>
   </Select>
 );
 
-/** What draws a service red - failure share, p95 response time or an open problem - remembered per browser. */
+/** What draws a service red - failure share, p50 or p95 response time, or an open problem - remembered per browser. */
 const ALERT_KEY = "ops-navigator.flow.highlight";
 const ALERT_KINDS: { value: AlertRule["kind"]; label: string }[] = [
   { value: "failure", label: "Failure rate" },
+  { value: "median", label: "Response time (p50)" },
   { value: "slow", label: "Response time (p95)" },
   { value: "problem", label: "Open problem" },
 ];
@@ -90,7 +91,7 @@ const readAlert = (): AlertRule => {
     const stored = JSON.parse(window.localStorage.getItem(ALERT_KEY) ?? "null") as Partial<AlertRule> | null;
     if (!stored || !ALERT_KINDS.some((kind) => kind.value === stored.kind)) return DEFAULT_ALERT;
     const positive = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback);
-    return { kind: stored.kind as AlertRule["kind"], percent: positive(stored.percent, DEFAULT_ALERT.percent), ms: positive(stored.ms, DEFAULT_ALERT.ms) };
+    return { kind: stored.kind as AlertRule["kind"], percent: positive(stored.percent, DEFAULT_ALERT.percent), medianMs: positive(stored.medianMs, DEFAULT_ALERT.medianMs), ms: positive(stored.ms, DEFAULT_ALERT.ms) };
   } catch {
     return DEFAULT_ALERT;
   }
@@ -110,15 +111,16 @@ const AlertControl = ({ value, onChange }: { value: AlertRule; onChange: (value:
           <Text as="p">Red: {ALERT_KINDS.find((kind) => kind.value === value.kind)?.label}</Text>
         </Select.DisplayValue>
       </Select.Trigger>
-      <Select.Content>
+      {/* Its own width: by default the list is as wide as the button, and "Failure rate" cut "Response time (p50)" short. */}
+      <Select.Content width="220px">
         {ALERT_KINDS.map((kind) => <Select.Option key={kind.value} value={kind.value}>{kind.label}</Select.Option>)}
       </Select.Content>
     </Select>
-    {value.kind !== "problem" && <NumberInputV2 key={value.kind} className="flow-alert-threshold" aria-label={value.kind === "failure" ? "Failure rate threshold in percent" : "p95 response time threshold in milliseconds"}
-      value={value.kind === "failure" ? value.percent : value.ms} min={value.kind === "failure" ? 0.1 : 1} step={value.kind === "failure" ? 1 : 100}
+    {value.kind !== "problem" && <NumberInputV2 key={value.kind} className="flow-alert-threshold" aria-label={value.kind === "failure" ? "Failure rate threshold in percent" : `${slowRule(value)?.percentile ?? ""} response time threshold in milliseconds`}
+      value={slowRule(value)?.ms ?? value.percent} min={value.kind === "failure" ? 0.1 : 1} step={value.kind === "failure" ? 1 : 100}
       onChange={(next: number | null) => {
         if (next === null || !Number.isFinite(next) || next <= 0) return;
-        change(value.kind === "failure" ? { ...value, percent: next } : { ...value, ms: next });
+        change(value.kind === "failure" ? { ...value, percent: next } : value.kind === "median" ? { ...value, medianMs: next } : { ...value, ms: next });
       }}>
       <NumberInputV2.Suffix>{value.kind === "failure" ? "%" : "ms"}</NumberInputV2.Suffix>
     </NumberInputV2>}
@@ -129,8 +131,8 @@ const AlertControl = ({ value, onChange }: { value: AlertRule; onChange: (value:
  * Where the flow starts: the whole tenant, one RUM application or one service. A searchable select
  * in the graph's heading, so the graph starts near the top of the page instead of under a list.
  */
-const StartPicker = ({ apps, services, serviceCount, alerted, rates, value, label, onChange }: {
-  apps: FlowApp[]; services: FlowService[]; serviceCount: number; alerted: Set<string>; rates: Map<string, FlowRate>; value: string; label: string; onChange: (value: string) => void;
+const StartPicker = ({ apps, services, serviceCount, alerted, rule, rates, value, label, onChange }: {
+  apps: FlowApp[]; services: FlowService[]; serviceCount: number; alerted: Set<string>; rule: AlertRule; rates: Map<string, FlowRate>; value: string; label: string; onChange: (value: string) => void;
 }) => <Select name="flow-start" aria-label="Start the flow from" value={value} onChange={(next) => { if (typeof next === "string") onChange(next); }}>
   <Select.Trigger>
     <Select.DisplayValue><Text as="p">{label || "Choose where to start"}</Text></Select.DisplayValue>
@@ -147,11 +149,14 @@ const StartPicker = ({ apps, services, serviceCount, alerted, rates, value, labe
     <Select.Group>
       <Select.GroupLabel>Services ({serviceCount})</Select.GroupLabel>
       {services.map((service) => <Select.Option key={service.id} value={`service:${service.id}`} textValue={service.name}>
-        {alerted.has(service.id) && <StatusIcon problem />}{service.name} <span className="flow-start-meta">{serviceTypeLabel(service.type)} · {describeRate(rates.get(service.id))}</span>
+        {alerted.has(service.id) && <StatusIcon problem />}{service.name} <span className="flow-start-meta">{serviceTypeLabel(service.type)} · {describeRate(rates.get(service.id), rule, alerted.has(service.id))}</span>
       </Select.Option>)}
     </Select.Group>
   </Select.Content>
 </Select>;
+
+/** What one press of + or - multiplies the zoom by. */
+const ZOOM_STEP = 1.5;
 
 /**
  * The Topology page's second view: where requests go after they enter the backend. The whole
@@ -162,7 +167,8 @@ const StartPicker = ({ apps, services, serviceCount, alerted, rates, value, labe
  * slow the traffic map. It takes the page's timeframe and refresh, and ignores segments: a segment
  * would cut calls out of the graph.
  */
-export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timeframe; refreshedAt: number }) => {
+export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; refresh: RefreshControlProps }) => {
+  const { refreshedAt } = refresh;
   const [perColumn, setPerColumn] = useState(readCap);
   const [canvasChoice, setCanvasChoice] = useState<Canvas | null>(null);
   const [alertRule, setAlertRule] = useState(readAlert);
@@ -173,7 +179,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   const [focusId, setFocusId] = useState<string | null>(null);
   const { isFull, toggle: toggleFull } = useFullScreen();
   const [params, setParams] = useSearchParams();
-  const { services, apps, health, problemIds, resolved, isLoading, errors, truncated, refetch } = useServiceFlowData(timeframe, refreshedAt);
+  const { services, apps, health, problemIds, resolved, isLoading, isFetching, errors, truncated, refetch } = useServiceFlowData(timeframe, refreshedAt);
 
   const appParam = params.get("app");
   const serviceParam = params.get("service");
@@ -250,18 +256,38 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   const focusRate = focus ? rates.get(focus.id) : undefined;
   const focusLink = focus ? (focus.kind === "app" ? buildEntityLink("rum", focus.id.replace(/^app:/, ""), timeframe) : focus.unknown ? null : buildEntityLink("service", focus.id, timeframe)) : null;
 
+  // Zoom belongs to one picture: another start, view or filter is drawn whole again, a refresh is not.
+  const pictureKey = [startId, start?.kind, canvas, isFull, perColumn, hideIdle, hideNoCalls, pathOnly ? focusId : ""].join("|");
+  const [zoomed, setZoomed] = useState({ key: pictureKey, zoom: 1 });
+  const zoom = zoomed.key === pictureKey ? zoomed.zoom : 1;
+  const onZoom = useCallback((change: (current: number) => number) => setZoomed((last) => ({ key: pictureKey, zoom: change(last.key === pictureKey ? last.zoom : 1) })), [pictureKey]);
+  const view: FlowZoom = { zoom, onZoom, wheelZooms: isFull };
+
   const fullButton = <Button onClick={toggleFull} aria-pressed={isFull}><Button.Prefix>{isFull ? <MinimizeIcon /> : <MaximizeIcon />}</Button.Prefix>{isFull ? "Exit full screen" : "Full screen"}</Button>;
 
-  return <>
-    {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the service flow’s queries failed.</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div></div>}
+  // Above the panel, or inside it in full screen, where the panel covers everything else.
+  const messages = <>
+    {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the service flow’s queries failed.{services.size > 0 ? " What is drawn may be from the last data that loaded." : ""}</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div></div>}
     {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((key) => QUERY_LABELS[key]).join(", ")} hit the result limit, so the flow may be incomplete. Narrow the timeframe.</div>}
     {isLoading && <div className="query-message" role="status">Loading the service call graph…</div>}
+  </>;
+
+  return <>
+    {!isFull && messages}
     <section className={`graph-panel flow-panel${isFull ? " is-full" : ""}`}>
       <div className="flow-title">
         <h2>Service flow</h2>
-        <StartPicker apps={apps} services={serviceList} serviceCount={services.size} alerted={alerted} rates={rates} value={appParam ? `app:${appParam}` : serviceParam ? `service:${serviceParam}` : "all"} label={startName}
+        <StartPicker apps={apps} services={serviceList} serviceCount={services.size} alerted={alerted} rule={alertRule} rates={rates} value={appParam ? `app:${appParam}` : serviceParam ? `service:${serviceParam}` : "all"} label={startName}
           onChange={(value) => { if (value === "all") pick("all"); else if (value.startsWith("app:")) pick("app", value.slice(4)); else if (value.startsWith("service:")) pick("service", value.slice(8)); }} />
+        {layout && <div className="flow-zoom" role="group" aria-label="Zoom" title={isFull ? "Scroll over the graph to zoom, drag to move" : "Ctrl + scroll over the graph to zoom, drag to move"}>
+          <Button aria-label="Zoom out" disabled={zoom <= MIN_ZOOM} onClick={() => onZoom((current) => clampZoom(current / ZOOM_STEP))}><Button.Prefix><ZoomOutIcon /></Button.Prefix></Button>
+          <Button className="flow-zoom-reset" aria-label={`Zoom ${Math.round(zoom * 100)}%, reset to 100%`} disabled={zoom === 1} onClick={() => onZoom(() => 1)}>{Math.round(zoom * 100)}%</Button>
+          <Button aria-label="Zoom in" disabled={zoom >= MAX_ZOOM} onClick={() => onZoom((current) => clampZoom(current * ZOOM_STEP))}><Button.Prefix><ZoomInIcon /></Button.Prefix></Button>
+        </div>}
+        {/* The page heading's own control, covered in full screen. */}
+        {isFull && <div className="flow-refresh"><RefreshControl {...refresh} isRefreshing={refresh.isRefreshing || isFetching} /></div>}
       </div>
+      {isFull && messages}
       {layout && start !== null ? <>
         <div className="panel-heading"><div>
           <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} ${alertLabel(alertRule)}` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : !focus ? " · click a node for its details" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
@@ -306,8 +332,8 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
         <div className="flow-stage-main">
         {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
         {canvas === "overview"
-          ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} fill={isFull} />
-          : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} />}
+          ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} rule={alertRule} selectedId={focusId} onSelect={setFocusId} fill={isFull} view={view} />
+          : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} rule={alertRule} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} view={view} />}
         </div>
         {focus && <aside className="details-panel flow-details" aria-label={`${focus.name} details`}>
           <div className="panel-heading"><div><h2>{focus.name}</h2><p>{focus.kind === "app" ? "RUM application" : serviceTypeLabel(focus.type)}</p></div>
@@ -316,8 +342,8 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
             <div>
               {focus.kind === "service" && <>
                 <div className="detail-type">Requests</div>
-                <strong className="flow-detail-rate">{describeRate(focusRate)}</strong>
-                <span className="flow-detail-sub">{focusRate?.p50 !== null && focusRate?.p50 !== undefined ? `Median response ${formatMs(focusRate.p50)} · ` : ""}{focusRate?.p95 !== null && focusRate?.p95 !== undefined ? `p95 ${formatMs(focusRate.p95)} · ` : ""}{problemIds.has(focus.id) ? "open problem · " : ""}{layout?.columnLabels.get(focus.depth) ?? `Call depth ${focus.depth}`}</span>
+                <strong className="flow-detail-rate">{describeRate(focusRate, alertRule, alerted.has(focus.id))}</strong>
+                <span className="flow-detail-sub">{/* What the line above leaves out. */}{alertRule.kind !== "failure" && focusRate && focusRate.perMinute > 0 ? `${formatFailed(focusRate)} · ` : ""}{alertRule.kind !== "median" && focusRate?.p50 !== null && focusRate?.p50 !== undefined ? `p50 ${formatMs(focusRate.p50)} · ` : ""}{alertRule.kind !== "slow" && focusRate?.p95 !== null && focusRate?.p95 !== undefined ? `p95 ${formatMs(focusRate.p95)} · ` : ""}{alertRule.kind !== "problem" && problemIds.has(focus.id) ? "open problem · " : ""}{layout?.columnLabels.get(focus.depth) ?? `Call depth ${focus.depth}`}</span>
               </>}
               {focusLink && <a className="entity-link" href={focusLink} target="_blank" rel="noopener noreferrer">Open {focus.name} in Dynatrace<ExternalLinkIcon /></a>}
               {focus.kind === "service" && focus.id !== startId && !focus.unknown && <div className="flow-restart"><Button size="condensed" onClick={() => pick("service", focus.id)}>Start the flow here</Button></div>}

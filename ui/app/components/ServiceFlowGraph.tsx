@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
+import { useFlowViewport, type FlowZoom } from "../hooks/useFlowViewport";
 import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
 import { ACTIVE, STATUS, TIER, VIRTUAL } from "../theme/colors";
 
@@ -62,18 +63,29 @@ export type FlowStart = { kind: "all"; apps: FlowApp[] } | { kind: "app"; app: F
  */
 export const MAX_DEPTH = 30;
 /**
- * What draws a service red: a failure share, a slow p95, or an open Davis problem - the user picks.
- * The default, 5% failed, matches the map's error highlight. Both thresholds are kept so switching
- * back restores the one the user set.
+ * What draws a service red: a failure share, a slow p50 or p95, or an open Davis problem - the user
+ * picks. The default, 5% failed, matches the map's error highlight. Every threshold is kept, so
+ * switching back restores the one the user set; p50 has its own, as it sits far below p95.
  */
-export type AlertRule = { kind: "failure" | "slow" | "problem"; percent: number; ms: number };
-export const DEFAULT_ALERT: AlertRule = { kind: "failure", percent: 5, ms: 1000 };
+export type AlertRule = { kind: "failure" | "median" | "slow" | "problem"; percent: number; /** For p50. */ medianMs: number; /** For p95. */ ms: number };
+export const DEFAULT_ALERT: AlertRule = { kind: "failure", percent: 5, medianMs: 500, ms: 1000 };
+/** The response time rules: which percentile each goes by, and its threshold. Null for the others. */
+export const slowRule = (rule: AlertRule) => rule.kind === "median" ? { percentile: "p50" as const, ms: rule.medianMs } : rule.kind === "slow" ? { percentile: "p95" as const, ms: rule.ms } : null;
 /** As the legend and the summary line say it: "failing (≥5% failed)". */
-export const alertLabel = (rule: AlertRule) => rule.kind === "failure" ? `failing (≥${rule.percent}% failed)`
-  : rule.kind === "slow" ? `slow (p95 ≥ ${rule.ms.toLocaleString()} ms)` : "with an open problem";
+export const alertLabel = (rule: AlertRule) => {
+  const slow = slowRule(rule);
+  if (slow) return `slow (${slow.percentile} ≥ ${slow.ms.toLocaleString()} ms)`;
+  return rule.kind === "failure" ? `failing (≥${rule.percent}% failed)` : "with an open problem";
+};
 /** A service with no requests in the timeframe is never failing or slow; a problem counts regardless. */
-export const isAlerted = (rule: AlertRule, rate: FlowRate | undefined, hasProblem: boolean) => rule.kind === "problem" ? hasProblem
-  : Boolean(rate && rate.perMinute > 0 && (rule.kind === "failure" ? rate.failureRate >= rule.percent : rate.p95 !== null && rate.p95 / 1000 >= rule.ms));
+export const isAlerted = (rule: AlertRule, rate: FlowRate | undefined, hasProblem: boolean) => {
+  if (rule.kind === "problem") return hasProblem;
+  if (!rate || rate.perMinute <= 0) return false;
+  const slow = slowRule(rule);
+  if (!slow) return rate.failureRate >= rule.percent;
+  const micros = rate[slow.percentile];
+  return micros !== null && micros / 1000 >= slow.ms;
+};
 
 /** One trip of a particle along a highlighted call, in seconds. */
 const PARTICLE_SECONDS = 1.8;
@@ -291,9 +303,35 @@ const TYPE_LABELS: Record<string, string> = {
 export const serviceTypeLabel = (type: string) => TYPE_LABELS[type] ?? (type ? type.toLowerCase().replace(/_/g, " ") : "Service");
 
 const formatRate = (perMinute: number) => perMinute >= 100 ? `${Math.round(perMinute).toLocaleString()}/min` : perMinute >= 1 ? `${perMinute.toFixed(1)}/min` : perMinute > 0 ? `${perMinute.toFixed(2)}/min` : "no requests";
-/** The node's second line has room for about 30 characters, so it names a failure share only when it matters. */
-const compactRate = (rate: FlowRate | undefined) => (rate ? `${formatRate(rate.perMinute)}${rate.perMinute > 0 && rate.failureRate >= 1 ? ` · ${rate.failureRate.toFixed(0)}% err` : ""}` : "no data");
-export const describeRate = (rate: FlowRate | undefined) => (rate ? `${formatRate(rate.perMinute)}${rate.perMinute > 0 ? ` · ${rate.failureRate.toFixed(rate.failureRate >= 10 ? 0 : 1)}% failed` : ""}` : "no request data");
+/** A response time metric, microseconds, as milliseconds. */
+export const formatMs = (micros: number) => `${(micros / 1000).toLocaleString(undefined, { maximumFractionDigits: micros >= 100_000 ? 0 : 1 })} ms`;
+export const formatFailed = (rate: FlowRate) => `${rate.failureRate.toFixed(rate.failureRate >= 10 ? 0 : 1)}% failed`;
+/**
+ * A service's traffic and the number the red rule goes by. A slow service drawn red beside its
+ * failure share read as if the share were what made it red. `alerted` matters for the problem rule
+ * only, which has no number.
+ */
+export const describeRate = (rate: FlowRate | undefined, rule: AlertRule, alerted: boolean) => {
+  const problem = rule.kind === "problem" && alerted ? " · open problem" : "";
+  if (!rate) return `no request data${problem}`;
+  if (rule.kind === "problem" || rate.perMinute <= 0) return formatRate(rate.perMinute) + problem;
+  const slow = slowRule(rule);
+  if (slow) {
+    const micros = rate[slow.percentile];
+    return formatRate(rate.perMinute) + (micros === null ? "" : ` · ${slow.percentile} ${formatMs(micros)}`);
+  }
+  return `${formatRate(rate.perMinute)} · ${formatFailed(rate)}`;
+};
+/**
+ * The same for a node's second line, which has room for about 30 characters. What the red rule goes
+ * by must not be cut, so the type gives way to it; a failure share shows only when it matters.
+ */
+const nodeLine = (type: string, rate: FlowRate | undefined, rule: AlertRule, alerted: boolean) => {
+  const label = serviceTypeLabel(type);
+  if (rule.kind !== "failure") return `${rate ? describeRate(rate, rule, alerted) : alerted ? "open problem" : "no data"} · ${label}`;
+  if (!rate) return `${label} · no data`;
+  return `${label} · ${formatRate(rate.perMinute)}${rate.perMinute > 0 && rate.failureRate >= 1 ? ` · ${rate.failureRate.toFixed(0)}% err` : ""}`;
+};
 
 const COLUMN_WIDTH = 236;
 const NODE_WIDTH = 196;
@@ -342,10 +380,13 @@ type ServiceFlowGraphProps = {
   rates: Map<string, FlowRate>;
   /** Services drawn red, by the highlight rule the user picked. */
   alerted: Set<string>;
+  /** That rule: the number shown beside a service is the one it goes by. */
+  rule: AlertRule;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   /** Shrink the canvas to the panel's width so the whole flow is in view, down to MIN_SCALE. */
   fit: boolean;
+  view: FlowZoom;
 };
 
 /**
@@ -361,17 +402,10 @@ const MAX_NODE_GROWTH = 104;
 /** About how wide one character of a node's name is, for cutting names to the node. */
 const CHAR_WIDTH = 6.6;
 
-export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect, fit }: ServiceFlowGraphProps) => {
-  const frame = useRef<HTMLDivElement>(null);
-  const [available, setAvailable] = useState(0);
+export const ServiceFlowGraph = ({ layout, rates, alerted, rule, selectedId, onSelect, fit, view }: ServiceFlowGraphProps) => {
+  const { size, frameRef, frameProps } = useFlowViewport(view);
+  const available = size.width;
   const [hoverId, setHoverId] = useState<string | null>(null);
-  useEffect(() => {
-    const element = frame.current;
-    if (!element) return undefined;
-    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   const columns = Math.max(...layout.nodes.map((node) => node.depth)) + 1;
   const firstColumn = Math.min(...layout.nodes.map((node) => node.depth));
   const rows = Math.max(1, ...layout.nodes.map((node) => node.row + 1));
@@ -406,10 +440,10 @@ export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect,
     return counts;
   }, [layout.edges]);
   const columnRows = (depth: number) => layout.nodes.filter((node) => node.depth === depth).length;
-  const scale = fit && available > 0 && !spread ? Math.min(1, Math.max(MIN_SCALE, available / width)) : 1;
+  const scale = (fit && available > 0 && !spread ? Math.min(1, Math.max(MIN_SCALE, available / width)) : 1) * view.zoom;
 
   return (
-    <div className="flow-scroll" ref={frame}>
+    <div {...frameProps} ref={frameRef}>
       <svg className="flow-canvas" width={Math.round(width * scale)} height={Math.round(height * scale)} viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Service call flow" onClick={() => onSelect(null)}>
         <defs>
           <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8" /></marker>
@@ -471,10 +505,10 @@ export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect,
             <rect className="flow-box" width={nodeWidth} height={NODE_HEIGHT} rx={6} stroke={selected ? ACTIVE : failing ? STATUS.problem : undefined} />
             <rect width={4} height={NODE_HEIGHT - 8} x={4} y={4} rx={2} fill={failing ? STATUS.problem : accent(node)} />
             <text className="flow-name" x={14} y={19}>{truncate(node.name, (backOut.get(node.id) ?? 0) > 0 || node.hiddenCalls > 0 ? nameChars - 4 : nameChars)}</text>
-            <text className="flow-meta" x={14} y={35}>{truncate(node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${compactRate(rate)}`, node.hiddenCalls > 0 ? metaChars - 4 : metaChars)}</text>
+            <text className="flow-meta" x={14} y={35}>{truncate(node.kind === "app" ? "RUM application" : nodeLine(node.type, rate, rule, failing), node.hiddenCalls > 0 ? metaChars - 4 : metaChars)}</text>
             {node.hiddenCalls > 0 && <text className="flow-more" x={nodeWidth - 6} y={35}>+{node.hiddenCalls}</text>}
             {(backOut.get(node.id) ?? 0) > 0 && <text className="flow-more" x={nodeWidth - 6} y={19}>↺{backOut.get(node.id)}</text>}
-            <title>{`${node.name}\n${node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${describeRate(rate)}`}${node.hiddenCalls > 0 ? `\nCalls ${node.hiddenCalls} more service${node.hiddenCalls === 1 ? "" : "s"} not drawn` : ""}${(backOut.get(node.id) ?? 0) > 0 ? `\nCalls back to ${backOut.get(node.id)} service${backOut.get(node.id) === 1 ? "" : "s"} drawn earlier - select it to see them` : ""}${node.unknown ? "\nNot in the classic service model (OTLP-only?): its callees are unknown" : ""}`}</title>
+            <title>{`${node.name}\n${node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${describeRate(rate, rule, failing)}`}${node.hiddenCalls > 0 ? `\nCalls ${node.hiddenCalls} more service${node.hiddenCalls === 1 ? "" : "s"} not drawn` : ""}${(backOut.get(node.id) ?? 0) > 0 ? `\nCalls back to ${backOut.get(node.id)} service${backOut.get(node.id) === 1 ? "" : "s"} drawn earlier - select it to see them` : ""}${node.unknown ? "\nNot in the classic service model (OTLP-only?): its callees are unknown" : ""}`}</title>
           </g>;
         })}
       </svg>

@@ -40,7 +40,7 @@ const Countdown = ({ until }: { until: number }) => {
   return <span className="refresh-countdown" aria-hidden="true">{formatCountdown(seconds)}</span>;
 };
 
-type RefreshControlProps = {
+export type RefreshControlProps = {
   intervalMs: number | null;
   /** When the next automatic refresh is due, epoch ms; null when it is off. */
   nextAt: number | null;

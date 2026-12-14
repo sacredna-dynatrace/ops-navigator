@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { useDql } from "@dynatrace-sdk/react-hooks";
 import { affectedEntitiesQuery, resolveTimeframe, serviceHealthQuery, type ResolvedTimeframe } from "./useTopologyData";
@@ -54,6 +54,17 @@ const numberOf = (record: DqlRecord, field: string): number | null => {
 };
 
 /**
+ * The last result a query gave, held while the next one loads and when it fails. A relative
+ * timeframe makes a new query on every refresh, and a new query starts without data: the whole
+ * graph would blank out each time.
+ */
+const useLastResult = <T>(data: T | undefined): T | undefined => {
+  const [last, setLast] = useState(data);
+  if (data !== undefined && data !== last) setLast(data);
+  return data ?? last;
+};
+
+/**
  * The call graph is the whole picture, so segments do not narrow it: a segment would cut services
  * out of the middle of a flow and draw a chain that is not there.
  */
@@ -71,14 +82,19 @@ export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) =>
   const health = useDql({ query: queries.health, ...QUERY_LIMITS, filterSegments: [] });
   const problems = useDql({ query: queries.problems, ...QUERY_LIMITS, filterSegments: [] });
 
-  const serviceMap = useMemo(() => new Map<string, FlowService>(records(services.data).flatMap((record) => {
+  const servicesData = useLastResult(services.data);
+  const frontendsData = useLastResult(frontends.data);
+  const healthData = useLastResult(health.data);
+  const problemsData = useLastResult(problems.data);
+
+  const serviceMap = useMemo(() => new Map<string, FlowService>(records(servicesData).flatMap((record) => {
     const id = text(record, "id");
     return id ? [[id, { id, name: text(record, "name") || id, type: text(record, "service_type"), calls: strings(record, "calls") }] as const] : [];
-  })), [services.data]);
+  })), [servicesData]);
 
   const apps = useMemo<FlowApp[]>(() => {
     const byId = new Map<string, FlowApp>();
-    for (const record of records(frontends.data)) {
+    for (const record of records(frontendsData)) {
       const id = text(record, "app");
       const serviceId = text(record, "svc");
       if (!id || !serviceId) continue;
@@ -87,15 +103,15 @@ export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) =>
       byId.set(id, app);
     }
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [frontends.data]);
+  }, [frontendsData]);
 
-  const healthMap = useMemo(() => new Map<string, FlowHealth>(records(health.data).flatMap((record) => {
+  const healthMap = useMemo(() => new Map<string, FlowHealth>(records(healthData).flatMap((record) => {
     const id = text(record, "entity_id");
     return id ? [[id, { requests: numberOf(record, "requests") ?? 0, failureRate: numberOf(record, "failure_rate") ?? 0, p50: numberOf(record, "p50"), p95: numberOf(record, "p95") }] as const] : [];
-  })), [health.data]);
-  const problemIds = useMemo(() => new Set(records(problems.data).map((record) => text(record, "entity_id")).filter(Boolean)), [problems.data]);
+  })), [healthData]);
+  const problemIds = useMemo(() => new Set(records(problemsData).map((record) => text(record, "entity_id")).filter(Boolean)), [problemsData]);
 
-  const counts: Record<FlowQueryKey, number> = { services: records(services.data).length, frontends: records(frontends.data).length, health: records(health.data).length, problems: records(problems.data).length };
+  const counts: Record<FlowQueryKey, number> = { services: records(servicesData).length, frontends: records(frontendsData).length, health: records(healthData).length, problems: records(problemsData).length };
   return {
     queries,
     resolved,
@@ -103,7 +119,9 @@ export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) =>
     apps,
     health: healthMap,
     problemIds,
-    isLoading: services.isLoading || frontends.isLoading,
+    /** Nothing to draw yet. A refresh keeps the last graph, and shows as `isFetching` only. */
+    isLoading: (services.isLoading && !servicesData) || (frontends.isLoading && !frontendsData),
+    isFetching: services.isFetching || frontends.isFetching || health.isFetching || problems.isFetching,
     // Per query: one failure does not blank the others.
     errors: ([["Service call graph", services.error], ["RUM-to-service", frontends.error], ["Service health", health.error], ["Open problems", problems.error]] as const)
       .flatMap(([label, error]) => (error ? [{ label, message: error.message }] : [])),
