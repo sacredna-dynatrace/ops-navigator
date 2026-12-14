@@ -450,6 +450,11 @@
 .infra-heading { fill: var(--dashboard-ink); font-weight: 600; }
 .infra-count { fill: var(--dashboard-muted); font-weight: 400; }
 .infra-count.is-red { fill: var(--status-problem); font-weight: 600; }
+/* Two pickers beside the title here, so neither takes the width the start picker needs. */
+.infra-title > h2 + * { min-width: 0; max-width: none; }
+.infra-container-use { display: block; color: var(--dashboard-muted); font-size: 11px; }
+.infra-container-use a { color: #0369a1; }
+.infra-container-use svg { width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; }
 .infra-track { fill: #fff; opacity: .3; }
 .infra-fill { fill: #fff; opacity: .95; }
 .infra-value { font-weight: 500; font-variant-numeric: tabular-nums; }

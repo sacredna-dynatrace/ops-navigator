@@ -19,6 +19,9 @@ export const TIER = { rum: "#8b5cf6", service: "#0ea5a4", paas: "#2563eb", infra
  */
 export const PROCESS_GROUP = "#6d28d9";
 
+/** A container task that stands for a server, as on AWS Fargate. */
+export const CONTAINER_TASK = "#0f766e";
+
 /** Health. Never shown by colour alone - see `StatusMark`. */
 export const STATUS = { ok: "#16a36d", problem: "#c9143c" } as const;
 

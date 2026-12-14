@@ -1082,9 +1082,45 @@ and diw85600.
   Kubernetes metrics: container usage against the node's allocatable, no disk and no processes. Where both
   exist the two agree within a few points. The node name is shown, because the hosts of one EKS node
   group all carried the same name.
+- **Fargate has no servers to show.** Tenant B runs on AWS ECS Fargate: 375 services, but no `HOST` node, no
+  `dt.host.*` metric and no `PROCESS runs_on HOST` edge, so every layer came up empty. The classic model has
+  a host per task (`paasVendorType`), and `dt.process.*` metrics exist. Those tasks are drawn as servers, in a
+  box per ECS cluster. A process finds its host through `belongs_to[dt.entity.host]` of its classic instance
+  where there is no edge; on tenant A both ways agree for 3,735 of 3,735 processes.
+- **Memory of a task is against its own limit** (`paasMemoryLimit`, MiB). `dt.process.memory.usage` divides by the
+  machine behind it and read 71% for a task at 84% of the limit that stops it.
+- **Old tasks stay in the timeframe, and host ids are reused.** 193 tasks in 13 hours, 75 of them running. A new
+  task that gets the address of an old one gets its host id too: 12 ids had two families in that time, so
+  read from the host, a task came out under another family's name. Tasks are read from the processes still
+  running, where no id had two.
+- **Running means seen in the last hour.** Smartscape is up to 30 minutes behind on live processes: of 1,408
+  processes of tenant A with a metric in the last 10 minutes, the limit drops none. It does drop the
+  night's batch jobs, which a full day otherwise lists as if they were up.
 - **Node usage is summed per bucket, then averaged.** `sum(…, scalar: true)` counts every container that
   ever ran in full: over 24 h one node with replaced pods came out at 5.6 times its CPU.
 - **Grouping.** Tenant A has no host groups at all, but AWS tags on 216 of 221 hosts. A tag is offered when
   it covers a tenth of the servers and has few enough values to group them; names, ARNs and IPs are not.
+- **One layer at a time: servers, Kubernetes workloads, processes** (`&show=kubernetes`, `&show=processes`;
+  `InfraServers.tsx`, `InfraWorkloads.tsx`, `InfraProcesses.tsx`). Together they would be thousands of blocks (tenant A: 212 servers, 474 pods, 3,741
+  processes). The layers hand over a selection instead: a selected server narrows the others to its own,
+  a workload or a process group lists its servers.
+- **Processes are process groups outside Kubernetes.** Not "not containerized": tenant A runs 36 processes in
+  Docker or Podman on plain hosts, a RabbitMQ among them. `isNull(process.metadata[KUBERNETES_NAMESPACE])`
+  keeps those. With the operating system and agents hidden - by name, and by running under one name on 40%
+  of the servers - tenant A's 358 running groups are 322.
+- **`dt.process.cpu.usage` is a share of the whole server**, not of one core as the knowledge base has it: the
+  processes of a 4-core host at 57% added up to 46%. Hosts in Discovery mode (101 of tenant A's 212) list
+  their processes but report no CPU or memory for them, so 192 of the 322 groups have no usage.
+- **Technologies include client libraries.** A Java service with a Redis client carries `REDIS`, so a group is
+  filed by its runtime or server first (`processTechnology.ts`).
+- **Use against the limit is per container.** Dividing a workload's sums put 36 of tenant A's 152 workloads,
+  29 of tenant E's 124 and 49 of diw85600's 105 above 100% of their memory limit. A container without a limit
+  reports none, and what remained was the init container's (a series without a container name). Per
+  container no workload is above 100% on any of the three.
+- **Pod counts need `rollup: avg`.** `sum(dt.kubernetes.pods)` also adds up the samples inside a bucket:
+  with `interval: 5m` a workload of 2 pods read 10, and the last, unfinished bucket read 2. With it the
+  counts equal the pods in Smartscape for all but two workloads that had more running than desired.
+- **Desired and running do not arrive together.** Compared at the last value, 15 workloads of tenant A were
+  short of pods and none a minute later, so a pod counts as missing after three 5-minute buckets.
 - What runs on a server is read when it is clicked: workloads through `K8S_POD runs_on K8S_NODE`, services
   from both entity models, processes outside containers through `PROCESS runs_on HOST`.
