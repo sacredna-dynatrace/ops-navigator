@@ -1043,3 +1043,11 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   details open in a column beside the graph, only while something is selected. Floating over the
   graph hid a deep flow's last column - often the selected node itself - so the panel takes its own
   340 px and Overview / Fit to width re-fit into the rest (below 1,100 px it drops under the graph).
+- **Full screen** covers the app frame with CSS and also asks for the browser's own full screen,
+  which the iframe may refuse (`useFullScreen.ts`). The document goes full screen, not the panel:
+  selects open at the end of the body and would be hidden behind a full-screen panel. There the
+  overview fills the measured height instead of 560 px: at 1,800 x 1,000 tenant A's 467 services all
+  fit, with names in the blocks.
+- **Quiet lines.** From 150 drawn calls on, the node views draw resting calls thin, faint and still,
+  calls into a red service in red, and stream only the hovered or selected node's path. Tenant A
+  draws 834 calls; streaming all of them merged into solid bands beside the shared databases.

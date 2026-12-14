@@ -327,6 +327,16 @@ export const pathThrough = (id: string, edges: FlowEdge[]) => {
   return new Set([...down, ...up]);
 };
 
+/**
+ * From this many calls on, the resting lines are drawn thin, faint and still, and only the hovered
+ * or selected node's path streams. With every call streaming, a few hundred lines running into the
+ * same databases read as one solid band.
+ */
+const QUIET_FROM = 150;
+export const isQuiet = (layout: ServiceFlowLayout) => layout.edges.filter((edge) => !edge.back).length >= QUIET_FROM;
+/** Past this many lit calls the particles are left out: the dashes already show the direction. */
+const MAX_PARTICLE_EDGES = 80;
+
 type ServiceFlowGraphProps = {
   layout: ServiceFlowLayout;
   rates: Map<string, FlowRate>;
@@ -354,6 +364,7 @@ const CHAR_WIDTH = 6.6;
 export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect, fit }: ServiceFlowGraphProps) => {
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
+  const [hoverId, setHoverId] = useState<string | null>(null);
   useEffect(() => {
     const element = frame.current;
     if (!element) return undefined;
@@ -378,8 +389,17 @@ export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect,
   const metaChars = 33 + Math.floor((nodeWidth - NODE_WIDTH) / (CHAR_WIDTH - 1));
   const height = HEADER + rows * ROW_HEIGHT + 24 + (backEdges > 0 ? 40 : 0);
   const position = useMemo(() => new Map(layout.nodes.map((node) => [node.id, { x: PAD + (node.depth - firstColumn) * columnStep, y: HEADER + node.row * ROW_HEIGHT }])), [columnStep, firstColumn, layout.nodes]);
-  const lit = useMemo(() => (selectedId && position.has(selectedId) ? pathThrough(selectedId, layout.edges.filter((edge) => !edge.back)) : null), [layout.edges, position, selectedId]);
-  const drawnEdges = layout.edges.filter((edge) => !edge.back || edge.source === selectedId || edge.target === selectedId);
+  const quiet = useMemo(() => isQuiet(layout), [layout]);
+  /** Whose path is lit. Hovering counts only among quiet lines, where a path cannot be told apart otherwise. */
+  const focusId = quiet && hoverId && position.has(hoverId) ? hoverId : selectedId;
+  const lit = useMemo(() => (focusId && position.has(focusId) ? pathThrough(focusId, layout.edges.filter((edge) => !edge.back)) : null), [focusId, layout.edges, position]);
+  const drawnEdges = useMemo(() => {
+    const isLit = (edge: FlowEdge) => lit !== null && lit.has(edge.source) && lit.has(edge.target);
+    const edges = layout.edges.filter((edge) => (edge.back ? edge.source === focusId || edge.target === focusId : !quiet || lit === null || isLit(edge)));
+    // Among faint lines the calls into a red service go last, so nothing is drawn over them.
+    return quiet ? [...edges].sort((a, b) => Number(alerted.has(a.target)) - Number(alerted.has(b.target))) : edges;
+  }, [alerted, focusId, layout.edges, lit, quiet]);
+  const particles = !quiet || drawnEdges.length <= MAX_PARTICLE_EDGES;
   const backOut = useMemo(() => {
     const counts = new Map<string, number>();
     for (const edge of layout.edges) if (edge.back) counts.set(edge.source, (counts.get(edge.source) ?? 0) + 1);
@@ -427,11 +447,12 @@ export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect,
             path = `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2 - 2} ${y2}`;
           }
           const failing = alerted.has(edge.target);
+          if (quiet && !active) return <g key={`${edge.source}>${edge.target}`} className={`flow-edge is-quiet${failing ? " is-failing" : ""}`}><path d={path} /></g>;
           const flowSeconds = streamSeconds(rates.get(edge.target));
           return <g key={`${edge.source}>${edge.target}`} className={`flow-edge${edge.back ? " is-back" : ""}${active ? " is-active" : ""}${dimmed ? " is-dimmed" : ""}${failing ? " is-failing" : ""}`}>
             <path d={path} markerEnd={`url(#${active ? "flow-arrow-active" : "flow-arrow"})`} />
             {!edge.back && flowSeconds !== null && <path className="flow-stream" d={path} style={{ animationDuration: `${flowSeconds}s` }} />}
-            {!edge.back && active && flowSeconds !== null && [0, 1].map((index) => <circle key={index} className="flow-particle" r={3.2}>
+            {particles && !edge.back && active && flowSeconds !== null && [0, 1].map((index) => <circle key={index} className="flow-particle" r={3.2}>
               <animateMotion dur={`${PARTICLE_SECONDS}s`} begin={`${index * (PARTICLE_SECONDS / 2)}s`} repeatCount="indefinite" path={path} />
             </circle>)}
           </g>;
@@ -445,7 +466,8 @@ export const ServiceFlowGraph = ({ layout, rates, alerted, selectedId, onSelect,
           const dimmed = lit !== null && !lit.has(node.id);
           const select = (event: React.SyntheticEvent) => { event.stopPropagation(); onSelect(selected ? null : node.id); };
           return <g key={node.id} className={`flow-node${selected ? " is-selected" : ""}${dimmed ? " is-dimmed" : ""}${failing ? " is-failing" : ""}${node.unknown ? " is-unknown" : ""}`} transform={`translate(${at.x} ${at.y})`}
-            role="button" tabIndex={0} aria-pressed={selected} onClick={select} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") select(event); }}>
+            role="button" tabIndex={0} aria-pressed={selected} onClick={select} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") select(event); }}
+            onMouseEnter={() => setHoverId(node.id)} onMouseLeave={() => setHoverId((current) => (current === node.id ? null : current))}>
             <rect className="flow-box" width={nodeWidth} height={NODE_HEIGHT} rx={6} stroke={selected ? ACTIVE : failing ? STATUS.problem : undefined} />
             <rect width={4} height={NODE_HEIGHT - 8} x={4} y={4} rx={2} fill={failing ? STATUS.problem : accent(node)} />
             <text className="flow-name" x={14} y={19}>{truncate(node.name, (backOut.get(node.id) ?? 0) > 0 || node.hiddenCalls > 0 ? nameChars - 4 : nameChars)}</text>

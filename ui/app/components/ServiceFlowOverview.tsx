@@ -55,22 +55,24 @@ const groupsOf = (layout: ServiceFlowLayout): Group[] => {
 
 /** Height the blocks may fill before the canvas scrolls: about a screen, under the panels above it. */
 const TARGET_HEIGHT = 560;
+/** On a very short screen the canvas scrolls rather than flatten into slivers. */
+const MIN_FILL_HEIGHT = 240;
 const LABELLED_STEP = 18 + GAP_Y;
 const PLAIN_STEP = 10 + GAP_Y;
 
 /**
- * As many rows as fit TARGET_HEIGHT - more rows means fewer sub-columns, so wider blocks - and named
+ * As many rows as fit the target height - more rows means fewer sub-columns, so wider blocks - and named
  * blocks when that makes them wide enough. Tenant A (467 services) gets plain blocks about 56px wide;
  * a tenant with a third as many gets named ones. Only when even that leaves blocks under MIN_CELL do
  * the rows grow past the target, and the canvas scrolls.
  */
-const fitRows = (groups: Group[], width: number) => {
+const fitRows = (groups: Group[], width: number, targetHeight: number) => {
   const room = width - PAD * 2 - (groups.length - 1) * GROUP_GAP;
   const tallest = Math.max(1, ...groups.map((group) => group.nodes.length));
   const cellFor = (rows: number) => room / groups.reduce((sum, group) => sum + Math.ceil(group.nodes.length / rows), 0);
-  const labelledRows = Math.min(tallest, Math.max(1, Math.floor(TARGET_HEIGHT / LABELLED_STEP)));
+  const labelledRows = Math.min(tallest, Math.max(1, Math.floor(targetHeight / LABELLED_STEP)));
   if (cellFor(labelledRows) >= LABEL_CELL) return { rows: labelledRows, cell: Math.min(MAX_CELL, cellFor(labelledRows)), labelled: true };
-  let rows = Math.min(tallest, Math.max(1, Math.floor(TARGET_HEIGHT / PLAIN_STEP)));
+  let rows = Math.min(tallest, Math.max(1, Math.floor(targetHeight / PLAIN_STEP)));
   while (rows < tallest && cellFor(rows) < MIN_CELL) rows += 1;
   return { rows, cell: Math.max(MIN_CELL, Math.min(MAX_CELL, cellFor(rows))), labelled: false };
 };
@@ -82,22 +84,28 @@ type ServiceFlowOverviewProps = {
   alerted: Set<string>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Full screen: fill the height the canvas has instead of TARGET_HEIGHT. */
+  fill: boolean;
 };
 
-export const ServiceFlowOverview = ({ layout, rates, alerted, selectedId, onSelect }: ServiceFlowOverviewProps) => {
+export const ServiceFlowOverview = ({ layout, rates, alerted, selectedId, onSelect, fill }: ServiceFlowOverviewProps) => {
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
+  const [availableHeight, setAvailableHeight] = useState(0);
   const [hoverId, setHoverId] = useState<string | null>(null);
   useEffect(() => {
     const element = frame.current;
     if (!element) return undefined;
-    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => { setAvailable(entry.contentRect.width); setAvailableHeight(entry.contentRect.height); });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
   const groups = useMemo(() => groupsOf(layout), [layout]);
-  const { rows, cell, labelled } = useMemo(() => fitRows(groups, Math.max(available - 2, 320)), [available, groups]);
+  // Only full screen goes by the measured height: there the panel sets it. Elsewhere the canvas sets
+  // the panel's height, and following it would feed back on itself.
+  const targetHeight = fill ? Math.max(MIN_FILL_HEIGHT, availableHeight - HEADER - PAD) : TARGET_HEIGHT;
+  const { rows, cell, labelled } = useMemo(() => fitRows(groups, Math.max(available - 2, 320), targetHeight), [available, groups, targetHeight]);
   const rowStep = labelled ? LABELLED_STEP : PLAIN_STEP;
   const blockHeight = rowStep - GAP_Y;
 

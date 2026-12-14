@@ -3,14 +3,15 @@ import type { Timeframe } from "@dynatrace/strato-components/core";
 import { NumberInputV2, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Text } from "@dynatrace/strato-components/typography";
-import { ExternalLinkIcon, FormatListNumberedIcon, XmarkIcon } from "@dynatrace/strato-icons";
+import { ExternalLinkIcon, FormatListNumberedIcon, MaximizeIcon, MinimizeIcon, XmarkIcon } from "@dynatrace/strato-icons";
 import { useSearchParams } from "react-router-dom";
 import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
-import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, relatedOnly, describeRate, serviceTypeLabel, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
+import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, isQuiet, relatedOnly, describeRate, serviceTypeLabel, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
 import { ServiceFlowOverview } from "./ServiceFlowOverview";
 import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
+import { useFullScreen } from "../hooks/useFullScreen";
 import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 
 /** The URL value that opens the Topology page on this view, as in /topology?view=flow. */
@@ -134,7 +135,8 @@ const StartPicker = ({ apps, services, serviceCount, alerted, rates, value, labe
   <Select.Trigger>
     <Select.DisplayValue><Text as="p">{label || "Choose where to start"}</Text></Select.DisplayValue>
   </Select.Trigger>
-  <Select.Content>
+  {/* Not as narrow as the trigger: "All services" left 120px, which cut every service name. */}
+  <Select.Content width="420px">
     <Select.EmptyState>No application or service matches.</Select.EmptyState>
     <Select.Filter />
     <Select.Option value="all" textValue="All services">All services <span className="flow-start-meta">{apps.length} RUM app{apps.length === 1 ? "" : "s"} · {serviceCount} services</span></Select.Option>
@@ -169,6 +171,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   /** With a node selected, draw only its flow - what it calls and what calls it, all the way - and drop the rest. */
   const [pathOnly, setPathOnly] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const { isFull, toggle: toggleFull } = useFullScreen();
   const [params, setParams] = useSearchParams();
   const { services, apps, health, problemIds, resolved, isLoading, errors, truncated, refetch } = useServiceFlowData(timeframe, refreshedAt);
 
@@ -237,8 +240,8 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   const shownServices = shown ? shown.nodes.filter((node) => node.kind === "service").length : 0;
   // From the whole flow, not the selected path: switching to the path keeps the canvas the user was on.
   const canvas: Canvas = canvasChoice ?? (drawnServices.length > OVERVIEW_FROM ? "overview" : "fit");
+  const quiet = useMemo(() => Boolean(shown && isQuiet(shown)), [shown]);
   const connectedDepths = layout ? [...layout.columnLabels.values()].filter((label) => label.startsWith("Call depth")).length + 1 : 0;
-
 
   const startName = start === null ? "" : start.kind === "all" ? "All services" : start.kind === "app" ? start.app.name : services.get(start.id)?.name ?? start.id;
   const focus = layout?.nodes.find((node) => node.id === focusId) ?? null;
@@ -247,11 +250,13 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
   const focusRate = focus ? rates.get(focus.id) : undefined;
   const focusLink = focus ? (focus.kind === "app" ? buildEntityLink("rum", focus.id.replace(/^app:/, ""), timeframe) : focus.unknown ? null : buildEntityLink("service", focus.id, timeframe)) : null;
 
+  const fullButton = <Button onClick={toggleFull} aria-pressed={isFull}><Button.Prefix>{isFull ? <MinimizeIcon /> : <MaximizeIcon />}</Button.Prefix>{isFull ? "Exit full screen" : "Full screen"}</Button>;
+
   return <>
     {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the service flow’s queries failed.</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div></div>}
     {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((key) => QUERY_LABELS[key]).join(", ")} hit the result limit, so the flow may be incomplete. Narrow the timeframe.</div>}
     {isLoading && <div className="query-message" role="status">Loading the service call graph…</div>}
-    <section className="graph-panel flow-panel">
+    <section className={`graph-panel flow-panel${isFull ? " is-full" : ""}`}>
       <div className="flow-title">
         <h2>Service flow</h2>
         <StartPicker apps={apps} services={serviceList} serviceCount={services.size} alerted={alerted} rates={rates} value={appParam ? `app:${appParam}` : serviceParam ? `service:${serviceParam}` : "all"} label={startName}
@@ -270,9 +275,15 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
             <span><b className="flow-swatch" style={{ background: STATUS.problem }} />{alertLabel(alertRule)}</span>
             <span className="flow-legend-divider" />
             {canvas === "overview" ? <span>Hover or click a service to trace what it calls and what calls it</span> : <>
-              <span><i className="is-call" />calls (faster dashes = more requests)</span>
-              <span><i className="is-idle" />no requests</span>
-              <span><i className="is-failing" />calls into a red service</span>
+              {quiet ? <>
+                <span><i className="is-idle" />calls</span>
+                <span><i className="is-quiet-failing" />calls into a red service</span>
+                <span><i className="is-lit" />path of the node you hover or click (faster dashes = more requests)</span>
+              </> : <>
+                <span><i className="is-call" />calls (faster dashes = more requests)</span>
+                <span><i className="is-idle" />no requests</span>
+                <span><i className="is-failing" />calls into a red service</span>
+              </>}
               <span><i className="is-back" />↺ calls back to an earlier column (selected node only)</span>
             </>}
           </div>
@@ -287,6 +298,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
             <ToggleButtonGroup.Item value="fit">Fit to width</ToggleButtonGroup.Item>
             <ToggleButtonGroup.Item value="actual">Actual size</ToggleButtonGroup.Item>
           </ToggleButtonGroup>
+          {fullButton}
           </div>
         </div>
         </div>
@@ -294,7 +306,7 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
         <div className="flow-stage-main">
         {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
         {canvas === "overview"
-          ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} />
+          ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} fill={isFull} />
           : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} />}
         </div>
         {focus && <aside className="details-panel flow-details" aria-label={`${focus.name} details`}>
@@ -322,7 +334,11 @@ export const ServiceFlowView = ({ timeframe, refreshedAt }: { timeframe: Timefra
           </div>}
           </aside>}
         </div>
-      </> : <p className="map-state" role="status">{isLoading ? "Loading…" : appParam ? "This RUM application calls no monitored service in this timeframe." : "No services in this timeframe."}</p>}
+      </> : <>
+        <p className="map-state" role="status">{isLoading ? "Loading…" : appParam ? "This RUM application calls no monitored service in this timeframe." : "No services in this timeframe."}</p>
+        {/* The way out stays on screen even when the picked start has nothing to draw. */}
+        {isFull && <div className="flow-title">{fullButton}</div>}
+      </>}
     </section>
   </>;
 };
