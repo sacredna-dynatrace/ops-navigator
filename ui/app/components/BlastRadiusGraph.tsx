@@ -13,6 +13,11 @@ import { STATUS, TIER, VIRTUAL } from "../theme/colors";
  * muted. The gap between the two is the point - one DB slowdown reached one API, but sixteen
  * services lean on that DB.
  *
+ * The root's own failing dependencies sit in ring 1 too, with the call drawn outward. Davis stops at
+ * a service it can blame: when twelve controllers and the root all fail on the same external API
+ * (amadeus.net on tenant A), Davis names one controller and lists the API as affected. Drawing the
+ * flagged services as callers of that API - not as spokes of the root - shows where they converge.
+ *
  * Spread is ordered by the call graph, not by time: Davis stamps every event of a problem with the
  * same minute, so there is no timing to replay.
  */
@@ -28,6 +33,10 @@ export type BlastNode = {
   relation: "calls" | "runs on" | "affected" | "event";
   /** One of a problem's concurrent events, with no causal link to the others. */
   event?: boolean;
+  /** Called by the root, not calling it: the edge runs outward. */
+  downstream?: boolean;
+  /** A failing dependency the root and at least one other flagged service call: the likelier cause. */
+  shared?: boolean;
 };
 
 /** Rings past the centre: two of services, then the RUM applications. More reads as noise. */
@@ -51,6 +60,10 @@ export type BlastLayout = {
   /** Confirmed affected entities that are on the map, and those in the dependency fan Davis did not flag. */
   affectedShown: number;
   exposedShown: number;
+  /** Ring-1 dependencies of the root that Davis flagged too, so unflagged nodes may depend on them rather than on the root. */
+  downstreamShown: number;
+  /** Shared failing dependencies, each with the flagged services (the root included) that call it. */
+  shared: { id: string; name: string; callers: number }[];
 };
 
 /**
@@ -82,6 +95,19 @@ export const buildBlastLayout = (problem: BlastProblem, services: Map<string, Se
   // Ring 1: what depends on the root directly.
   const firstRing: BlastNode[] = [];
   const root = problem.originId;
+  // Also ring 1: what the root calls that Davis flagged with it. Unflagged dependencies are left out -
+  // a healthy database says nothing about this problem, and its callers would crowd the rings.
+  const downstream: BlastNode[] = [];
+  if (root && services.has(root) && !events) {
+    for (const service of services.values()) {
+      if (service.id !== root && affectedIds.has(service.id) && service.calledBy.includes(root)) downstream.push({ ...serviceNode(service.id, 1, rootId, "calls"), downstream: true });
+    }
+  }
+  const flaggedCallers = (id: string) => (services.get(id)?.calledBy ?? []).filter((caller) => caller === root || affectedIds.has(caller));
+  for (const node of downstream) if (flaggedCallers(node.id).length >= 2) node.shared = true;
+  // A flagged service that calls one of those dependencies is drawn there, in ring 2, by the caller loop below.
+  const callsDependency = (id: string) => downstream.some((node) => services.get(node.id)?.calledBy.includes(id));
+  firstRing.push(...downstream);
   if (root && services.has(root)) {
     for (const caller of services.get(root)?.calledBy ?? []) firstRing.push(serviceNode(caller, 1, rootId, "calls"));
   } else if (root) {
@@ -90,7 +116,7 @@ export const buildBlastLayout = (problem: BlastProblem, services: Map<string, Se
   }
   // Whatever Davis flagged and the graph did not reach still belongs on the map, next to the centre.
   for (const entity of problem.affected) {
-    if (entity.id === root || firstRing.some((node) => node.id === entity.id)) continue;
+    if (entity.id === root || firstRing.some((node) => node.id === entity.id) || callsDependency(entity.id)) continue;
     // Concurrent events sit around the problem as events: Davis did not make them each other's impact.
     firstRing.push(events ? { ...serviceNode(entity.id, 1, rootId, "event"), affected: false, event: true } : serviceNode(entity.id, 1, rootId, "affected"));
   }
@@ -99,7 +125,7 @@ export const buildBlastLayout = (problem: BlastProblem, services: Map<string, Se
   // Concurrent events stop at the events themselves: with no causal link there is no dependency fan to draw.
   if (events) {
     const nodes = rings.flat();
-    return { nodes, hidden, affectedShown: 0, exposedShown: 0 };
+    return { nodes, hidden, affectedShown: 0, exposedShown: 0, downstreamShown: 0, shared: [] };
   }
 
   // Further rings: the callers of the ring inside.
@@ -120,7 +146,8 @@ export const buildBlastLayout = (problem: BlastProblem, services: Map<string, Se
 
   const nodes = rings.flat();
   const nonRoot = nodes.filter((node) => node.kind !== "root");
-  return { nodes, hidden, affectedShown: nonRoot.filter((node) => node.affected).length, exposedShown: nonRoot.filter((node) => !node.affected && !node.event).length };
+  const shared = nodes.filter((node) => node.shared).map((node) => ({ id: node.id, name: node.name, callers: flaggedCallers(node.id).length }));
+  return { nodes, hidden, affectedShown: nonRoot.filter((node) => node.affected).length, exposedShown: nonRoot.filter((node) => !node.affected && !node.event).length, downstreamShown: nonRoot.filter((node) => node.downstream).length, shared };
 };
 
 /** Angles per ring, with each node set near its parent so edges fan out instead of crossing. */
@@ -158,12 +185,13 @@ export const BlastRadiusGraph = ({ problem, layout, linkOf }: { problem: BlastPr
         const from = positions.get(node.id);
         const to = node.parent ? positions.get(node.parent) : undefined;
         if (!from || !to) return null;
-        const path = `M ${from.x} ${from.y} L ${to.x} ${to.y}`;
-        // Calls flow inward, towards the thing that broke. Red when both ends were confirmed affected.
+        // Calls flow inward, towards the thing that broke - except the root's own dependencies, which it calls outward.
+        const path = node.downstream ? `M ${to.x} ${to.y} L ${from.x} ${from.y}` : `M ${from.x} ${from.y} L ${to.x} ${to.y}`;
+        // Red when both ends were confirmed affected.
         const hot = node.affected && (layout.nodes.find((other) => other.id === node.parent)?.affected ?? false);
         return <g key={`edge-${node.id}`} className={`blast-edge${hot ? " is-hot" : ""}${node.relation === "runs on" ? " is-placement" : ""}${node.relation === "event" ? " is-event" : ""}`} style={{ animationDelay: `${node.ring * RING_DELAY_MS}ms` }}>
           <path d={path} />
-          <title>{`${node.name} ${node.relation === "runs on" ? "runs on" : node.relation === "calls" ? "calls" : "affected with"} ${to === positions.get(centre.id) ? centre.name : layout.nodes.find((other) => other.id === node.parent)?.name ?? ""}`}</title>
+          <title>{node.downstream ? `${centre.name} calls ${node.name}` : `${node.name} ${node.relation === "runs on" ? "runs on" : node.relation === "calls" ? "calls" : "affected with"} ${to === positions.get(centre.id) ? centre.name : layout.nodes.find((other) => other.id === node.parent)?.name ?? ""}`}</title>
           {node.relation !== "runs on" && node.relation !== "event" && [0, 1].map((index) => <circle key={index} className="blast-particle" r={hot ? 2.6 : 2}>
             <animateMotion dur={`${PARTICLE_SECONDS}s`} begin={`${(node.ring * RING_DELAY_MS) / 1000 + index * (PARTICLE_SECONDS / 2)}s`} repeatCount="indefinite" path={path} />
           </circle>)}
@@ -181,11 +209,12 @@ export const BlastRadiusGraph = ({ problem, layout, linkOf }: { problem: BlastPr
         return <g key={node.id} className={`blast-node${node.event ? " is-event" : node.affected ? " is-affected" : " is-exposed"}${isRoot ? " is-root" : ""}${href ? " is-linked" : ""}`} style={{ animationDelay: `${node.ring * RING_DELAY_MS}ms` }} transform={`translate(${position.x} ${position.y})`}
           {...(href ? { role: "link", tabIndex: 0, onClick: open, onKeyDown: (event: React.KeyboardEvent) => { if (event.key === "Enter") open(); } } : {})}>
           {isRoot && node.affected && <circle className="blast-pulse" r={radius} />}
+          {node.shared && <circle className="blast-shared" r={radius + 5} />}
           <circle r={radius} fill={isRoot && !problem.originId ? VIRTUAL.fill : "#fff"} stroke={node.affected ? STATUS.problem : node.event ? VIRTUAL.stroke : kindColour(node)} strokeWidth={node.affected ? 2.6 : 1.6} strokeDasharray={isRoot && !problem.originId ? "4 3" : undefined} />
           {node.event && <circle r={4.5} fill={VIRTUAL.text} />}
           {node.affected && <path d={isRoot ? "M-6,-6 L6,6 M6,-6 L-6,6" : "M-4,-4 L4,4 M4,-4 L-4,4"} stroke={STATUS.problem} strokeWidth="2" strokeLinecap="round" />}
           <text className="blast-label" y={radius + 13}>{truncate(node.name, isRoot ? 28 : 18)}</text>
-          <title>{`${node.name}${isRoot ? (problem.origin === "root" ? " - Davis root cause" : problem.origin === "self" ? " - the problem is this entity's own (no root cause elsewhere)" : " - concurrent events grouped by Davis, no causal link") : node.event ? " - one of the concurrent events" : node.affected ? " - confirmed affected by Davis" : " - depends on the root, not flagged by Davis"}${href ? " · click to open in Dynatrace" : ""}`}</title>
+          <title>{`${node.name}${isRoot ? (problem.origin === "root" ? " - Davis root cause" : problem.origin === "self" ? " - the problem is this entity's own (no root cause elsewhere)" : " - concurrent events grouped by Davis, no causal link") : node.event ? " - one of the concurrent events" : node.shared ? ` - called by the root and other flagged services, and failing too: the likelier cause` : node.downstream ? " - called by the root, confirmed affected by Davis" : node.affected ? " - confirmed affected by Davis" : " - depends on the problem, not flagged by Davis"}${href ? " · click to open in Dynatrace" : ""}`}</title>
         </g>;
       })}
     </svg>

@@ -107,8 +107,16 @@ const koreanSummary = (problem: BlastProblem, layout: BlastLayout, impact: strin
   lines.push(`영향을 받은 엔티티는 ${problem.affected.length}개입니다${breakdown ? ` (${breakdown})` : ""}.`);
   if (problem.users !== null) lines.push(`Davis 추정으로 사용자 약 ${problem.users.toLocaleString()}명이 영향을 받았습니다.`);
   if (impact.length > 0) lines.push(`영향 범위: ${impact.map((level) => IMPACT_KO[level] ?? level).join(", ")}.`);
+  if (layout.shared.length > 0) {
+    // Davis names the service it can blame; a dependency the flagged services all call is drawn as the likelier cause.
+    const names = layout.shared.map((entry) => `'${entry.name}'`).join(", ");
+    const callers = Math.max(...layout.shared.map((entry) => entry.callers));
+    lines.push(`근본 원인 '${problem.rootName ?? problem.originName ?? ""}'이(가) 호출하는 ${names}도 함께 실패했고, 영향받은 서비스 중 최대 ${callers}개(근본 원인 포함)가 이를 호출합니다. 공통 의존성인 ${names}이(가) 더 깊은 원인일 수 있습니다.`);
+  }
   const exposed = layout.exposedShown + layout.hidden.reduce((sum, count) => sum + count, 0);
-  if (problem.originId && exposed > 0) lines.push(`${problem.origin === "self" ? "이 엔티티" : "근본 원인"}에 의존하는 엔티티 ${exposed}개는 이번에는 영향 대상으로 표시되지 않았습니다.`);
+  if (problem.originId && exposed > 0) lines.push(layout.downstreamShown > 0
+    ? `이 문제의 엔티티에 의존하지만 영향 대상으로 표시되지 않은 엔티티가 ${exposed}개 있습니다.`
+    : `${problem.origin === "self" ? "이 엔티티" : "근본 원인"}에 의존하는 엔티티 ${exposed}개는 이번에는 영향 대상으로 표시되지 않았습니다.`);
   return lines;
 };
 
@@ -432,7 +440,8 @@ export const BlastRadius = () => {
           <BlastRadiusGraph key={selected.displayId} problem={selected} layout={layout} linkOf={linkOf} />
           <div className="topology-legend">
             <span><StatusIcon problem /> Root cause / confirmed affected</span>
-            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="#fff" stroke="var(--tier-service)" strokeWidth="1.6" /></svg> Depends on the root, not flagged</span>
+            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="#fff" stroke="var(--tier-service)" strokeWidth="1.6" /></svg> Depends on the problem, not flagged</span>
+            {layout.shared.length > 0 && <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4.4" fill="none" stroke="var(--status-problem)" strokeWidth="1.2" strokeDasharray="2 1.6" /></svg> Failing dependency the root shares</span>}
             <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="#fff" stroke="var(--tier-rum)" strokeWidth="1.6" /></svg> RUM application</span>
             <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><path d="M1,5 H33" stroke="var(--tier-infrastructure)" strokeWidth="1.4" strokeDasharray="3 3" /></svg> Runs on</span>
             <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="#fff" stroke="var(--virtual-text)" strokeWidth="1.4" /><circle cx="17" cy="5" r="1.6" fill="var(--virtual-text)" /></svg> Concurrent event, no causal link</span>
