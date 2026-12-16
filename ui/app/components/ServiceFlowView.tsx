@@ -1,19 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { NumberInputV2, Select, Switch, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
+import { SegmentSelector } from "@dynatrace/strato-components/filters";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Text } from "@dynatrace/strato-components/typography";
 import { ExternalLinkIcon, FormatListNumberedIcon, MaximizeIcon, MinimizeIcon, XmarkIcon } from "@dynatrace/strato-icons";
 import { useSearchParams } from "react-router-dom";
 import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
-import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, isQuiet, relatedOnly, describeRate, formatFailed, formatMs, serviceTypeLabel, slowRule, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
+import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, isQuiet, relatedOnly, relatedTo, describeRate, formatFailed, formatMs, serviceTypeLabel, slowRule, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
 import { ServiceFlowOverview } from "./ServiceFlowOverview";
 import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
 import { RefreshControl, type RefreshControlProps } from "./RefreshControl";
 import { ZoomControl, useZoom } from "./ZoomControl";
 import { useFullScreen } from "../hooks/useFullScreen";
+import { segmentServicesQuery, useSegmentMembers } from "../hooks/useSegmentMembers";
+import { hasAnyTag } from "../hooks/useInfraTags";
+import { useTagFilter } from "./SharedFilters";
+import { TagControl } from "./TagControl";
 import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 
 /** The URL value that opens the Topology page on this view, as in /topology?view=flow. */
@@ -28,7 +33,7 @@ export const flowSearch = (start: { app: string } | { service: string } | null) 
 
 const QUERY_LABELS: Record<FlowQueryKey, string> = { services: "Service call graph", frontends: "RUM-to-service", health: "Service health", problems: "Open problems" };
 
-type Canvas = "overview" | "fit" | "actual";
+type Canvas = "overview" | "fit";
 
 /**
  * Past this many services drawn, the view opens on the overview: tenant A's 467 services ran
@@ -49,9 +54,10 @@ const IDLE_PER_MINUTE = 0.1;
  */
 const CAP_OPTIONS = [0, 10, 20, 30] as const;
 const CAP_KEY = "ops-navigator.flow.perColumn";
-const readCap = (): number => {
+/** The per-column cap remembered under `key`; 0 is every node. The traffic map's "Fit to width" keeps its own. */
+export const readCap = (key: string = CAP_KEY): number => {
   try {
-    const stored = window.localStorage.getItem(CAP_KEY);
+    const stored = window.localStorage.getItem(key);
     const value = Number(stored);
     return stored !== null && (CAP_OPTIONS as readonly number[]).includes(value) ? value : 0;
   } catch {
@@ -59,21 +65,21 @@ const readCap = (): number => {
   }
 };
 const capLabel = (value: number) => (value === 0 ? "All services" : `Top ${value}`);
-const CapControl = ({ value, onChange }: { value: number; onChange: (value: number) => void }) => (
-  <Select name="flow-per-column" aria-label="Services drawn per column" value={String(value)} onChange={(next) => {
+export const CapControl = ({ value, onChange, storageKey = CAP_KEY, noun = "services" }: { value: number; onChange: (value: number) => void; storageKey?: string; noun?: string }) => (
+  <Select name="flow-per-column" aria-label={`${noun[0].toUpperCase()}${noun.slice(1)} drawn per column`} value={String(value)} onChange={(next) => {
     const count = Number(next);
     if (!(CAP_OPTIONS as readonly number[]).includes(count)) return;
-    try { window.localStorage.setItem(CAP_KEY, String(count)); } catch { /* the choice just is not remembered */ }
+    try { window.localStorage.setItem(storageKey, String(count)); } catch { /* the choice just is not remembered */ }
     onChange(count);
   }}>
     <Select.Trigger>
       <Select.DisplayValue>
         <Select.Prefix><FormatListNumberedIcon /></Select.Prefix>
-        <Text as="p">{capLabel(value)}</Text>
+        <Text as="p">{value === 0 ? `All ${noun}` : capLabel(value)}</Text>
       </Select.DisplayValue>
     </Select.Trigger>
     <Select.Content width="220px">
-      {CAP_OPTIONS.map((count) => <Select.Option key={count} value={String(count)}>{count === 0 ? "All services per column" : `Top ${count} per column`}</Select.Option>)}
+      {CAP_OPTIONS.map((count) => <Select.Option key={count} value={String(count)}>{count === 0 ? `All ${noun} per column` : `Top ${count} per column`}</Select.Option>)}
     </Select.Content>
   </Select>
 );
@@ -161,8 +167,10 @@ const StartPicker = ({ apps, services, serviceCount, alerted, rule, rates, value
  * depth. The traffic map shows only the first tier - the services a frontend calls - because
  * Smartscape holds few service-to-service calls; this view reads them from the classic call graph.
  * See "Service flow view" in the notes. Mounted only while the view is open, so its queries do not
- * slow the traffic map. It takes the page's timeframe and refresh, and ignores segments: a segment
- * would cut calls out of the graph.
+ * slow the traffic map. It takes the page's timeframe and refresh.
+ *
+ * A segment or tag picks services, and the flow keeps every path through them: applied to the call
+ * graph itself, a segment would cut calls out of the middle of a chain. See useSegmentMembers.
  */
 export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; refresh: RefreshControlProps }) => {
   const { refreshedAt } = refresh;
@@ -232,7 +240,21 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
     return start.kind === "app" ? { kind: "app", app: { ...start.app, entries: busy(start.app.entries) } } : { kind: "all", apps: start.apps.map((app) => ({ ...app, entries: busy(app.entries) })).filter((app) => app.entries.length > 0) };
   }, [hideIdle, pool, start]);
   const idleHidden = services.size - pool.size;
-  const layout = useMemo(() => (poolStart === null || (poolStart.kind === "all" && pool.size === 0) ? null : buildServiceFlow(poolStart, pool, rates, perColumn, { isolated: !hideNoCalls, alerted })), [alerted, hideNoCalls, perColumn, pool, poolStart, rates]);
+  const wholeLayout = useMemo(() => (poolStart === null || (poolStart.kind === "all" && pool.size === 0) ? null : buildServiceFlow(poolStart, pool, rates, perColumn, { isolated: !hideNoCalls, alerted })), [alerted, hideNoCalls, perColumn, pool, poolStart, rates]);
+
+  // The services the segment and the tags pick; null with neither. Drawn with every path through them.
+  const { tags, setTags } = useTagFilter();
+  const segment = useSegmentMembers(segmentServicesQuery(resolved));
+  const tagOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const service of services.values()) for (const tag of new Set(service.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [services]);
+  const picked = useMemo(() => (tags.length === 0 && !segment.members ? null : new Set([...services.values()]
+    .filter((service) => (!segment.members || segment.members.has(service.id)) && (tags.length === 0 || hasAnyTag(service.tags, tags))).map((service) => service.id))), [segment.members, services, tags]);
+  const pickedHere = useMemo(() => (picked && wholeLayout ? new Set(wholeLayout.nodes.filter((node) => picked.has(node.id)).map((node) => node.id)) : null), [picked, wholeLayout]);
+  const layout = useMemo(() => (wholeLayout && pickedHere ? relatedTo(wholeLayout, pickedHere) : wholeLayout), [pickedHere, wholeLayout]);
+  const filterNames = [segment.active ? "segment" : "", tags.length > 0 ? "tags" : ""].filter(Boolean).join(" and ");
   const drawnServices = layout ? layout.nodes.filter((node) => node.kind === "service") : [];
   const connectedServices = drawnServices.length - (layout?.isolatedCount ?? 0);
   const failingCount = drawnServices.filter((node) => alerted.has(node.id)).length;
@@ -254,7 +276,7 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
   const focusLink = focus ? (focus.kind === "app" ? buildEntityLink("rum", focus.id.replace(/^app:/, ""), timeframe) : focus.unknown ? null : buildEntityLink("service", focus.id, timeframe)) : null;
 
   // Zoom belongs to one picture: another start, view or filter is drawn whole again, a refresh is not.
-  const pictureKey = [startId, start?.kind, canvas, isFull, perColumn, hideIdle, hideNoCalls, pathOnly ? focusId : ""].join("|");
+  const pictureKey = [startId, start?.kind, canvas, isFull, perColumn, hideIdle, hideNoCalls, pathOnly ? focusId : "", tags.join(","), segment.active].join("|");
   const view = useZoom(pictureKey, isFull);
 
   const fullButton = <Button onClick={toggleFull} aria-pressed={isFull}><Button.Prefix>{isFull ? <MinimizeIcon /> : <MaximizeIcon />}</Button.Prefix>{isFull ? "Exit full screen" : "Full screen"}</Button>;
@@ -264,6 +286,8 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
     {errors.length > 0 && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>{errors.length} of the service flow’s queries failed.{services.size > 0 ? " What is drawn may be from the last data that loaded." : ""}</strong>{errors.map((item) => <span key={item.label}><b>{item.label}:</b> {item.message}</span>)}</div></div>}
     {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((key) => QUERY_LABELS[key]).join(", ")} hit the result limit, so the flow may be incomplete. Narrow the timeframe.</div>}
     {isLoading && <div className="query-message" role="status">Loading the service call graph…</div>}
+    {!isLoading && segment.isLoading && <div className="query-message" role="status">Loading the services in the segment…</div>}
+    {segment.error && <div className="query-message query-error" role="alert"><div className="query-error-list"><strong>The services in the segment could not be read, so the flow is not narrowed to it.</strong><span>{segment.error}</span></div></div>}
   </>;
 
   return <>
@@ -280,7 +304,7 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
       {isFull && messages}
       {layout && start !== null ? <>
         <div className="panel-heading"><div>
-          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} ${alertLabel(alertRule)}` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : !focus ? " · click a node for its details" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
+          <p>Every service and who it calls, by call depth, from the service call graph (OneAgent services) · {connectedServices} service{connectedServices === 1 ? "" : "s"} across {connectedDepths} call depth{connectedDepths === 1 ? "" : "s"}{layout.isolatedCount > 0 ? ` · ${layout.isolatedCount} with no service calls` : ""}{failingCount > 0 ? ` · ${failingCount} ${alertLabel(alertRule)}` : ""}{hiddenTotal > 0 ? ` · ${hiddenTotal} not drawn (${capLabel(perColumn)} per column)` : ""}{idleHidden > 0 ? ` · ${idleHidden} idle hidden (<${IDLE_PER_MINUTE}/min)` : ""}{pickedHere ? ` · ${pickedHere.size} service${pickedHere.size === 1 ? "" : "s"} match the ${filterNames}, drawn with every path through them` : ""}{shown !== layout && focus ? ` · showing the ${shownServices} service${shownServices === 1 ? "" : "s"} in ${focus.name}'s flow` : ""}{pathOnly && !focus ? " · click a service to show only its flow" : !focus ? " · click a node for its details" : ""}{layout.deeper ? " · the flow goes deeper than shown" : ""}</p>
         </div>
         <div className="flow-panel-tools">
           <div className="flow-legend">
@@ -304,15 +328,16 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
             </>}
           </div>
           <div className="flow-controls">
+          <SegmentSelector variant="compact" />
+          <TagControl options={tagOptions} value={tags} onChange={setTags} />
           <AlertControl value={alertRule} onChange={setAlertRule} />
           <Switch value={hideIdle} onChange={setHideIdle}>Hide idle</Switch>
           {start.kind === "all" && <Switch value={hideNoCalls} onChange={setHideNoCalls}>Hide no-call services</Switch>}
           <Switch value={pathOnly} onChange={setPathOnly}>Selected path only</Switch>
           <CapControl value={perColumn} onChange={setPerColumn} />
-          <ToggleButtonGroup value={canvas} onChange={(value) => setCanvasChoice(value as Canvas)} aria-label="Canvas size">
+          <ToggleButtonGroup value={canvas} onChange={(value) => setCanvasChoice(value === "fit" ? "fit" : "overview")} aria-label="Canvas size">
             <ToggleButtonGroup.Item value="overview">Overview</ToggleButtonGroup.Item>
             <ToggleButtonGroup.Item value="fit">Fit to width</ToggleButtonGroup.Item>
-            <ToggleButtonGroup.Item value="actual">Actual size</ToggleButtonGroup.Item>
           </ToggleButtonGroup>
           {fullButton}
           </div>
@@ -320,10 +345,11 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
         </div>
         <div className={`flow-stage${focus ? " has-details" : ""}`}>
         <div className="flow-stage-main">
-        {drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
+        {pickedHere?.size === 0 && <p className="map-state" role="status">No service in this flow matches the selected {filterNames}.</p>}
+        {pickedHere?.size !== 0 && drawnServices.length <= 1 && layout.edges.length <= 1 && <p className="map-state" role="status">{start.kind === "service" && !services.has(start.id) ? "This service is not in the service call graph (OTLP-only services have no call data), so its flow cannot be drawn." : "No calls from here to other monitored services in this timeframe."}</p>}
         {canvas === "overview"
           ? <ServiceFlowOverview layout={shown ?? layout} rates={rates} alerted={alerted} rule={alertRule} selectedId={focusId} onSelect={setFocusId} fill={isFull} view={view} />
-          : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} rule={alertRule} selectedId={focusId} onSelect={setFocusId} fit={canvas === "fit"} view={view} />}
+          : <ServiceFlowGraph key={`${start.kind}:${startId ?? ""}`} layout={shown ?? layout} rates={rates} alerted={alerted} rule={alertRule} selectedId={focusId} onSelect={setFocusId} fit view={view} />}
         </div>
         {focus && <aside className="details-panel flow-details" aria-label={`${focus.name} details`}>
           <div className="panel-heading"><div><h2>{focus.name}</h2><p>{focus.kind === "app" ? "RUM application" : serviceTypeLabel(focus.type)}</p></div>

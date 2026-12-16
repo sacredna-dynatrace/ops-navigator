@@ -89,6 +89,14 @@ export const Details = ({ name, facts, onClose, children }: { name: string; fact
   </aside>
 );
 
+/** What the selected segment and tags narrowed a layer to. */
+export type InfraFiltering = { segment: boolean; tags: boolean };
+const filterNames = (by: InfraFiltering) => [by.segment ? "segment" : "", by.tags ? "tags" : ""].filter(Boolean).join(" and ");
+/** " · 12 of 219 servers match the tags", or nothing with no filter. */
+export const filterPhrase = (by: InfraFiltering, matched: number, total: number, noun: string) => (by.segment || by.tags ? ` · ${matched} of ${total} ${noun} match the ${filterNames(by)}` : "");
+/** Said in the graph's place when the filter leaves nothing. A service tag from another page usually matches no infrastructure. */
+export const filterNothing = (by: InfraFiltering, noun: string) => `No ${noun} matches the selected ${filterNames(by)}.${by.tags ? " Infrastructure tags are those of hosts, Kubernetes nodes and process groups, not of services." : ""}`;
+
 /** Full screen belongs to the view, not to a layer: switching layers must not leave it. */
 export type FullScreen = { isFull: boolean; toggle: () => void };
 
@@ -97,6 +105,8 @@ type InfraPanelProps = {
   refresh: RefreshControlProps;
   /** The layer switch and the grouping, beside the title. */
   picker: React.ReactNode;
+  /** The segment and tag controls, first among the controls. */
+  filters: React.ReactNode;
   state: { isLoading: boolean; isFetching: boolean; errors: { label: string; message: string }[]; truncated: string[] };
   /** Whether there is anything to show at all, filters aside. */
   hasData: boolean;
@@ -117,7 +127,7 @@ type InfraPanelProps = {
   details: React.ReactNode;
 };
 
-export const InfraPanel = ({ full: { isFull, toggle }, refresh, picker, state, hasData, loadingText, emptyText, summary, legend, controls, redOnly, onRedOnly, groups, nothingText, pictureKey, selectedId, onSelect, details }: InfraPanelProps) => {
+export const InfraPanel = ({ full: { isFull, toggle }, refresh, picker, filters, state, hasData, loadingText, emptyText, summary, legend, controls, redOnly, onRedOnly, groups, nothingText, pictureKey, selectedId, onSelect, details }: InfraPanelProps) => {
   const view = useZoom([pictureKey, isFull, redOnly].join("|"), isFull);
   const fullButton = <Button onClick={toggle} aria-pressed={isFull}><Button.Prefix>{isFull ? <MinimizeIcon /> : <MaximizeIcon />}</Button.Prefix>{isFull ? "Exit full screen" : "Full screen"}</Button>;
   // Above the panel, or inside it in full screen, where the panel covers everything else.
@@ -142,6 +152,7 @@ export const InfraPanel = ({ full: { isFull, toggle }, refresh, picker, state, h
           <div className="flow-panel-tools">
             <div className="flow-legend">{legend}</div>
             <div className="flow-controls">
+              {filters}
               {controls}
               <Switch value={redOnly} onChange={onRedOnly}>Red only</Switch>
               {fullButton}

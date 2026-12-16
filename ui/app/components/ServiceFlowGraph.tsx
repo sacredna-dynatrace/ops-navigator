@@ -271,9 +271,16 @@ export const buildServiceFlow = (start: FlowStart, services: Map<string, FlowSer
  * drawn as compactly as a flow of its own; each column keeps its heading, so "Call depth 4" next to
  * "Call depth 2" still says how deep it sits in the whole flow.
  */
-export const relatedOnly = (layout: ServiceFlowLayout, id: string): ServiceFlowLayout => {
-  const keep = pathThrough(id, layout.edges.filter((edge) => !edge.back));
-  for (const edge of layout.edges) if (edge.back && (edge.source === id || edge.target === id)) { keep.add(edge.source); keep.add(edge.target); }
+export const relatedOnly = (layout: ServiceFlowLayout, id: string): ServiceFlowLayout => relatedTo(layout, new Set([id]));
+
+/**
+ * The same for several nodes at once - the services a segment or tag picked: every path through any of
+ * them, the rest dropped. A chain is never cut in the middle, so what is drawn did happen.
+ */
+export const relatedTo = (layout: ServiceFlowLayout, ids: ReadonlySet<string>): ServiceFlowLayout => {
+  const keep = pathThroughAll(ids, layout.edges.filter((edge) => !edge.back));
+  const isPicked = (edge: FlowEdge) => ids.has(edge.source) || ids.has(edge.target);
+  for (const edge of layout.edges) if (edge.back && isPicked(edge)) { keep.add(edge.source); keep.add(edge.target); }
   const kept = layout.nodes.filter((node) => keep.has(node.id));
   const depths = [...new Set(kept.map((node) => node.depth))].sort((a, b) => a - b);
   const newDepth = new Map(depths.map((depth, index) => [depth, index]));
@@ -290,7 +297,7 @@ export const relatedOnly = (layout: ServiceFlowLayout, id: string): ServiceFlowL
     rowIn.set(depth, row + 1);
     return { ...node, depth, row };
   });
-  const edges = layout.edges.filter((edge) => keep.has(edge.source) && keep.has(edge.target) && (!edge.back || edge.source === id || edge.target === id));
+  const edges = layout.edges.filter((edge) => keep.has(edge.source) && keep.has(edge.target) && (!edge.back || isPicked(edge)));
   const isolatedCount = kept.filter((node) => labelOf(node.depth) === "No service calls").length;
   return { nodes, edges, hidden: [], deeper: false, columnLabels, isolatedCount };
 };
@@ -346,6 +353,24 @@ const truncate = (value: string, length: number) => (value.length > length ? `${
 export const accent = (node: FlowNode) => node.kind === "app" ? TIER.rum : node.type === "DATABASE_SERVICE" ? TIER.paas : node.type === "EXTERNAL" || node.unknown ? VIRTUAL.stroke : TIER.service;
 
 /** Everything upstream and downstream of a node over the forward calls, for the highlight. Back calls are left out: through a cycle every node is upstream of every other. */
+/** `pathThrough` from several nodes: walked from all of them at once, which reaches the same as one walk each. */
+export const pathThroughAll = (ids: Iterable<string>, edges: FlowEdge[]) => {
+  const walk = (next: (edge: FlowEdge) => [string, string]) => {
+    const reached = new Set(ids);
+    let frontier = new Set(reached);
+    while (frontier.size > 0) {
+      const step = new Set<string>();
+      for (const edge of edges) {
+        const [here, there] = next(edge);
+        if (frontier.has(here) && !reached.has(there)) { reached.add(there); step.add(there); }
+      }
+      frontier = step;
+    }
+    return reached;
+  };
+  return new Set([...walk((edge) => [edge.source, edge.target]), ...walk((edge) => [edge.target, edge.source])]);
+};
+
 export const pathThrough = (id: string, edges: FlowEdge[]) => {
   const walk = (from: string, next: (edge: FlowEdge) => [string, string]) => {
     const reached = new Set([from]);
@@ -387,11 +412,15 @@ type ServiceFlowGraphProps = {
   /** Shrink the canvas to the panel's width so the whole flow is in view, down to MIN_SCALE. */
   fit: boolean;
   view: FlowZoom;
+  /** A node's colour and its second line, for a caller whose nodes are not all services (the traffic map). */
+  colorOf?: (node: FlowNode) => string;
+  describe?: (node: FlowNode) => string;
 };
 
 /**
  * How far "Fit to width" shrinks. Low enough that tenant D's 19 columns fit a 1440px panel - the
- * labels are then too small to read, which is what the hover title and "Actual size" are for.
+ * labels are then too small to read, which is what the hover title and the zoom (up to 4x, so past 100%) are for.
+ * "Actual size" was dropped in 1.0.80 for that zoom.
  */
 const MIN_SCALE = 0.3;
 /**
@@ -402,7 +431,7 @@ const MAX_NODE_GROWTH = 104;
 /** About how wide one character of a node's name is, for cutting names to the node. */
 const CHAR_WIDTH = 6.6;
 
-export const ServiceFlowGraph = ({ layout, rates, alerted, rule, selectedId, onSelect, fit, view }: ServiceFlowGraphProps) => {
+export const ServiceFlowGraph = ({ layout, rates, alerted, rule, selectedId, onSelect, fit, view, colorOf = accent, describe }: ServiceFlowGraphProps) => {
   const { size, frameRef, frameProps } = useFlowViewport(view);
   const available = size.width;
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -503,12 +532,12 @@ export const ServiceFlowGraph = ({ layout, rates, alerted, rule, selectedId, onS
             role="button" tabIndex={0} aria-pressed={selected} onClick={select} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") select(event); }}
             onMouseEnter={() => setHoverId(node.id)} onMouseLeave={() => setHoverId((current) => (current === node.id ? null : current))}>
             <rect className="flow-box" width={nodeWidth} height={NODE_HEIGHT} rx={6} stroke={selected ? ACTIVE : failing ? STATUS.problem : undefined} />
-            <rect width={4} height={NODE_HEIGHT - 8} x={4} y={4} rx={2} fill={failing ? STATUS.problem : accent(node)} />
+            <rect width={4} height={NODE_HEIGHT - 8} x={4} y={4} rx={2} fill={failing ? STATUS.problem : colorOf(node)} />
             <text className="flow-name" x={14} y={19}>{truncate(node.name, (backOut.get(node.id) ?? 0) > 0 || node.hiddenCalls > 0 ? nameChars - 4 : nameChars)}</text>
-            <text className="flow-meta" x={14} y={35}>{truncate(node.kind === "app" ? "RUM application" : nodeLine(node.type, rate, rule, failing), node.hiddenCalls > 0 ? metaChars - 4 : metaChars)}</text>
+            <text className="flow-meta" x={14} y={35}>{truncate(describe ? describe(node) : node.kind === "app" ? "RUM application" : nodeLine(node.type, rate, rule, failing), node.hiddenCalls > 0 ? metaChars - 4 : metaChars)}</text>
             {node.hiddenCalls > 0 && <text className="flow-more" x={nodeWidth - 6} y={35}>+{node.hiddenCalls}</text>}
             {(backOut.get(node.id) ?? 0) > 0 && <text className="flow-more" x={nodeWidth - 6} y={19}>↺{backOut.get(node.id)}</text>}
-            <title>{`${node.name}\n${node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${describeRate(rate, rule, failing)}`}${node.hiddenCalls > 0 ? `\nCalls ${node.hiddenCalls} more service${node.hiddenCalls === 1 ? "" : "s"} not drawn` : ""}${(backOut.get(node.id) ?? 0) > 0 ? `\nCalls back to ${backOut.get(node.id)} service${backOut.get(node.id) === 1 ? "" : "s"} drawn earlier - select it to see them` : ""}${node.unknown ? "\nNot in the classic service model (OTLP-only?): its callees are unknown" : ""}`}</title>
+            <title>{`${node.name}\n${describe ? describe(node) : node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${describeRate(rate, rule, failing)}`}${node.hiddenCalls > 0 ? `\nCalls ${node.hiddenCalls} more service${node.hiddenCalls === 1 ? "" : "s"} not drawn` : ""}${(backOut.get(node.id) ?? 0) > 0 ? `\nCalls back to ${backOut.get(node.id)} service${backOut.get(node.id) === 1 ? "" : "s"} drawn earlier - select it to see them` : ""}${node.unknown ? "\nNot in the classic service model (OTLP-only?): its callees are unknown" : ""}`}</title>
           </g>;
         })}
       </svg>

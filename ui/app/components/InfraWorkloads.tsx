@@ -9,7 +9,10 @@ import { useInfraWorkloads, useWorkloadContents, workloadKey, type ContainerUse,
 import type { ResolvedTimeframe } from "../hooks/useTopologyData";
 import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 import type { InfraBlock, InfraGroup } from "./InfraBlocks";
-import { Details, InfraPanel, RuleControl, Section, formatPercent, readPercentRule, recall, remember, times, useRefetchOnRefresh, type FullScreen, type PercentRule } from "./InfraPanel";
+import { useSegmentMembers, segmentWorkloadsQuery } from "../hooks/useSegmentMembers";
+import { useTaggedWorkloads } from "../hooks/useInfraTags";
+import { useTagFilter } from "./SharedFilters";
+import { Details, InfraPanel, RuleControl, filterNothing, filterPhrase, Section, formatPercent, readPercentRule, recall, remember, times, useRefetchOnRefresh, type FullScreen, type PercentRule } from "./InfraPanel";
 import type { ServerRef } from "./InfraServers";
 import { WORKLOAD_BY_NAME } from "./InfraMapView";
 import type { RefreshControlProps } from "./RefreshControl";
@@ -100,14 +103,14 @@ const WorkloadDetails = ({ workload, rule, resolved, timeframe, onClose, onOpenS
 };
 
 type InfraWorkloadsProps = {
-  timeframe: Timeframe; refresh: RefreshControlProps; full: FullScreen; layerSwitch: React.ReactNode;
+  timeframe: Timeframe; refresh: RefreshControlProps; full: FullScreen; layerSwitch: React.ReactNode; filters: React.ReactNode;
   /** Only what runs on this server; it was selected when the layer was switched to. */
   server: ServerRef | null; onClearServer: () => void;
   selectedKey: string | null; onSelect: (key: string | null) => void; onOpenService: (id: string) => void; onOpenServer: (server: ServerRef) => void;
 };
 
 /** Every Kubernetes workload with a pod in the timeframe, against its own limits. */
-export const InfraWorkloads = ({ timeframe, refresh, full, layerSwitch, server, onClearServer, selectedKey, onSelect, onOpenService, onOpenServer }: InfraWorkloadsProps) => {
+export const InfraWorkloads = ({ timeframe, refresh, full, layerSwitch, filters, server, onClearServer, selectedKey, onSelect, onOpenService, onOpenServer }: InfraWorkloadsProps) => {
   const [rule, setRule] = useState(() => readPercentRule(RULE_KEY, DEFAULT_RULE, Object.keys(RULE_NAMES) as WorkloadRuleKind[]));
   const [groupChoice, setGroupChoice] = useState(() => recall(GROUP_KEY));
   const [redOnly, setRedOnly] = useState(false);
@@ -115,12 +118,18 @@ export const InfraWorkloads = ({ timeframe, refresh, full, layerSwitch, server, 
   const { workloads, scaledToZero, resolved, refetch, truncated, ...state } = useInfraWorkloads(timeframe, refresh.refreshedAt);
   useRefetchOnRefresh(timeframe, refresh.refreshedAt, refetch);
   const onServer = useNodeWorkloads(server?.nodeId ?? null, resolved);
+  const { tags } = useTagFilter();
+  const segment = useSegmentMembers(segmentWorkloadsQuery(resolved));
+  // Workloads carry no tags of their own: they go by the nodes they run on.
+  const tagged = useTaggedWorkloads(tags, resolved);
+  const filtering = { segment: segment.active, tags: tags.length > 0 };
+  const matching = useMemo(() => workloads.filter((workload) => (!segment.members || segment.members.has(workload.key)) && (!tagged.keys || tagged.keys.has(workload.key))), [segment.members, tagged.keys, workloads]);
 
   const grouping = GROUPINGS.find((option) => option.value === groupChoice) ?? GROUPINGS[0];
   const shown = useMemo(() => {
     const here = server && onServer.items ? new Set(onServer.items.map((item) => workloadKey(server.cluster ?? "", item.namespace, item.kind, item.name))) : null;
-    return workloads.filter((workload) => (!here || here.has(workload.key)) && (!hideSystem || !SYSTEM_NAMESPACE.test(workload.namespace)));
-  }, [hideSystem, onServer.items, server, workloads]);
+    return matching.filter((workload) => (!here || here.has(workload.key)) && (!hideSystem || !SYSTEM_NAMESPACE.test(workload.namespace)));
+  }, [hideSystem, matching, onServer.items, server]);
   const red = useMemo(() => shown.filter((workload) => isRed(rule, workload)), [rule, shown]);
   const clusters = useMemo(() => new Set(workloads.map((workload) => workload.cluster)).size, [workloads]);
   const groups = useMemo(() => buildGroups(redOnly ? red : shown, grouping, rule, clusters === 1), [clusters, grouping, red, redOnly, rule, shown]);
@@ -129,16 +138,16 @@ export const InfraWorkloads = ({ timeframe, refresh, full, layerSwitch, server, 
     ?? (selectedKey?.startsWith(WORKLOAD_BY_NAME) ? workloads.find((workload) => `${workload.namespace}/${workload.name}` === selectedKey.slice(WORKLOAD_BY_NAME.length)) : undefined)
     ?? null;
   // Until the server's list is there, everything would flash up first.
-  const isLoading = state.isLoading || onServer.isLoading;
-  const errors = onServer.error ? [...state.errors, { label: "Workloads on the server", message: onServer.error }] : state.errors;
+  const isLoading = state.isLoading || onServer.isLoading || segment.isLoading || tagged.isLoading;
+  const errors = [...state.errors, ...([["Workloads on the server", onServer.error], ["Workloads in the segment", segment.error], ["Workloads on tagged nodes", tagged.error]] as const).flatMap(([label, message]) => (message ? [{ label, message }] : []))];
 
-  return <InfraPanel full={full} refresh={refresh} state={{ ...state, isLoading, errors, truncated: truncated.map((key) => QUERY_LABELS[key]) }} hasData={workloads.length > 0}
-    loadingText="Loading Kubernetes workloads…" emptyText="No Kubernetes workload in this timeframe. Containers outside Kubernetes, such as ECS tasks, are under Servers." nothingText={redOnly && shown.length > 0 ? `No workload ${rulePhrase(rule)} in this timeframe.` : "No workload is left to show."}
+  return <InfraPanel full={full} refresh={refresh} filters={filters} state={{ ...state, isLoading, errors, truncated: [...truncated.map((key) => QUERY_LABELS[key]), ...(segment.truncated ? ["Workloads in the segment"] : [])] }} hasData={workloads.length > 0}
+    loadingText="Loading Kubernetes workloads…" emptyText="No Kubernetes workload in this timeframe. Containers outside Kubernetes, such as ECS tasks, are under Servers." nothingText={matching.length === 0 ? filterNothing(filtering, "workload") : redOnly && shown.length > 0 ? `No workload ${rulePhrase(rule)} in this timeframe.` : "No workload is left to show."}
     picker={<>{layerSwitch}<Select name="infra-workload-group" aria-label="Group workloads by" value={grouping.value} onChange={(next) => { if (typeof next === "string") { remember(GROUP_KEY, next); setGroupChoice(next); } }}>
       <Select.Trigger><Select.DisplayValue><Text as="p">Group by: {grouping.label}</Text></Select.DisplayValue></Select.Trigger>
       <Select.Content width="220px">{GROUPINGS.map((option) => <Select.Option key={option.value} value={option.value}>{option.label}</Select.Option>)}</Select.Content>
     </Select></>}
-    summary={<>{server ? <>Workloads on <b>{server.name}</b></> : "Every Kubernetes workload"} · {shown.length} workload{shown.length === 1 ? "" : "s"}{server ? "" : ` in ${clusters} cluster${clusters === 1 ? "" : "s"}`}{red.length > 0 ? ` · ${red.length} ${rulePhrase(rule)}` : ""}{scaledToZero > 0 && !server ? ` · ${scaledToZero} scaled to zero, not shown` : ""} · click a workload for where it runs</>}
+    summary={<>{server ? <>Workloads on <b>{server.name}</b></> : "Every Kubernetes workload"} · {shown.length} workload{shown.length === 1 ? "" : "s"}{server ? "" : ` in ${clusters} cluster${clusters === 1 ? "" : "s"}`}{filterPhrase(filtering, matching.length, workloads.length, "workloads")}{red.length > 0 ? ` · ${red.length} ${rulePhrase(rule)}` : ""}{scaledToZero > 0 && !server ? ` · ${scaledToZero} scaled to zero, not shown` : ""} · click a workload for where it runs</>}
     legend={<>
       <span><b className="flow-swatch" style={{ background: TIER.paas }} />workload</span>
       <span><b className="flow-swatch" style={{ background: STATUS.problem }} />{ruleLabel(rule)}</span>
@@ -151,7 +160,7 @@ export const InfraWorkloads = ({ timeframe, refresh, full, layerSwitch, server, 
       <Switch value={hideSystem} onChange={setHideSystem}>Hide system namespaces</Switch>
       {server && <Button onClick={onClearServer}><Button.Prefix><XmarkIcon /></Button.Prefix>Show all servers’ workloads</Button>}
     </>}
-    redOnly={redOnly} onRedOnly={setRedOnly} groups={groups} pictureKey={["workloads", grouping.value, hideSystem, server?.id ?? ""].join("|")} selectedId={selected?.key ?? null} onSelect={onSelect}
+    redOnly={redOnly} onRedOnly={setRedOnly} groups={groups} pictureKey={["workloads", grouping.value, hideSystem, server?.id ?? "", tags.join(","), segment.active].join("|")} selectedId={selected?.key ?? null} onSelect={onSelect}
     // Its own instance per workload: the lists of the last one must not show under this one's name.
     details={selected && <WorkloadDetails key={selected.key} workload={selected} rule={rule} resolved={resolved} timeframe={timeframe} onClose={() => onSelect(null)} onOpenService={onOpenService} onOpenServer={onOpenServer} />} />;
 };

@@ -367,6 +367,12 @@
 .flow-refresh .refresh-now { display: contents; }
 .flow-refresh .refresh-updated { position: static; order: -1; margin-right: 8px; }
 .flow-panel .flow-title + .panel-heading { padding-top: 6px; }
+/* The traffic map's title line: title and zoom, as the service flow's, with no start picker after the title. */
+.traffic-title > h2 + * { min-width: 0; }
+.traffic-title + .panel-heading { padding-top: 6px; }
+/* Live on the title line, at its right end, the zoom after it. */
+.traffic-title .live-indicator { margin-left: auto; }
+.traffic-title .live-indicator + .flow-zoom { margin-left: 8px; }
 .flow-start-meta { margin-left: 6px; color: var(--dashboard-muted); font-size: 11px; }
 /*
  * The details panel takes its own column and the graph re-fits into what is left (both canvases

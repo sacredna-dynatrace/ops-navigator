@@ -8,7 +8,10 @@ import { useInfraProcesses, useProcessServices, type InfraProcess, type ProcessP
 import type { ResolvedTimeframe } from "../hooks/useTopologyData";
 import { PROCESS_GROUP, STATUS, VIRTUAL } from "../theme/colors";
 import type { InfraBlock, InfraGroup } from "./InfraBlocks";
-import { Details, InfraPanel, RuleControl, Section, formatPercent, readPercentRule, recall, remember, times, useRefetchOnRefresh, type FullScreen, type PercentRule } from "./InfraPanel";
+import { useSegmentMembers, segmentProcessGroupsQuery } from "../hooks/useSegmentMembers";
+import { hasAnyTag } from "../hooks/useInfraTags";
+import { useTagFilter } from "./SharedFilters";
+import { Details, InfraPanel, RuleControl, filterNothing, filterPhrase, Section, formatPercent, readPercentRule, recall, remember, times, useRefetchOnRefresh, type FullScreen, type PercentRule } from "./InfraPanel";
 import { GroupControl, serverGroupings, shortName, type ServerRef } from "./InfraServers";
 import { processLabel, processTechnology } from "./processTechnology";
 import type { RefreshControlProps } from "./RefreshControl";
@@ -103,14 +106,14 @@ const ProcessDetails = ({ process, rule, resolved, timeframe, servers, onClose, 
 };
 
 type InfraProcessesProps = {
-  timeframe: Timeframe; refresh: RefreshControlProps; full: FullScreen; layerSwitch: React.ReactNode;
+  timeframe: Timeframe; refresh: RefreshControlProps; full: FullScreen; layerSwitch: React.ReactNode; filters: React.ReactNode;
   /** Only what runs on this server; it was selected when the layer was switched to. */
   server: ServerRef | null; onClearServer: () => void;
   selectedId: string | null; onSelect: (id: string | null) => void; onOpenService: (id: string) => void; onOpenServer: (server: ServerRef) => void;
 };
 
 /** Every process group outside Kubernetes. What runs in pods is the Kubernetes layer. */
-export const InfraProcesses = ({ timeframe, refresh, full, layerSwitch, server, onClearServer, selectedId, onSelect, onOpenService, onOpenServer }: InfraProcessesProps) => {
+export const InfraProcesses = ({ timeframe, refresh, full, layerSwitch, filters, server, onClearServer, selectedId, onSelect, onOpenService, onOpenServer }: InfraProcessesProps) => {
   const [rule, setRule] = useState(() => readPercentRule(RULE_KEY, DEFAULT_RULE, Object.keys(RULE_NAMES) as ProcessRuleKind[]));
   const [groupChoice, setGroupChoice] = useState(() => recall(GROUP_KEY));
   const [redOnly, setRedOnly] = useState(false);
@@ -150,12 +153,18 @@ export const InfraProcesses = ({ timeframe, refresh, full, layerSwitch, server, 
     return new Set(total < WIDESPREAD_FROM ? [] : [...places].filter(([, at]) => at.size >= total * WIDESPREAD).map(([name]) => name));
   }, [processes]);
 
+  const { tags } = useTagFilter();
+  const segment = useSegmentMembers(segmentProcessGroupsQuery(resolved));
+  const filtering = { segment: segment.active, tags: tags.length > 0 };
+  // A group with the tag, or on a server with it.
+  const matching = useMemo(() => processes.filter((process) => (!segment.members || segment.members.has(process.id))
+    && (tags.length === 0 || hasAnyTag(process.tags, tags) || process.places.some((place) => hasAnyTag(servers.get(place.hostId)?.tagText ?? [], tags)))), [processes, segment.members, servers, tags]);
   // A server picked from a workload comes by its node id.
   const hostId = server ? hosts.servers.find((host) => host.id === server.id || (host.nodeId !== null && host.nodeId === server.nodeId))?.id ?? server.id : null;
-  const here = useMemo(() => (hostId === null ? processes : processes.flatMap((process) => {
+  const here = useMemo(() => (hostId === null ? matching : matching.flatMap((process) => {
     const places = process.places.filter((place) => place.hostId === hostId);
     return places.length > 0 ? [{ ...process, places }] : [];
-  })), [hostId, processes]);
+  })), [hostId, matching]);
   const shown = useMemo(() => (hideSystem ? here.filter((process) => !SYSTEM_PROCESS.test(process.name) && !widespread.has(process.name)) : here), [here, hideSystem, widespread]);
   const red = useMemo(() => shown.filter((process) => isRed(rule, process)), [rule, shown]);
   const groups = useMemo(() => buildGroups(redOnly ? red : shown, grouping, rule, servers), [grouping, red, redOnly, rule, servers, shown]);
@@ -164,11 +173,11 @@ export const InfraProcesses = ({ timeframe, refresh, full, layerSwitch, server, 
   const hiddenCount = here.length - shown.length;
   const unmeasured = shown.filter((process) => highest(process, "cpu") === null).length;
 
-  return <InfraPanel full={full} refresh={refresh} state={{ ...state, isLoading: state.isLoading || hosts.isLoading, errors: [...state.errors, ...hosts.errors.filter((error) => error.label !== "Open problems")], truncated: truncated.map((key) => QUERY_LABELS[key]) }} hasData={processes.length > 0}
+  return <InfraPanel full={full} refresh={refresh} filters={filters} state={{ ...state, isLoading: state.isLoading || hosts.isLoading || segment.isLoading, errors: [...state.errors, ...hosts.errors.filter((error) => error.label !== "Open problems"), ...(segment.error ? [{ label: "Process groups in the segment", message: segment.error }] : [])], truncated: [...truncated.map((key) => QUERY_LABELS[key]), ...(segment.truncated ? ["Process groups in the segment"] : [])] }} hasData={processes.length > 0}
     loadingText="Loading processes…" emptyText="No process running outside Kubernetes at the end of this timeframe."
-    nothingText={redOnly && shown.length > 0 ? `No process group ${rulePhrase(rule)} in this timeframe.` : server && here.length === 0 ? "No process outside Kubernetes on this server." : "No process group is left to show."}
+    nothingText={matching.length === 0 ? filterNothing(filtering, "process group") : redOnly && shown.length > 0 ? `No process group ${rulePhrase(rule)} in this timeframe.` : server && here.length === 0 ? "No process outside Kubernetes on this server." : "No process group is left to show."}
     picker={<>{layerSwitch}<GroupControl label="Group process groups by" base={[TECHNOLOGY, ...groupings.base]} tags={groupings.tags} value={grouping} onChange={(next) => { remember(GROUP_KEY, next); setGroupChoice(next); }} /></>}
-    summary={<>{server ? <>Processes on <b>{server.name}</b></> : "Every process running outside Kubernetes"} · {shown.length} process group{shown.length === 1 ? "" : "s"}{red.length > 0 ? ` · ${red.length} ${rulePhrase(rule)}` : ""}{unmeasured > 0 ? ` · ${unmeasured} without usage data` : ""}{hiddenCount > 0 ? ` · ${hiddenCount} system and agent groups hidden` : ""} · click one for where it runs</>}
+    summary={<>{server ? <>Processes on <b>{server.name}</b></> : "Every process running outside Kubernetes"} · {shown.length} process group{shown.length === 1 ? "" : "s"}{filterPhrase(filtering, matching.length, processes.length, "process groups")}{red.length > 0 ? ` · ${red.length} ${rulePhrase(rule)}` : ""}{unmeasured > 0 ? ` · ${unmeasured} without usage data` : ""}{hiddenCount > 0 ? ` · ${hiddenCount} system and agent groups hidden` : ""} · click one for where it runs</>}
     legend={<>
       <span><b className="flow-swatch" style={{ background: PROCESS_GROUP }} />process group</span>
       <span><b className="flow-swatch" style={{ background: STATUS.problem }} />{ruleLabel(rule)}</span>
@@ -181,7 +190,7 @@ export const InfraProcesses = ({ timeframe, refresh, full, layerSwitch, server, 
       <Switch value={hideSystem} onChange={setHideSystem}>Hide system and agents</Switch>
       {server && <Button onClick={onClearServer}><Button.Prefix><XmarkIcon /></Button.Prefix>Show all servers’ processes</Button>}
     </>}
-    redOnly={redOnly} onRedOnly={setRedOnly} groups={groups} pictureKey={["processes", grouping.value, hideSystem, server?.id ?? ""].join("|")} selectedId={selected?.id ?? null} onSelect={onSelect}
+    redOnly={redOnly} onRedOnly={setRedOnly} groups={groups} pictureKey={["processes", grouping.value, hideSystem, server?.id ?? "", tags.join(","), segment.active].join("|")} selectedId={selected?.id ?? null} onSelect={onSelect}
     // Its own instance per group: the services of the last one must not show under this one's name.
     details={selected && <ProcessDetails key={selected.id} process={selected} rule={rule} resolved={resolved} timeframe={timeframe} servers={servers} onClose={() => onSelect(null)} onOpenService={onOpenService} onOpenServer={onOpenServer} />} />;
 };

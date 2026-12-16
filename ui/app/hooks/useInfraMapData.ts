@@ -37,6 +37,8 @@ export type InfraHost = {
   memoryBytes: number | null;
   /** Tags as key and value; a tag without a value has an empty one. */
   tags: { key: string; value: string }[];
+  /** The same as written, for the tag filter: a Kubernetes node's own tags as well as its host's. */
+  tagText: string[];
   /** Percent, or null when nothing reports it: OneAgent in Discovery mode has no disk metrics. */
   cpu: number | null;
   memory: number | null;
@@ -142,6 +144,7 @@ const nodesQuery = (timeframe: ResolvedTimeframe) => `smartscapeNodes K8S_NODE, 
     | filter source_type == "K8S_NODE" and target_type == "HOST"
     | fields node = toString(source_id), host = toString(target_id)
   ], sourceField: id, lookupField: node, fields: { host }
+| lookup [fetch dt.entity.kubernetes_node, ${timeWindow(timeframe)} | fields id, tags], sourceField: classic, lookupField: id, fields: { tags }
 | limit ${INFRA_CAPS.nodes}`;
 
 /**
@@ -208,7 +211,7 @@ export const useInfraMapData = (timeframe: Timeframe, refreshedAt: number) => {
       return id ? [[id, {
         id, name: text(record, "name") || id, hostName: null, kind: "host", taskType: null, nodeId: null, cluster: null,
         hostGroup: text(record, "host_group") || null, zone: text(record, "zone") || null, os: text(record, "os") || null,
-        cores: numberOf(record, "cores"), memoryBytes: numberOf(record, "memory_total"), tags: strings(record, "tags").map(parseTag),
+        cores: numberOf(record, "cores"), memoryBytes: numberOf(record, "memory_total"), tags: strings(record, "tags").map(parseTag), tagText: strings(record, "tags"),
         cpu: numberOf(record, "cpu"), memory: numberOf(record, "memory"), disk: numberOf(record, "disk"), problems: open.get(id) ?? 0,
       }] as const] : [];
     }));
@@ -219,13 +222,14 @@ export const useInfraMapData = (timeframe: Timeframe, refreshedAt: number) => {
       const named = (open.get(id) ?? 0) + (open.get(text(record, "classic")) ?? 0);
       const name = text(record, "name") || id;
       const host = byId.get(text(record, "host"));
+      const nodeTags = strings(record, "tags");
       if (host) {
-        byId.set(host.id, { ...host, name, hostName: host.name.split(".")[0] === name.split(".")[0] ? null : host.name, nodeId: id, cluster, problems: Math.max(host.problems, named) });
+        byId.set(host.id, { ...host, tagText: [...new Set([...host.tagText, ...nodeTags])], name, hostName: host.name.split(".")[0] === name.split(".")[0] ? null : host.name, nodeId: id, cluster, problems: Math.max(host.problems, named) });
         continue;
       }
       const used = usage.get(`${cluster ?? ""}/${name}`);
       byId.set(id, {
-        id, name, hostName: null, kind: "node", taskType: null, nodeId: id, cluster, hostGroup: null, zone: null, os: null, tags: [], disk: null, problems: named,
+        id, name, hostName: null, kind: "node", taskType: null, nodeId: id, cluster, hostGroup: null, zone: null, os: null, tags: [], tagText: nodeTags, disk: null, problems: named,
         cores: used ? numberOf(used, "cores") : null, memoryBytes: used ? numberOf(used, "memory_total") : null,
         cpu: used ? numberOf(used, "cpu") : null, memory: used ? numberOf(used, "memory") : null,
       });
@@ -239,7 +243,7 @@ export const useInfraMapData = (timeframe: Timeframe, refreshedAt: number) => {
       byId.set(id, {
         id, name: text(record, "family") || text(record, "name") || id, hostName: text(record, "address").split(".")[0] || null, kind: "task", taskType: TASK_TYPES[text(record, "vendor")] ?? "Container instance",
         nodeId: null, cluster: text(record, "cluster") || null, hostGroup: text(record, "host_group") || null, zone: null, os: text(record, "os") || null,
-        cores: numberOf(record, "cores"), memoryBytes: limit, tags: strings(record, "tags").map(parseTag),
+        cores: numberOf(record, "cores"), memoryBytes: limit, tags: strings(record, "tags").map(parseTag), tagText: strings(record, "tags"),
         cpu: numberOf(record, "cpu"), memory: used !== null && limit ? (100 * used) / limit : null, disk: null, problems: open.get(id) ?? 0,
       });
     }

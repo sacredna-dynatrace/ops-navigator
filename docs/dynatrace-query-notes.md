@@ -967,6 +967,21 @@ every page. How each page applies them, verified on tenant B:
   summarize (`iAny(entity_tags[] == "...")`), the same strings as service tags but for every entity
   Davis attached, hosts included. Whether segments narrow `dt.davis.problems` could not be checked:
   dtctl has no option to apply a segment.
+- **Service flow and Infra map (1.0.81):** their own queries stay outside the segment
+  (`filterSegments: []`) - on the call graph a segment would cut calls out of the middle of a chain,
+  and on the infra queries it would reach into the lookups that name things. Instead one small metric
+  query per view runs inside it (`useSegmentMembers`) and lists the entities in the segment: services
+  by `dt.service.request.count`, servers by host, process and Kubernetes node metrics, workloads by
+  container and pod metrics, process groups by `dt.process.cpu.usage` (so Discovery-mode groups are
+  never in a segment). A segment with no conditions on those metrics returns everything and narrows
+  nothing. dtctl cannot apply a segment, so the narrowing was checked in the UI only.
+- **Tags in the Service flow** pick services by their own tags; the flow keeps every path through them
+  (tenant A, one tag: 152 services picked, 251 drawn). **Tags in the Infra map** are the
+  infrastructure's own, not the services': only 22 of tenant A's 157 service tags are on any host and 44
+  on any process group. A server matches by its host's or its Kubernetes node's tags; a process group by
+  its own or its servers'; a workload, which carries no tags (nor do namespaces and clusters), by the nodes
+  its pods run on. The selection is the one all pages share, so a service tag from another page usually
+  matches nothing there: the layer says so and offers "Clear tags".
 - Selector values escape `~` and `"` with a leading `~`.
 
 ## Service flow view
@@ -1005,7 +1020,7 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   backwards: 228 of 414 calls on tenant D's whole-tenant view. With the longest only calls that close
   a cycle point back (17 of 414); the rest point right, some across columns. The cost is width:
   tenant D runs 17 columns deep (19 with RUM and the no-calls column), so "Fit to width" shrinks
-  to 0.3 and the labels are only readable at "Actual size".
+  to 0.3 and the labels are only readable zoomed in. ("Actual size" went in 1.0.80: the zoom goes to 4x, past 100% from 0.3.)
 - Columns draw every service by default; a Top N cap is optional, and it stops the walk: a service
   left out does not pull in what only it calls. Failing services (≥5% failed) take the slots first.
 - A call that closes a cycle is drawn only for the selected node, and the highlight follows forward
@@ -1081,6 +1096,18 @@ The traffic map had the same traps the Infra map was built around:
   thing in the infra map (`?view=infra&show=…&select=…`, `infraSearch`). A pod is found there by namespace and
   workload, which is all the traffic map knows of it. Names go over two lines, cut in the middle as in
   the infra map: hosts of one system share their start and their end.
+- **Overview** (`TrafficOverview.tsx`, Map | Overview beside the map's controls): every node with a
+  relationship as a block in the map's four columns, drawn by the service flow's overview. Tenant A: 927
+  blocks (631 services, 204 workloads and process groups, 91 hosts) where the map draws 10 or 30 per
+  column; 1,130 with the 203 unconnected ones. Hovering a host lights its process group, the 6 services
+  in it and their callers. Top N and the sort shape the map only and are hidden there.
+- **Three canvases since 1.0.82:** `Overview | Fit to width | Top N`, as the service flow's. "Fit to
+  width" draws the same nodes with the service flow's graph (`TrafficFit`): named boxes with their figure,
+  shrunk to the panel, calls quiet past 150 with the hovered path lit. Tenant A: 943 nodes, a canvas 38,878
+  px tall, so the overview stays the default; an optional Top N per column (by open problems, then
+  traffic) cuts it to 31. "Top N" is the original animated map - traffic bands, particles, the external
+  callers box and the per-column sort, which only it has. Drawing every node there was not an option:
+  92 px rows (58,000 px for 631 services) and up to 10 SMIL particles per call.
 - **Links** to other apps always froze the timeframe: `ROLLING` in `TileLinks.ts` had lost its
   backslashes and matched nothing, so "Last 2 hours" opened as a fixed window.
 

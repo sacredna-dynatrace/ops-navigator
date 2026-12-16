@@ -9,7 +9,7 @@ type DqlRecord = Record<string, unknown>;
 
 export type FlowQueryKey = "services" | "frontends" | "health" | "problems";
 
-export type FlowService = { id: string; name: string; type: string; calls: string[] };
+export type FlowService = { id: string; name: string; type: string; calls: string[]; tags: string[] };
 export type FlowApp = { id: string; name: string; entries: string[] };
 export type FlowHealth = { requests: number; failureRate: number; p50: number | null; p95: number | null };
 
@@ -30,7 +30,7 @@ const timeWindow = (timeframe: ResolvedTimeframe) => `from: "${timeframe.from}",
  * shows no callees and the flow stops at it.
  */
 const servicesQuery = (timeframe: ResolvedTimeframe) => `fetch dt.entity.service, ${timeWindow(timeframe)}
-| fields id, name = entity.name, service_type = serviceType, calls = calls[dt.entity.service]
+| fields id, name = entity.name, service_type = serviceType, calls = calls[dt.entity.service], tags
 | limit ${FLOW_CAPS.services}`;
 
 /**
@@ -79,7 +79,7 @@ export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) =>
 
   const serviceMap = useMemo(() => new Map<string, FlowService>(records(servicesData).flatMap((record) => {
     const id = text(record, "id");
-    return id ? [[id, { id, name: text(record, "name") || id, type: text(record, "service_type"), calls: strings(record, "calls") }] as const] : [];
+    return id ? [[id, { id, name: text(record, "name") || id, type: text(record, "service_type"), calls: strings(record, "calls"), tags: strings(record, "tags") }] as const] : [];
   })), [servicesData]);
 
   const apps = useMemo<FlowApp[]>(() => {

@@ -8,7 +8,10 @@ import { workloadKey } from "../hooks/useInfraWorkloads";
 import type { ResolvedTimeframe } from "../hooks/useTopologyData";
 import { CONTAINER_TASK, STATUS, TIER, VIRTUAL } from "../theme/colors";
 import type { InfraBlock, InfraGroup } from "./InfraBlocks";
-import { Details, InfraPanel, RuleControl, Section, formatPercent, readPercentRule, recall, remember, times, useRefetchOnRefresh, type FullScreen, type PercentRule } from "./InfraPanel";
+import { useSegmentMembers, segmentServersQuery } from "../hooks/useSegmentMembers";
+import { hasAnyTag } from "../hooks/useInfraTags";
+import { useTagFilter } from "./SharedFilters";
+import { Details, InfraPanel, RuleControl, filterNothing, filterPhrase, Section, formatPercent, readPercentRule, recall, remember, times, useRefetchOnRefresh, type FullScreen, type PercentRule } from "./InfraPanel";
 import type { RefreshControlProps } from "./RefreshControl";
 import { buildEntityLink } from "./TileLinks";
 
@@ -148,39 +151,47 @@ const ServerDetails = ({ server, rule, resolved, timeframe, onClose, onOpenServi
 export type ServerRef = { id: string; nodeId: string | null; name: string; cluster: string | null };
 
 type InfraServersProps = {
-  timeframe: Timeframe; refresh: RefreshControlProps; full: FullScreen; layerSwitch: React.ReactNode;
+  timeframe: Timeframe; refresh: RefreshControlProps; full: FullScreen; layerSwitch: React.ReactNode; filters: React.ReactNode;
   selected: ServerRef | null; onSelect: (server: ServerRef | null) => void; onOpenService: (id: string) => void; onOpenWorkload: (key: string) => void; onOpenProcess: (id: string) => void;
 };
 
 /** Every monitored host and Kubernetes node, grouped by where it belongs. */
-export const InfraServers = ({ timeframe, refresh, full, layerSwitch, selected: picked, onSelect, onOpenService, onOpenWorkload, onOpenProcess }: InfraServersProps) => {
+export const InfraServers = ({ timeframe, refresh, full, layerSwitch, filters, selected: picked, onSelect, onOpenService, onOpenWorkload, onOpenProcess }: InfraServersProps) => {
   const [rule, setRule] = useState(() => readPercentRule(RULE_KEY, DEFAULT_RULE, Object.keys(RULE_NAMES) as ServerRuleKind[]));
   const [groupChoice, setGroupChoice] = useState(() => recall(GROUP_KEY));
   const [redOnly, setRedOnly] = useState(false);
-  const { servers, resolved, refetch, truncated, ...state } = useInfraMapData(timeframe, refresh.refreshedAt);
+  const { servers: all, resolved, refetch, truncated, ...state } = useInfraMapData(timeframe, refresh.refreshedAt);
   useRefetchOnRefresh(timeframe, refresh.refreshedAt, refetch);
+  const { tags: tagFilter } = useTagFilter();
+  const segment = useSegmentMembers(segmentServersQuery(resolved));
+  const filtering = { segment: segment.active, tags: tagFilter.length > 0 };
+  // A Kubernetes node is in a segment by its cluster and node name; the others by id.
+  const servers = useMemo(() => all.filter((server) => (!segment.members || segment.members.has(server.id) || (server.cluster !== null && segment.members.has(`${server.cluster}/${server.name}`)))
+    && (tagFilter.length === 0 || hasAnyTag(server.tagText, tagFilter))), [all, segment.members, tagFilter]);
 
-  const outside = useMemo(() => servers.filter((server) => server.cluster === null), [servers]);
+  // The groupings go by every server, so a filter does not change what they can be grouped by.
+  const outside = useMemo(() => all.filter((server) => server.cluster === null), [all]);
   const { base, tags } = useMemo(() => serverGroupings(outside), [outside]);
   const grouping = useMemo(() => [...base, ...tags].find((option) => option.value === groupChoice) ?? base[0], [base, groupChoice, tags]);
   const red = useMemo(() => servers.filter((server) => isRed(rule, server)), [rule, servers]);
   const groups = useMemo(() => buildGroups(redOnly ? red : servers, grouping, rule), [grouping, red, redOnly, rule, servers]);
-  const selected = picked ? servers.find((server) => server.id === picked.id || server.nodeId === picked.id) ?? null : null;
+  const selected = picked ? all.find((server) => server.id === picked.id || server.nodeId === picked.id) ?? null : null;
   // A server that came by a link is known by its id only; the other layers need its node and name.
   useEffect(() => {
     if (picked && picked.name === "" && selected) onSelect({ id: selected.id, nodeId: selected.nodeId, name: selected.name, cluster: selected.cluster });
   }, [onSelect, picked, selected]);
   const select = (id: string | null) => {
-    const server = servers.find((candidate) => candidate.id === id);
+    const server = all.find((candidate) => candidate.id === id);
     onSelect(server ? { id: server.id, nodeId: server.nodeId, name: server.name, cluster: server.cluster } : null);
   };
-  const nodeCount = servers.filter((server) => server.nodeId).length;
-  const taskCount = servers.filter((server) => server.kind === "task").length;
+  const nodeCount = all.filter((server) => server.nodeId).length;
+  const taskCount = all.filter((server) => server.kind === "task").length;
 
-  return <InfraPanel full={full} refresh={refresh} state={{ ...state, truncated: truncated.map((key) => QUERY_LABELS[key]) }} hasData={servers.length > 0}
-    loadingText="Loading hosts and Kubernetes nodes…" emptyText="No monitored host, Kubernetes node or container task in this timeframe." nothingText={`No server ${rulePhrase(rule)} in this timeframe.`}
+  return <InfraPanel full={full} refresh={refresh} filters={filters} hasData={all.length > 0}
+    state={{ ...state, isLoading: state.isLoading || segment.isLoading, errors: segment.error ? [...state.errors, { label: "Servers in the segment", message: segment.error }] : state.errors, truncated: [...truncated.map((key) => QUERY_LABELS[key]), ...(segment.truncated ? ["Servers in the segment"] : [])] }}
+    loadingText="Loading hosts and Kubernetes nodes…" emptyText="No monitored host, Kubernetes node or container task in this timeframe." nothingText={servers.length === 0 ? filterNothing(filtering, "server") : `No server ${rulePhrase(rule)} in this timeframe.`}
     picker={<>{layerSwitch}<GroupControl label="Group servers outside Kubernetes by" base={base} tags={tags} value={grouping} onChange={(next) => { remember(GROUP_KEY, next); setGroupChoice(next); }} /></>}
-    summary={<>Every monitored host{nodeCount > 0 || taskCount === 0 ? " and Kubernetes node" : ""}{taskCount > 0 ? " and container task" : ""} · {servers.length} in total{nodeCount > 0 ? `, ${nodeCount} of them Kubernetes nodes grouped by cluster` : ""}{taskCount > 0 ? `, ${taskCount} container tasks on servers the provider runs` : ""}{red.length > 0 ? ` · ${red.length} ${rulePhrase(rule)}` : ""} · click a server for what runs on it</>}
+    summary={<>Every monitored host{nodeCount > 0 || taskCount === 0 ? " and Kubernetes node" : ""}{taskCount > 0 ? " and container task" : ""} · {all.length} in total{nodeCount > 0 ? `, ${nodeCount} of them Kubernetes nodes grouped by cluster` : ""}{taskCount > 0 ? `, ${taskCount} container tasks on servers the provider runs` : ""}{filterPhrase(filtering, servers.length, all.length, "servers")}{red.length > 0 ? ` · ${red.length} ${rulePhrase(rule)}` : ""} · click a server for what runs on it</>}
     legend={<>
       <span><b className="flow-swatch" style={{ background: TIER.infrastructure }} />host</span>
       <span><b className="flow-swatch" style={{ background: TIER.paas }} />Kubernetes node</span>
@@ -191,7 +202,7 @@ export const InfraServers = ({ timeframe, refresh, full, layerSwitch, selected: 
       <span>Bar: {rule.kind === "disk" ? "fullest disk" : rule.kind === "memory" ? "average memory use" : "average CPU use"} in the timeframe</span>
     </>}
     controls={<RuleControl names={RULE_NAMES} value={rule} onChange={(next) => { remember(RULE_KEY, JSON.stringify(next)); setRule(next); }} />}
-    redOnly={redOnly} onRedOnly={setRedOnly} groups={groups} pictureKey={`servers|${grouping.value}`} selectedId={selected?.id ?? null} onSelect={select}
+    redOnly={redOnly} onRedOnly={setRedOnly} groups={groups} pictureKey={`servers|${grouping.value}|${tagFilter.join(",")}|${segment.active}`} selectedId={selected?.id ?? null} onSelect={select}
     // Its own instance per server: the lists of the last one must not show under this one's name.
     details={selected && <ServerDetails key={selected.id} server={selected} rule={rule} resolved={resolved} timeframe={timeframe} onClose={() => onSelect(null)} onOpenService={onOpenService} onOpenWorkload={onOpenWorkload} onOpenProcess={onOpenProcess} />} />;
 };

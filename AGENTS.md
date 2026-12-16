@@ -160,6 +160,7 @@ ui/
       Header.tsx             # Top nav bar: app title and navigation links
       ServiceFlowView.tsx    # Topology's Service flow view — every service a RUM app or service reaches, by call depth (classic `calls`)
       ServiceFlowOverview.tsx # Its Overview canvas — every service as a small block, for tenants too large to draw node by node
+      TrafficOverview.tsx    # The traffic map's Overview and Fit to width: every node with a relationship, on the service flow's canvases (Top N is TopologyGraph)
       InfraMapView.tsx       # Topology's Infra map view — switches between its layers and carries the selection from one to the other
       InfraServers.tsx       # Servers layer: every host and Kubernetes node, by cluster, host group, zone or tag
       InfraWorkloads.tsx     # Kubernetes layer: every workload against its own limits
@@ -167,6 +168,8 @@ ui/
       InfraPanel.tsx         # What the layers share: frame, red rule control, details column
       InfraBlocks.tsx        # Their canvas: packs the boxes, sizes the blocks to the panel
     hooks/useInfraMapData.ts # Servers layer's queries; useInfraWorkloads.ts and useInfraProcesses.ts have the other layers'
+    hooks/useSegmentMembers.ts # Which services/servers/workloads/process groups the selected segment keeps (Service flow, Infra map)
+    hooks/useInfraTags.ts    # The Infra map's tag list and matching: tags of hosts, nodes and process groups
     hooks/useFlowViewport.ts # Zoom (wheel, buttons), drag and measured size for the Service flow and Infra map canvases
     pages/
       BlastRadius.tsx        # "/blast-radius" route (landing page; "/" redirects here) — a Davis problem drawn as rings around its root cause

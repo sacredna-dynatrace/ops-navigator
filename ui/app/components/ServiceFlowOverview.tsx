@@ -34,12 +34,14 @@ const TALL_CELL = 58;
 /** Lit calls drawn one by one; past this only the selected service's own calls are drawn. */
 const MAX_LIT_EDGES = 600;
 
-type Group = { label: string; short: string; nodes: FlowNode[] };
+type Group = { depth: number; label: string; short: string; nodes: FlowNode[] };
 
 const shortLabel = (label: string) => label === "Entry points" || label === "Entry services" ? "Entry"
   : label === "No service calls" ? "No calls"
   : label.startsWith("RUM application") ? "RUM"
   : label === "Selected service" ? "Start"
+  : label === "Workloads / processes" ? "Workloads"
+  : label === "Infrastructure" ? "Infra"
   : label.replace("Call depth ", "Depth ");
 
 /** Consecutive layout columns under one heading are one group: the "No service calls" column already wraps. */
@@ -50,7 +52,7 @@ const groupsOf = (layout: ServiceFlowLayout): Group[] => {
   for (const depth of [...byDepth.keys()].sort((a, b) => a - b)) {
     const nodes = [...(byDepth.get(depth) ?? [])].sort((a, b) => a.row - b.row);
     const label = layout.columnLabels.get(depth);
-    if (label !== undefined || groups.length === 0) groups.push({ label: label ?? "", short: shortLabel(label ?? ""), nodes });
+    if (label !== undefined || groups.length === 0) groups.push({ depth, label: label ?? "", short: shortLabel(label ?? ""), nodes });
     else groups[groups.length - 1].nodes.push(...nodes);
   }
   return groups;
@@ -106,9 +108,14 @@ type ServiceFlowOverviewProps = {
   /** Full screen: fill the height the canvas has instead of TARGET_HEIGHT. */
   fill: boolean;
   view: FlowZoom;
+  /** A block's colour and its hover title's second line, for a caller whose nodes are not services (the traffic map). */
+  colorOf?: (node: FlowNode) => string;
+  describe?: (node: FlowNode) => string;
+  /** A heading's count in place of its block count, by the group's first column: the traffic map's "352 / 377". */
+  columnCounts?: ReadonlyMap<number, string>;
 };
 
-export const ServiceFlowOverview = ({ layout, rates, alerted, rule, selectedId, onSelect, fill, view }: ServiceFlowOverviewProps) => {
+export const ServiceFlowOverview = ({ layout, rates, alerted, rule, selectedId, onSelect, fill, view, colorOf = accent, describe, columnCounts }: ServiceFlowOverviewProps) => {
   const { size, frameRef, frameProps } = useFlowViewport(view);
   const { width: available, height: availableHeight } = size;
   const { zoom } = view;
@@ -179,7 +186,7 @@ export const ServiceFlowOverview = ({ layout, rates, alerted, rule, selectedId, 
           const wide = span >= 96 || span * zoom >= 160;
           return <g key={`${group.label}-${index}`}>
             <text className="flow-column-label" x={groupX[index]} y={14} style={{ fontSize: headingSize, letterSpacing: 0.6 / zoom }}>{wide ? group.label : group.short}</text>
-            <text className="flow-overview-count" x={groupX[index]} y={28} style={{ fontSize: headingSize }}>{group.nodes.length}</text>
+            <text className="flow-overview-count" x={groupX[index]} y={28} style={{ fontSize: headingSize }}>{columnCounts?.get(group.depth) ?? group.nodes.length}</text>
           </g>;
         })}
         {/* Every call, faint: where traffic goes in bulk. Hidden while a path is lit. */}
@@ -204,8 +211,8 @@ export const ServiceFlowOverview = ({ layout, rates, alerted, rule, selectedId, 
           return <g key={node.id} className={`flow-block${dimmed ? " is-dimmed" : ""}${selected ? " is-selected" : ""}`} transform={`translate(${at.x} ${at.y})`}
             tabIndex={0} role="button" aria-label={node.name} onClick={select} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(event); } }}
             onMouseEnter={() => setHoverId(node.id)} onMouseLeave={() => setHoverId((current) => (current === node.id ? null : current))}>
-            <title>{`${node.name}\n${node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${describeRate(rate, rule, failing)}`}`}</title>
-            <rect width={blockWidth} height={blockHeight} rx={2} fill={failing ? STATUS.problem : accent(node)} stroke={selected ? ACTIVE : undefined} strokeWidth={selected ? 2 : 0} />
+            <title>{`${node.name}\n${describe ? describe(node) : node.kind === "app" ? "RUM application" : `${serviceTypeLabel(node.type)} · ${describeRate(rate, rule, failing)}`}`}</title>
+            <rect width={blockWidth} height={blockHeight} rx={2} fill={failing ? STATUS.problem : colorOf(node)} stroke={selected ? ACTIVE : undefined} strokeWidth={selected ? 2 : 0} />
             {name.length > 0 && <text className="flow-block-name" style={{ fontSize: nameSize / zoom }}>{name.map((line, index) => <tspan key={index} x={4 / zoom} y={blockHeight / 2 + (index - (name.length - 1) / 2) * lineHeight + (nameSize * 0.35) / zoom}>{line}</tspan>)}</text>}
           </g>;
         })}

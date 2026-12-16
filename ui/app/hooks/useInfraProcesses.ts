@@ -30,6 +30,8 @@ export type InfraProcess = {
   technologies: string[];
   places: ProcessPlace[];
   problems: number;
+  /** The group's own tags, for the tag filter. */
+  tags: string[];
 };
 
 /** What still ran at the end of the timeframe. A restarted process is a new one, and its place may be gone. */
@@ -55,7 +57,7 @@ const usageQuery = (timeframe: ResolvedTimeframe) => `timeseries {
 
 /** The name someone may have given the group, and what is in it. */
 const groupsQuery = (timeframe: ResolvedTimeframe) => `fetch dt.entity.process_group, ${timeWindow(timeframe)}
-| fields id, name = entity.name, technologies = softwareTechnologies
+| fields id, name = entity.name, technologies = softwareTechnologies, tags
 | limit ${PROCESS_CAPS.groups}`;
 
 export const useInfraProcesses = (timeframe: Timeframe, refreshedAt: number) => {
@@ -80,7 +82,7 @@ export const useInfraProcesses = (timeframe: Timeframe, refreshedAt: number) => 
       const hostId = text(record, "host");
       const group = known.get(id);
       const process = byId.get(id) ?? {
-        id, name: (group && text(group, "name")) || text(record, "name") || id, places: [], problems: open.get(id) ?? 0,
+        id, name: (group && text(group, "name")) || text(record, "name") || id, places: [], problems: open.get(id) ?? 0, tags: group ? strings(group, "tags") : [],
         technologies: [...new Set((group ? strings(group, "technologies") : []).flatMap((item) => /^type:([^,]+)/.exec(item)?.[1] ?? []))],
       };
       const instances = strings(record, "instances");
