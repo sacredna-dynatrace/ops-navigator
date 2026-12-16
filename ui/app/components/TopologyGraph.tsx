@@ -1,3 +1,4 @@
+import { nameInside } from "./blockText";
 import React, { useMemo } from "react";
 import { ACTIVE, GRID, PROCESS_GROUP, STATUS, TIER as TIER_COLORS, VIRTUAL } from "../theme/colors";
 import { StatusIcon, StatusMark } from "./StatusMark";
@@ -84,6 +85,10 @@ type TopologyGraphProps = {
 // Four columns of 120px nodes inside a 1000px canvas, which is what the graph panel offers at the
 // dashboard max width - wider than this and the shell starts scrolling horizontally.
 const NODE_WIDTH = 120;
+/** Room for a name beside the status mark, in ems of the bold 10.5 px name font. */
+const NAME_ROOM = 84 / 11.5;
+/** A host goes without its domain, which all of them share; the title has the whole name. */
+const nodeName = (node: TopologyNode) => nameInside(node.kind === "infrastructure" && !/^[\d.]+$/.test(node.name) ? node.name.split(".")[0] || node.name : node.name, NAME_ROOM, 2);
 const NODE_HALF = NODE_WIDTH / 2;
 const columnX = { rum: 80, service: 360, paas: 640, infrastructure: 920 } as const;
 const columnLabels = { rum: "RUM applications", service: "Services", paas: "Workloads / processes", infrastructure: "Infrastructure" } as const;
@@ -584,7 +589,11 @@ export const TopologyGraph = ({ nodes, edges, sortBy, perColumn = DEFAULT_DRAWN_
               </>;
             })()}
           </g>;
-          return <g key={node.id} className="topology-node" role="button" tabIndex={0} aria-label={`${node.name}, ${formatNodeValue(node)}${problems > 0 ? `, ${problems} open problems` : ", no open problems"}`} onClick={() => selectNode(node)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") selectNode(node); }}><rect x={position.x - NODE_HALF} y={position.y - 29} width={NODE_WIDTH} height="58" rx="8" fill="white" stroke={selected ? ACTIVE : outline(node)} strokeWidth={selected ? 3 : 1.5} /><StatusMark x={position.x - NODE_HALF + 16} y={position.y} problem={problems > 0} /><title>{problems > 0 ? `${node.name} - ${problems} open problem${problems === 1 ? "" : "s"}` : node.name}</title><text x={position.x - NODE_HALF + 28} y={position.y - 4} className="topology-node-name">{node.name.length > 14 ? `${node.name.slice(0, 13)}…` : node.name}</text><text x={position.x - NODE_HALF + 28} y={position.y + 14} className="topology-node-meta">{formatNodeValue(node)}</text>{(node.members ?? node.processes) && <g className="topology-node-badge"><rect x={position.x + NODE_HALF - 38} y={position.y - 38} width="34" height="18" rx="9" fill={outline(node)} /><text x={position.x + NODE_HALF - 21} y={position.y - 25} textAnchor="middle">×{(node.members ?? node.processes)?.length}</text></g>}</g>;
+          return <g key={node.id} className="topology-node" role="button" tabIndex={0} aria-label={`${node.name}, ${formatNodeValue(node)}${problems > 0 ? `, ${problems} open problems` : ", no open problems"}`} onClick={() => selectNode(node)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") selectNode(node); }}><rect x={position.x - NODE_HALF} y={position.y - 29} width={NODE_WIDTH} height="58" rx="8" fill="white" stroke={selected ? ACTIVE : outline(node)} strokeWidth={selected ? 3 : 1.5} /><StatusMark x={position.x - NODE_HALF + 16} y={position.y} problem={problems > 0} /><title>{problems > 0 ? `${node.name} - ${problems} open problem${problems === 1 ? "" : "s"}` : node.name}</title>{(() => {
+            // Two lines, cut in the middle: names of one system share their start and their end.
+            const lines = nodeName(node);
+            return <><text x={position.x - NODE_HALF + 28} y={position.y - (lines.length > 1 ? 11 : 4)} className="topology-node-name">{lines.map((line, index) => <tspan key={index} x={position.x - NODE_HALF + 28} dy={index === 0 ? 0 : 12.5}>{line}</tspan>)}</text><text x={position.x - NODE_HALF + 28} y={position.y + (lines.length > 1 ? 18 : 14)} className="topology-node-meta">{formatNodeValue(node)}</text></>;
+          })()}{(node.members ?? node.processes) && <g className="topology-node-badge"><rect x={position.x + NODE_HALF - 38} y={position.y - 38} width="34" height="18" rx="9" fill={outline(node)} /><text x={position.x + NODE_HALF - 21} y={position.y - 25} textAnchor="middle">×{(node.members ?? node.processes)?.length}</text></g>}</g>;
         })}
       </svg>
       </div>

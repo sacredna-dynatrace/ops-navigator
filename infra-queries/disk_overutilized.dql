@@ -1,4 +1,5 @@
-//Over-utilized disks: above 95% at some point in 30 days, 50 GiB or larger. GiB.
+//Over-utilized disks: above 95% at some point in 30 days, any size. GiB.
+// No size floor: tenant F's 10 GiB /var reached 100% and was not listed while it had one.
 // p90 of the hourly peaks - percentile(..., scalar: true) returned the 30-day maximum (tenant D, 432 of 432 disks).
 timeseries {
   disk_percent = max(dt.host.disk.used.percent),
@@ -28,7 +29,7 @@ timeseries {
     max_disk_percent = round(max_disk_percent), p90_disk_percent = round(p90_disk_percent), avg_disk_percent = round(avg_disk_percent)
 // disks_analyzed: every disk looked at, so the report can tell "none over 95%" from "no disk data"
 // (tenant B has no OneAgent hosts: 0 disks, which read as "no disk went above 95%").
-| fieldsAdd over = disk_size_gib >= 50 and max_disk_percent > 95
+| fieldsAdd over = max_disk_percent > 95
 | sort over desc, p90_disk_percent desc
 | summarize {disks_analyzed = count(), count = countIf(over), examples = collectArray(if(over,
   record(dt.entity.host.name, dt.entity.disk.name, disk_size_gib, used_gib, never_used_gib, max_disk_percent, p90_disk_percent, avg_disk_percent))

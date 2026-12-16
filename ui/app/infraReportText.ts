@@ -161,14 +161,14 @@ export const CRITERIA: Record<string, { Korean: string[]; English: string[] }> =
   },
   disk: {
     Korean: [
-      "지난 30일 동안 50 GiB 이상 디스크를 봅니다. 컨테이너 파일시스템과 최근 24시간 데이터가 없는 호스트의 디스크는 뺍니다.",
-      "과다 사용: 한 번이라도 사용률이 95%를 넘었습니다. 가득 차면 장애로 이어지므로 한 번만 넘어도 표시합니다.",
-      "과소 사용: 30일 내내 사용률이 50% 미만입니다. 권장 크기는 30일 중 가장 많이 썼을 때의 130%이며, 10 GiB 단위로 올리고 최소 20 GiB입니다.",
+      "지난 30일 동안의 디스크를 봅니다. 컨테이너 파일시스템과 최근 24시간 데이터가 없는 호스트의 디스크는 뺍니다.",
+      "과다 사용: 크기와 관계없이 한 번이라도 사용률이 95%를 넘었습니다. 작은 디스크가 차도 장애로 이어지므로 한 번만 넘어도 표시합니다.",
+      "과소 사용: 50 GiB 이상이고 30일 내내 사용률이 50% 미만입니다. 권장 크기는 30일 중 가장 많이 썼을 때의 130%이며, 10 GiB 단위로 올리고 최소 20 GiB입니다.",
     ],
     English: [
-      "Disks of 50 GiB or more over the last 30 days, leaving out container filesystems and hosts with no data in the last 24 hours.",
-      "Over-utilized: above 95% use at least once. A full disk causes an outage, so once is enough.",
-      "Under-utilized: under 50% use for all 30 days. The recommended size is 130% of the most ever used, rounded up to 10 GiB and at least 20 GiB.",
+      "Disks over the last 30 days, leaving out container filesystems and hosts with no data in the last 24 hours.",
+      "Over-utilized: above 95% use at least once, whatever the size. A small disk that fills up causes an outage too, so once is enough.",
+      "Under-utilized: 50 GiB or more and under 50% use for all 30 days. The recommended size is 130% of the most ever used, rounded up to 10 GiB and at least 20 GiB.",
     ],
   },
   network: {
@@ -391,8 +391,9 @@ const HOST_ACTIONS = { UNDERPROVISIONED: 1, UNUSED: 2, OVERPROVISIONED: 3, BURST
 // Short names in the text; the tables keep the long ones with their pointers.
 const HOST_SHORT = { KUBERNETES_NODE: ["Kubernetes 노드", "Kubernetes nodes"], NOT_REPORTING: ["24시간 데이터 없음", "no data for 24 h"] };
 const hostGroupLabel = (group, language) => (HOST_SHORT[group.utilization] ? HOST_SHORT[group.utilization][isKorean(language) ? 0 : 1] : findingLabel(group.utilization, language)) + (group.k8s_cluster ? " (" + String(group.k8s_cluster) + ")" : "");
-// "82%" rather than "82~82%" for a group whose hosts all sit at one value.
-const span = (min, max) => (fmt(min) === fmt(max) ? fmt(min) : fmt(min) + "~" + fmt(max));
+// "82%" rather than "82–82%" for a group whose hosts all sit at one value. An en dash, not "~": two
+// tildes on one line are strikethrough in the notebook's Markdown (tenant F: "18~29 · CPU sustained p90 14~24").
+const span = (min, max) => (fmt(min) === fmt(max) ? fmt(min) : fmt(min) + "–" + fmt(max));
 const hostRange = (group, language) => {
   const ko = isKorean(language);
   // Groups saved before v26 have no sustained CPU.
@@ -448,7 +449,9 @@ const writeDisk = (byName, language, titles) => {
   else {
     const first = under[0] ?? {};
     const groups = firstNested(under, "groups");
-    if (groups.length === 0) overview.push("- " + (ko ? "줄일 만한 디스크(50 GiB 이상, 사용률 50% 미만)는 없습니다." : "No disk to shrink (50 GiB or more, under 50% use)."));
+    // How many disks were looked at, so "none" does not read as "no data" (tenant F: 24 disks, 4 of 50 GiB or more).
+    const looked = num(first.disks_analyzed) === null ? "" : ko ? " (분석한 디스크 " + counted(first.disks_analyzed, language) + " 중 50 GiB 이상 " + counted(first.large_disks, language) + ")" : " (" + fmt(first.disks_analyzed) + " disks analyzed, " + fmt(first.large_disks) + " of 50 GiB or more)";
+    if (groups.length === 0) overview.push("- " + (ko ? "줄일 만한 디스크(50 GiB 이상, 사용률 50% 미만)는 없습니다" : "No disk to shrink (50 GiB or more, under 50% use)") + looked + ".");
     else {
       overview.push("- " + (ko ? "사용률 50% 미만 디스크 " + counted(first.disk_count, language) + "(" + counted(first.group_count, language) + " 그룹)를 권장 크기로 줄이면 합계 " + fmt(first.total_reclaimable_gib) + " GiB를 회수할 수 있습니다." : fmt(first.disk_count) + " disks under 50% use (" + fmt(first.group_count) + " groups) free " + fmt(first.total_reclaimable_gib) + " GiB in total at their recommended sizes."));
       for (const group of groups.slice(0, 3)) priorities.push(ko ? String(group.mount) + " " + fmt(group.disk_size_gib) + " GiB 디스크 " + counted(group.disks, language) + ": 30일 최대 사용량 " + fmt(group.max_used_gib) + " GiB - " + fmt(group.recommended_size_gib) + " GiB로 줄이면 " + fmt(group.reclaimable_gib) + " GiB 회수" : String(group.mount) + ", " + fmt(group.disks) + " disks of " + fmt(group.disk_size_gib) + " GiB: 30-day peak " + fmt(group.max_used_gib) + " GiB - shrunk to " + fmt(group.recommended_size_gib) + " GiB, " + fmt(group.reclaimable_gib) + " GiB freed");

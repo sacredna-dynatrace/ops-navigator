@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { Select } from "@dynatrace/strato-components/forms";
 import { Text } from "@dynatrace/strato-components/typography";
@@ -166,6 +166,10 @@ export const InfraServers = ({ timeframe, refresh, full, layerSwitch, selected: 
   const red = useMemo(() => servers.filter((server) => isRed(rule, server)), [rule, servers]);
   const groups = useMemo(() => buildGroups(redOnly ? red : servers, grouping, rule), [grouping, red, redOnly, rule, servers]);
   const selected = picked ? servers.find((server) => server.id === picked.id || server.nodeId === picked.id) ?? null : null;
+  // A server that came by a link is known by its id only; the other layers need its node and name.
+  useEffect(() => {
+    if (picked && picked.name === "" && selected) onSelect({ id: selected.id, nodeId: selected.nodeId, name: selected.name, cluster: selected.cluster });
+  }, [onSelect, picked, selected]);
   const select = (id: string | null) => {
     const server = servers.find((candidate) => candidate.id === id);
     onSelect(server ? { id: server.id, nodeId: server.nodeId, name: server.name, cluster: server.cluster } : null);

@@ -23,7 +23,7 @@ import { resolveTimeframe } from "../hooks/useTopologyData";
  * aligned presets, a custom absolute range - is resolved to ISO. Freezing those is the honest
  * outcome anyway: they name a fixed window, and that is what the dashboard was showing.
  */
-const ROLLING = /^now()(?:s*-s*(d+[smhdwMy]))?$/;
+const ROLLING = /^now\(\)(?:\s*-\s*(\d+[smhdwMy]))?$/;
 
 const relativeBound = (value: Timeframe["from"], resolved: string, parentheses: boolean): string => {
   if (value.type === "iso8601") return resolved;

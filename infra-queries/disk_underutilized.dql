@@ -1,4 +1,4 @@
-//Under-utilized disks: never above 50% in 30 days, 50 GiB or larger. GiB.
+//Under-utilized disks: never above 50% in 30 days, 50 GiB or larger. GiB. Counts every disk it looked at.
 // p90 of the hourly peaks - percentile(..., scalar: true) returned the 30-day maximum (tenant D, 432 of 432 disks).
 timeseries {
   disk_percent = max(dt.host.disk.used.percent),
@@ -28,24 +28,29 @@ timeseries {
     never_used_gib = round(min_avail_bytes / 1073741824, decimals: 1),
     max_used_gib = round(max_used_bytes / 1073741824, decimals: 1),
     max_disk_percent = round(max_disk_percent), p90_disk_percent = round(p90_disk_percent), avg_disk_percent = round(avg_disk_percent)
-| filter disk_size_gib >= 50 and max_disk_percent < 50
+// Every disk stays in until the end, so the report can say how many it looked at: with only the ones
+// that can shrink, a tenant with none got no record, and its totals read "-" (tenant F: 24 disks, 4 of
+// 50 GiB or more, all above 50%).
+| fieldsAdd large = disk_size_gib >= 50, shrink = disk_size_gib >= 50 and max_disk_percent < 50
 // The size to shrink to: the 30-day peak use plus 30%, rounded up to 10 GiB, and never under 20 GiB;
 // the rest can be reclaimed.
 | fieldsAdd recommended_size_gib = arrayMax(array(ceil(max_used_gib * 1.3 / 10) * 10, 20))
 // One row per mount point and size, so the report sees how the disks really split up.
-| summarize by:{ mount = dt.entity.disk.name, disk_size_gib = round(disk_size_gib) }, {
-    disks = count(), hosts = collectDistinct(dt.entity.host.name, maxLength: 3),
+| summarize by:{ mount = dt.entity.disk.name, disk_size_gib = round(disk_size_gib), shrink }, {
+    disks = count(), large_disks = countIf(large), hosts = collectDistinct(dt.entity.host.name, maxLength: 3),
     max_used_gib = max(max_used_gib), max_disk_percent = max(max_disk_percent),
     recommended_size_gib = max(recommended_size_gib), size_sum_gib = sum(disk_size_gib)
   }
 // The row gives one size for all its disks - the largest any of them needs - so what it reclaims is
 // what that size leaves. Summing each disk's own reclaimable gave tenant C's /mongo_data 320,080 GiB
 // next to "6,000 GiB x 5 disks", which leaves 319,990.
-| fieldsAdd reclaimable_gib = round(size_sum_gib - recommended_size_gib * disks, decimals: 1)
+| fieldsAdd reclaimable_gib = if(shrink, round(size_sum_gib - recommended_size_gib * disks, decimals: 1))
 | fieldsRemove size_sum_gib
-| sort reclaimable_gib desc
-| summarize { disk_count = sum(disks), group_count = count(), total_reclaimable_gib = round(sum(reclaimable_gib), decimals: 1), groups = collectArray(
-  record(mount, disk_size_gib, disks, hosts, max_used_gib, max_disk_percent, recommended_size_gib, reclaimable_gib)
+| sort shrink desc, reclaimable_gib desc
+| summarize { disks_analyzed = sum(disks), large_disks = sum(large_disks), disk_count = sum(if(shrink, disks, else: 0)), group_count = countIf(shrink),
+  total_reclaimable_gib = round(coalesce(sum(reclaimable_gib), 0), decimals: 1), groups = collectArray(if(shrink,
+  record(mount, disk_size_gib, disks, hosts, max_used_gib, max_disk_percent, recommended_size_gib, reclaimable_gib))
 , maxLength: 12)}
+| fieldsAdd groups = coalesce(arrayRemoveNulls(groups), array())
 // No disk metrics: one all-null record otherwise (tenant B), as host_utilization.
-| filter isNotNull(disk_count)
+| filter disks_analyzed > 0

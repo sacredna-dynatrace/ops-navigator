@@ -159,6 +159,9 @@ for (const set of sets) {
     const text = await render(byName, language);
     writeFileSync(join(work, `${set}-${language}.md`), text);
     const bad = ["undefined", "NaN", "[object Object]", " null", "null "].filter((word) => text.includes(word));
+    // Two tildes on one line are strikethrough in the notebook (tenant F: a range "18~29 ... 14~24").
+    const struck = text.split("\n").filter((line) => (line.match(/~/g) ?? []).length >= 2);
+    if (struck.length > 0) fail(`${set} (${language}): ${struck.length} line(s) with two "~", drawn struck through: ${struck[0].slice(0, 100)}`);
     if (bad.length > 0) fail(`${set} (${language}): the report shows ${bad.join(", ")}`);
     else ok(`${set} (${language}): report, candidates and tables render (tmp/infra-check/${set}-${language}.md)`);
   }

@@ -112,7 +112,7 @@ const ECS = `process.metadata[${"AWS_ECS"}`;
  *
  * Kubernetes has its own layer, and a Lambda function is not a server.
  */
-const tasksQuery = (timeframe: ResolvedTimeframe) => `smartscapeNodes PROCESS, ${timeWindow(timeframe)}
+export const tasksQuery = (timeframe: ResolvedTimeframe) => `smartscapeNodes PROCESS, ${timeWindow(timeframe)}
 | filter ${stillRunning(timeframe)} and ${OUTSIDE_KUBERNETES}
 | fieldsAdd family = coalesce(${ECS}_FAMILY], ""), cluster = splitString(${ECS}_CLUSTER], "/")[1], started = lifetime[start]
 ${withProcessHost(timeframe)}

@@ -11,8 +11,16 @@ import type { RefreshControlProps } from "./RefreshControl";
 /** The URL value that opens the Topology page on this view, as in /topology?view=infra. */
 export const INFRA_VIEW = "infra";
 /** `&show=` picks the layer; without it the servers. */
-const LAYERS = [{ value: "servers", label: "Servers" }, { value: "kubernetes", label: "Kubernetes" }, { value: "processes", label: "Processes" }] as const;
-type Layer = (typeof LAYERS)[number]["value"];
+export const LAYERS = [{ value: "servers", label: "Servers" }, { value: "kubernetes", label: "Kubernetes" }, { value: "processes", label: "Processes" }] as const;
+export type InfraLayer = (typeof LAYERS)[number]["value"];
+type Layer = InfraLayer;
+/** A workload the traffic map knows by namespace and name only; the layer finds it among its own. */
+export const WORKLOAD_BY_NAME = "find:";
+/**
+ * The query string that opens the infra map on a layer with something selected - a host or node id,
+ * `find:<namespace>/<workload>`, or a process group id - as the traffic map's details panel links to it.
+ */
+export const infraSearch = (layer: Layer, select: string) => `?${new URLSearchParams({ view: INFRA_VIEW, ...(layer === "servers" ? {} : { show: layer }), select }).toString()}`;
 
 /**
  * The Topology page's third view: the infrastructure one layer at a time - servers, Kubernetes
@@ -28,10 +36,12 @@ type Layer = (typeof LAYERS)[number]["value"];
 export const InfraMapView = ({ timeframe, refresh, onOpenService }: { timeframe: Timeframe; refresh: RefreshControlProps; onOpenService: (id: string) => void }) => {
   const [params, setParams] = useSearchParams();
   const full = useFullScreen();
-  const [server, setServer] = useState<ServerRef | null>(null);
-  /** The selected workload or process group. */
-  const [selected, setSelected] = useState<string | null>(null);
   const layer = LAYERS.find((option) => option.value === params.get("show"))?.value ?? "servers";
+  // A selection that came with the link. The servers layer fills in the rest of the server once it has it.
+  const linked = params.get("select");
+  const [server, setServer] = useState<ServerRef | null>(() => (layer === "servers" && linked ? { id: linked, nodeId: null, name: "", cluster: null } : null));
+  /** The selected workload or process group. */
+  const [selected, setSelected] = useState<string | null>(() => (layer !== "servers" ? linked : null));
   const show = (next: Layer, selection: string | null) => {
     setSelected(selection);
     setParams({ view: INFRA_VIEW, ...(next === "servers" ? {} : { show: next }) });

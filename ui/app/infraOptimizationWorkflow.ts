@@ -95,6 +95,12 @@ import { answerLanguageLine } from "./problemAnalysis";
  * finding, disks that can shrink), and a header table.
  */
 /**
+ * v30: a disk of any size that went above 95% is over-utilized - tenant F's 10 GiB /var reached 100% and
+ * was left out by the 50 GiB floor, which only under-utilization needs. disk_underutilized returns its
+ * record with zeros and the disks it looked at when none can shrink, instead of no record ("-" read as
+ * missing data). Ranges are written with an en dash: two "~" on a line were strikethrough.
+ */
+/**
  * v29: platform workloads (kube-system, gke-* namespaces) are counted and left out like pods without
  * a controller - on tenant E they were most of the "increase requests" advice, which no one can apply.
  * Autopilot reports note its request minimums and CPU:memory ratio.
@@ -128,7 +134,7 @@ import { answerLanguageLine } from "./problemAnalysis";
  * 10-minute peaks. Tenant D: 168 of 220 hosts "under-provisioned" on one spike each, 11 after.
  * Workload queries give no record, not an all-null one, when there is no Kubernetes data.
  */
-export const INFRA_TEMPLATE_VERSION = 29;
+export const INFRA_TEMPLATE_VERSION = 30;
 export const INFRA_WORKFLOW_TITLE = "[Ops Navigator] Infrastructure Optimization";
 /** Finds every version, v1-v2 titled like Dynatrace's template included; the marker decides. */
 export const INFRA_WORKFLOW_SEARCH = "Infrastructure Optimization";
@@ -356,7 +362,7 @@ const TABLES: Record<InfraQueryName, TableSpec> = {
   },
   disk_underutilized: {
     layout: "rows", nested: "groups",
-    totals: [total("disk_count", "디스크 수", "Disks"), total("group_count", "그룹 수", "Groups"), total("total_reclaimable_gib", "회수 가능 합계 (GiB)", "Reclaimable in total (GiB)")],
+    totals: [total("disks_analyzed", "분석한 디스크", "Disks analyzed"), total("large_disks", "50 GiB 이상", "50 GiB or more"), total("disk_count", "줄일 수 있는 디스크", "Disks to shrink"), total("group_count", "그룹 수", "Groups"), total("total_reclaimable_gib", "회수 가능 합계 (GiB)", "Reclaimable in total (GiB)")],
     columns: [
       col("mount", "마운트", "Mount"),
       col("disk_size_gib", "크기 (GiB)", "Size (GiB)"),
@@ -578,7 +584,7 @@ const renderData = (spec, records, language, text) => {
   const countOnly = [];
   for (const group of groups) {
     const label = findingLabel(group[spec.findingField], language) + (spec.labelField && group[spec.labelField] ? " - " + cell(group[spec.labelField], false, text) : "");
-    const ranges = (spec.ranges ?? []).map((range) => range.label[language] + ": " + (cell(group[range.min], false, text) === cell(group[range.max], false, text) ? cell(group[range.min], false, text) : cell(group[range.min], false, text) + "~" + cell(group[range.max], false, text))).join(" · ");
+    const ranges = (spec.ranges ?? []).map((range) => range.label[language] + ": " + (cell(group[range.min], false, text) === cell(group[range.max], false, text) ? cell(group[range.min], false, text) : cell(group[range.min], false, text) + "–" + cell(group[range.max], false, text))).join(" · ");
     const count = group[spec.countField];
     const examples = Array.isArray(group.examples) ? group.examples : [];
     // What the finding means and what to change - fixed sentences (infraReportText.ts), not the AI's.

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { parseTimeAsTimeValue } from "@dynatrace-sdk/units";
 import { useDql } from "@dynatrace-sdk/react-hooks";
+import { tasksQuery } from "./useInfraMapData";
 import type { TopologyEdge, TopologyNode, TopologySort } from "../components/TopologyGraph";
 
 type DqlRecord = Record<string, unknown>;
@@ -101,6 +102,10 @@ const infrastructureQuery = (timeframe: ResolvedTimeframe, order: QueryOrder) =>
 | fieldsAdd metric_total = arrayAvg(host_cpu)
 | filter isNotNull(metric_total)
 | fields entity_id = dt.entity.host, entity_name = entityName(dt.entity.host, type: "dt.entity.host"), metric_total
+| append [
+    ${tasksQuery(timeframe)}
+    | fields entity_id = id, entity_name = if(family != "", family, else: name), metric_total = cpu
+  ]
 | sort ${nodeOrder(order)}`;
 
 /**
@@ -130,6 +135,9 @@ export const serviceHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries 
  * list. OneAgent in Discovery mode sends no disk metrics: on tenant A 100 of 212 hosts lost their
  * CPU, memory and network figures too.
  *
+ * Container tasks (AWS Fargate) have no host metrics; their processes stand in, memory against the
+ * task's own limit - the infra map's `tasksQuery`.
+ *
  * Disk is taken as `max` across the host's disks - the fullest volume is what matters - while CPU
  * and memory are host-level averages. `dt.host.disk.util_time` is deliberately not included: it
  * reads above 100% on multi-disk hosts here, which would be more confusing than useful.
@@ -142,7 +150,11 @@ const hostHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries {
     net_rx = sum(dt.host.net.nic.bytes_rx, default: 0, scalar: true),
     net_tx = sum(dt.host.net.nic.bytes_tx, default: 0, scalar: true)
   }, by: { dt.entity.host }, union: true, ${timeWindow(timeframe)}
-| fields entity_id = dt.entity.host, cpu, memory, disk_used, net_rx, net_tx`;
+| fields entity_id = dt.entity.host, cpu, memory, disk_used, net_rx, net_tx
+| append [
+    ${tasksQuery(timeframe)}
+    | fields entity_id = id, cpu, memory = if(isNotNull(memory_used), 100 * memory_used / coalesce(toDouble(limit_mib) * 1048576, toDouble(memory_total))), net_rx = 0, net_tx = 0
+  ]`;
 
 /**
  * Per-RUM-application figures for the details panel.
@@ -373,8 +385,12 @@ const podHostQuery = (timeframe: ResolvedTimeframe) => `smartscapeEdges is_part_
  * Usage is summed across the pod's containers per bucket, then averaged over time - CPU is in
  * millicores, memory in bytes.
  */
+/**
+ * Series without a container name are init containers: a pod whose containers set no limit showed
+ * the init container's 60 MiB as its own (7 pods of tenant A, 11 of diw85600).
+ */
 const podUtilizationLookup = (alias: string, metric: string, timeframe: ResolvedTimeframe) => `| lookup [
-    timeseries v = sum(${metric}), by: { k8s.pod.name }, ${timeWindow(timeframe)}
+    timeseries v = sum(${metric}), by: { k8s.pod.name }, filter: { isNotNull(k8s.container.name) }, ${timeWindow(timeframe)}
     | fields pod = k8s.pod.name, ${alias} = arrayAvg(v)
   ], sourceField: pod, lookupField: pod, fields: { ${alias} }`;
 
@@ -382,7 +398,7 @@ const podHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries {
     cpu_usage = sum(dt.kubernetes.container.cpu_usage),
     memory_usage = sum(dt.kubernetes.container.memory_working_set),
     desired = avg(dt.kubernetes.pod.containers_desired)
-  }, by: { k8s.pod.name }, ${timeWindow(timeframe)}
+  }, by: { k8s.pod.name }, union: true, ${timeWindow(timeframe)}
 | fields pod = k8s.pod.name,
     cpu_usage_mcore = arrayAvg(cpu_usage),
     memory_usage_bytes = arrayAvg(memory_usage),
@@ -476,11 +492,19 @@ const serviceProcessQuery = (timeframe: ResolvedTimeframe) => `fetch dt.entity.s
     | fields process_id = toString(id), process = name, process_classic = id_classic, pg_id = dt.process_group.id, pg_name = dt.process_group.detected_name, host_name = host.name
   ], sourceField: process_id, lookupField: process_id, fields: { process, process_classic, pg_id, pg_name, host_name }
 | filter isNotNull(pg_id)
+// Fargate has no PROCESS runs_on HOST edge; the classic instance still names its task.
 | lookup [
     smartscapeEdges runs_on, ${timeWindow(timeframe)}
     | filter source_type == "PROCESS" and target_type == "HOST"
     | fields process_id = toString(source_id), host_id = toString(target_id)
   ], sourceField: process_id, lookupField: process_id, fields: { host_id }
+| fieldsAdd pgi_id = toString(process_classic)
+| lookup [
+    fetch dt.entity.process_group_instance, ${timeWindow(timeframe)}
+    | fields pgi_id = toString(id), classic_host = toString(belongs_to[dt.entity.host])
+  ], sourceField: pgi_id, lookupField: pgi_id, fields: { classic_host }
+| fieldsAdd host_id = coalesce(host_id, classic_host)
+| fieldsRemove pgi_id, classic_host
 | lookup [
     smartscapeEdges runs_on, ${timeWindow(timeframe)}
     | filter source_type == "PROCESS" and target_type == "CONTAINER"

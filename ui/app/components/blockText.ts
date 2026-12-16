@@ -29,7 +29,9 @@ export const nameLines = (name: string, room: number, lines: number): string[] =
     // One character further, to see a word that starts right after the cut.
     const breaks = [...rest.slice(0, chars + 1).matchAll(/[ ._\-/:]|[a-z0-9](?=[A-Z])/g)].map((match) => match.index + 1).filter((at) => at <= chars);
     const last = breaks.length > 0 ? breaks[breaks.length - 1] : 0;
-    const cut = last >= chars / 2 ? last : chars;
+    // An earlier break beats leaving a letter or two for the next line: "Proc / Controller", not
+    // "ProcControlle / r".
+    const cut = last >= chars / 2 || (last > 0 && rest.length - chars <= 3) ? last : chars;
     out.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();
   }

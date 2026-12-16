@@ -11,6 +11,7 @@ import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 import type { InfraBlock, InfraGroup } from "./InfraBlocks";
 import { Details, InfraPanel, RuleControl, Section, formatPercent, readPercentRule, recall, remember, times, useRefetchOnRefresh, type FullScreen, type PercentRule } from "./InfraPanel";
 import type { ServerRef } from "./InfraServers";
+import { WORKLOAD_BY_NAME } from "./InfraMapView";
 import type { RefreshControlProps } from "./RefreshControl";
 import { buildWorkloadLink } from "./TileLinks";
 
@@ -123,7 +124,10 @@ export const InfraWorkloads = ({ timeframe, refresh, full, layerSwitch, server, 
   const red = useMemo(() => shown.filter((workload) => isRed(rule, workload)), [rule, shown]);
   const clusters = useMemo(() => new Set(workloads.map((workload) => workload.cluster)).size, [workloads]);
   const groups = useMemo(() => buildGroups(redOnly ? red : shown, grouping, rule, clusters === 1), [clusters, grouping, red, redOnly, rule, shown]);
-  const selected = workloads.find((workload) => workload.key === selectedKey) ?? null;
+  const selected = workloads.find((workload) => workload.key === selectedKey)
+    // From the traffic map, which knows a pod's namespace and workload but not its cluster or kind.
+    ?? (selectedKey?.startsWith(WORKLOAD_BY_NAME) ? workloads.find((workload) => `${workload.namespace}/${workload.name}` === selectedKey.slice(WORKLOAD_BY_NAME.length)) : undefined)
+    ?? null;
   // Until the server's list is there, everything would flash up first.
   const isLoading = state.isLoading || onServer.isLoading;
   const errors = onServer.error ? [...state.errors, { label: "Workloads on the server", message: onServer.error }] : state.errors;

@@ -1066,6 +1066,24 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   calls into a red service in red, and stream only the hovered or selected node's path. Tenant A
   draws 834 calls; streaming all of them merged into solid bands beside the shared databases.
 
+## Traffic map: what the Infra map found (2026-12-15)
+
+The traffic map had the same traps the Infra map was built around:
+
+- **Pod details** joined CPU, memory and desired containers without `union: true`: 129 of diw85600's 277
+  pods, 3 of tenant A's 461, had no details at all.
+- **Pod limits** added up every series, the init container's too: 7 pods of tenant A and 11 of diw85600
+  showed a 60 MiB limit that none of their containers has.
+- **Fargate** (tenant B) had an empty infrastructure column and 0 infrastructure targets. The column and
+  the host details now take the Infra map's container tasks (`tasksQuery`), and service -> process ->
+  host finds the task through the classic process instance: 568 of 568 rows, 77 tasks, 74 drawn.
+- **From a node to the infra map.** A selected host, pod or workload, or process group links to the same
+  thing in the infra map (`?view=infra&show=…&select=…`, `infraSearch`). A pod is found there by namespace and
+  workload, which is all the traffic map knows of it. Names go over two lines, cut in the middle as in
+  the infra map: hosts of one system share their start and their end.
+- **Links** to other apps always froze the timeframe: `ROLLING` in `TileLinks.ts` had lost its
+  backslashes and matched nothing, so "Last 2 hours" opened as a fixed window.
+
 ## Infra map
 
 Every monitored host and Kubernetes node as a block, in a box per cluster, host group, zone or tag
