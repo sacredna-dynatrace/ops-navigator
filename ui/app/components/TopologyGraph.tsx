@@ -605,6 +605,10 @@ export const TopologyGraph = ({ nodes, edges, sortBy, perColumn = DEFAULT_DRAWN_
         <span><StatusIcon problem={false} /> No open problems</span>
         <span><StatusIcon problem /> Has open problems</span>
         <span className="topology-legend-divider" aria-hidden="true" />
+        {/* The third column mixes two kinds; only their outline tells them apart. */}
+        <span><svg className="legend-swatch" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="none" stroke={colors.paas} strokeWidth="2" /></svg>Kubernetes workload</span>
+        <span><svg className="legend-swatch" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="none" stroke={PROCESS_GROUP} strokeWidth="2" /></svg>Process group (outside Kubernetes)</span>
+        <span className="topology-legend-divider" aria-hidden="true" />
         <span>
           <svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true">
             <path d="M1,5 H33" stroke={colors.service} strokeOpacity="0.4" strokeWidth="8" fill="none" />

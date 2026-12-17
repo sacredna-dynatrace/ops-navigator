@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { PROCESS_GROUP, TIER, VIRTUAL } from "../theme/colors";
+import { PROCESS_GROUP, STATUS, TIER, VIRTUAL } from "../theme/colors";
 import type { FlowZoom } from "../hooks/useFlowViewport";
 import { DEFAULT_ALERT, ServiceFlowGraph, pathThrough, type FlowEdge, type FlowNode, type FlowRate, type ServiceFlowLayout } from "./ServiceFlowGraph";
 import { ServiceFlowOverview } from "./ServiceFlowOverview";
@@ -107,3 +107,21 @@ export const TrafficFit = ({ nodes, layout, selectedId, onSelect, view }: Omit<T
       return `${formatNodeValue(node)}${problems > 0 ? ` · ${problems} open problem${problems === 1 ? "" : "s"}` : ` · ${node.subtitle}`}`;
     }} />;
 };
+
+/** What a node is, in words: the third column holds Kubernetes workloads and process groups outside Kubernetes alike. */
+export const nodeKindLabel = (node: TopologyNode) => node.virtual ? "not a monitored entity"
+  : node.processes ? "process group · outside Kubernetes"
+  : node.kind === "paas" ? (node.members ? "Kubernetes workload" : "Kubernetes pod")
+  : node.kind === "infrastructure" ? "host / Kubernetes node"
+  : node.kind === "rum" ? "RUM application" : "service";
+
+/** Overview and Fit to width colour nodes by what they are; without this, a process group's purple reads as a state. */
+export const TrafficLegend = () => <div className="flow-legend traffic-legend">
+  <span><b className="flow-swatch" style={{ background: TIER.rum }} />RUM application</span>
+  <span><b className="flow-swatch" style={{ background: TIER.service }} />service</span>
+  <span><b className="flow-swatch" style={{ background: TIER.paas }} />Kubernetes workload</span>
+  <span><b className="flow-swatch" style={{ background: PROCESS_GROUP }} />process group (outside Kubernetes)</span>
+  <span><b className="flow-swatch" style={{ background: TIER.infrastructure }} />host / Kubernetes node</span>
+  <span><b className="flow-swatch is-unknown" style={{ background: VIRTUAL.stroke }} />external callers</span>
+  <span><b className="flow-swatch" style={{ background: STATUS.problem }} />has open problems</span>
+</div>;
