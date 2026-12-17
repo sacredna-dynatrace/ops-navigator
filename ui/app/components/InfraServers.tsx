@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { NodeAnalyze } from "./NodeAnalyze";
+import type { FlagReason } from "../nodeAnalysis";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { Select } from "@dynatrace/strato-components/forms";
 import { Text } from "@dynatrace/strato-components/typography";
@@ -118,6 +120,14 @@ const formatMemory = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(bytes >= 
 /** On every host, and never what someone opens a host for. */
 const SYSTEM_PROCESS = /^(OneAgent|Linux System|Windows System|AIX System|Short-lived processes|Dynatrace)/i;
 
+/** Why a server is red under the chosen rule, in figures, for the Assist analysis. */
+const serverFlag = (rule: ServerRule, server: InfraHost): FlagReason => {
+  const figures = `CPU ${formatPercent(server.cpu)}, memory ${formatPercent(server.memory)}, fullest disk ${formatPercent(server.disk)}, ${server.problems} open problem${server.problems === 1 ? "" : "s"}`;
+  if (!isRed(rule, server)) return { focus: server.problems > 0 ? "problem" : null, text: `not red under "${RULE_NAMES[rule.kind]}" · ${figures}` };
+  if (rule.kind === "problem") return { focus: "problem", text: `${server.problems} open Davis problem${server.problems === 1 ? "" : "s"} · ${figures}` };
+  return { focus: rule.kind, text: `${RULE_NAMES[rule.kind]} ${formatPercent(server[rule.kind])} ≥ ${rule.thresholds[rule.kind] ?? "?"}% · ${figures}` };
+};
+
 const ServerDetails = ({ server, rule, resolved, timeframe, onClose, onOpenService, onOpenWorkload, onOpenProcess }: {
   server: InfraHost; rule: ServerRule; resolved: ResolvedTimeframe; timeframe: Timeframe; onClose: () => void; onOpenService: (id: string) => void; onOpenWorkload: (key: string) => void; onOpenProcess: (id: string) => void;
 }) => {
@@ -141,6 +151,7 @@ const ServerDetails = ({ server, rule, resolved, timeframe, onClose, onOpenServi
       {server.kind === "task" && <p className="virtual-note">The provider keeps the server behind this task to itself. CPU and memory are those of the task’s processes, memory against the task’s limit; there are no disk data.</p>}
       {server.kind === "node" && <p className="virtual-note">No OneAgent host behind this node. CPU and memory are what its containers use of the allocatable amount; there are no disk or process data.</p>}
     </div>
+    {server.kind === "host" && <NodeAnalyze target={{ kind: "host", id: server.id, name: server.name }} reason={serverFlag(rule, server)} window={{ from: Date.parse(resolved.from), to: Date.parse(resolved.to) }} />}
     {server.nodeId && <Section title="Workloads" {...workloads} empty="No pods in this timeframe." items={workloads.items.map((item) => <li key={`${item.namespace}/${item.kind}/${item.name}`}><button type="button" title="Show this workload" onClick={() => onOpenWorkload(workloadKey(server.cluster ?? "", item.namespace, item.kind, item.name))}>{item.name}</button> {times(item.count)} <span className="flow-start-meta">{item.namespace}</span></li>)} />}
     <Section title="Services" {...services} empty="No monitored services." items={services.items.map((item) => <li key={item.id}><button type="button" title="Show the service flow from here" onClick={() => onOpenService(item.id)}>{item.name}</button></li>)} />
     {server.kind !== "node" && <Section title={server.nodeId ? "Processes outside Kubernetes" : "Processes"} {...processes} empty="None besides the operating system and OneAgent." items={ownProcesses.map((item) => <li key={item.id}><button type="button" title="Show this process group" onClick={() => onOpenProcess(item.id)}>{item.name}</button> {times(item.count)}</li>)} />}

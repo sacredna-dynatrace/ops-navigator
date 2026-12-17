@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { NodeAnalyze } from "./NodeAnalyze";
+import type { FlagReason } from "../nodeAnalysis";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { Select, Switch } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
@@ -81,6 +83,15 @@ const ContainerLine = ({ container }: { container: ContainerUse }) => <li>{conta
   <span className="infra-container-use">Memory {share(container.memoryUsed, container.memoryLimit, formatBytes)}</span>
   <span className="infra-container-use">CPU {share(container.cpuUsed, container.cpuLimit, formatCores)}</span></li>;
 
+/** Why a workload is red under the chosen rule, in figures, for the Assist analysis. */
+const workloadFlag = (rule: WorkloadRule, workload: InfraWorkload): FlagReason => {
+  const figures = `memory ${formatPercent(workload.memory, "no limit")} of its limit, CPU ${formatPercent(workload.cpu, "no limit")} of its limit, ${workload.missing} pod${workload.missing === 1 ? "" : "s"} missing, ${workload.problems} open problem${workload.problems === 1 ? "" : "s"}`;
+  if (!isRed(rule, workload)) return { focus: workload.problems > 0 ? "problem" : null, text: `not red under "${RULE_NAMES[rule.kind]}" · ${figures}` };
+  if (rule.kind === "problem") return { focus: "problem", text: `${workload.problems} open Davis problem${workload.problems === 1 ? "" : "s"} · ${figures}` };
+  if (rule.kind === "pods") return { focus: "pods", text: `${workload.missing} pod${workload.missing === 1 ? "" : "s"} missing for the last 15 minutes · ${figures}` };
+  return { focus: rule.kind, text: `${RULE_NAMES[rule.kind]} ${formatPercent(workload[rule.kind])} ≥ ${rule.thresholds[rule.kind] ?? "?"}% · ${figures}` };
+};
+
 const WorkloadDetails = ({ workload, rule, resolved, timeframe, onClose, onOpenService, onOpenServer }: {
   workload: InfraWorkload; rule: WorkloadRule; resolved: ResolvedTimeframe; timeframe: Timeframe; onClose: () => void; onOpenService: (id: string) => void; onOpenServer: (server: ServerRef) => void;
 }) => {
@@ -96,6 +107,7 @@ const WorkloadDetails = ({ workload, rule, resolved, timeframe, onClose, onOpenS
       <span className="flow-detail-sub">Cluster {workload.cluster}</span>
       {workload.entityId && <a className="entity-link" href={buildWorkloadLink(workload.entityId, timeframe)} target="_blank" rel="noopener noreferrer">Open workload in Dynatrace<ExternalLinkIcon /></a>}
     </div>
+    <NodeAnalyze target={{ kind: "workload", namespace: workload.namespace, workload: workload.name, name: workload.name }} reason={workloadFlag(rule, workload)} window={{ from: Date.parse(resolved.from), to: Date.parse(resolved.to) }} />
     <Section title="Containers, average per pod" {...containers} empty="No container data." items={containers.items.map((item) => <ContainerLine key={item.name} container={item} />)} />
     <Section title="Nodes" {...nodes} empty="No pods in this timeframe." items={nodes.items.map((item) => <li key={item.id}><button type="button" title="Show this server" onClick={() => onOpenServer({ id: item.id, nodeId: item.id, name: item.name, cluster: workload.cluster })}>{item.name}</button> {times(item.count)}</li>)} />
     <Section title="Services" {...services} empty="No monitored services." items={services.items.map((item) => <li key={item.id}><button type="button" title="Show the service flow from here" onClick={() => onOpenService(item.id)}>{item.name}</button></li>)} />

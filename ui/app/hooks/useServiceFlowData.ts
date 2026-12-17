@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { useDql } from "@dynatrace-sdk/react-hooks";
-import { affectedEntitiesQuery, resolveTimeframe, serviceHealthQuery, type ResolvedTimeframe } from "./useTopologyData";
+import { affectedEntitiesQuery, resolveTimeframe, rumServiceQuery, serviceHealthQuery, type ResolvedTimeframe } from "./useTopologyData";
 import { useLastResult } from "./useLastResult";
 import { strings, text } from "../problemAnalysis";
 
@@ -10,7 +10,8 @@ type DqlRecord = Record<string, unknown>;
 export type FlowQueryKey = "services" | "frontends" | "health" | "problems";
 
 export type FlowService = { id: string; name: string; type: string; calls: string[]; tags: string[] };
-export type FlowApp = { id: string; name: string; entries: string[] };
+/** `id` is the Smartscape `FRONTEND-…` id where there is one; `classicId` the `APPLICATION-…` its metrics and problems use. */
+export type FlowApp = { id: string; name: string; classicId: string | null; entries: string[] };
 export type FlowHealth = { requests: number; failureRate: number; p50: number | null; p95: number | null };
 
 const QUERY_LIMITS = { maxResultRecords: 25000, maxResultBytes: 50_000_000 } as const;
@@ -34,16 +35,11 @@ const servicesQuery = (timeframe: ResolvedTimeframe) => `fetch dt.entity.service
 | limit ${FLOW_CAPS.services}`;
 
 /**
- * RUM applications and the services they call first. Smartscape `SERVICE` ids equal the classic
- * `SERVICE-…` ids, so these targets key straight into the call graph above.
+ * RUM applications and the services they call first - the traffic map's query, Smartscape plus the
+ * classic applications. Smartscape `SERVICE` ids equal the classic `SERVICE-…` ids, so these
+ * targets key straight into the call graph above.
  */
-const frontendsQuery = (timeframe: ResolvedTimeframe) => `smartscapeEdges calls, ${timeWindow(timeframe)}
-| filter source_type == "FRONTEND" and target_type == "SERVICE"
-| fields app = toString(source_id), svc = toString(target_id)
-| lookup [
-    smartscapeNodes FRONTEND, ${timeWindow(timeframe)}
-    | fields app = toString(id), app_name = name
-  ], sourceField: app, lookupField: app, fields: { app_name }
+const frontendsQuery = (timeframe: ResolvedTimeframe) => `${rumServiceQuery(timeframe)}
 | limit ${FLOW_CAPS.frontends}`;
 
 const records = (data: { records?: unknown[] } | undefined): DqlRecord[] =>
@@ -88,7 +84,7 @@ export const useServiceFlowData = (timeframe: Timeframe, refreshedAt: number) =>
       const id = text(record, "app");
       const serviceId = text(record, "svc");
       if (!id || !serviceId) continue;
-      const app = byId.get(id) ?? { id, name: text(record, "app_name") || id, entries: [] };
+      const app = byId.get(id) ?? { id, name: text(record, "app_name") || id, classicId: text(record, "app_classic") || null, entries: [] };
       if (!app.entries.includes(serviceId)) app.entries.push(serviceId);
       byId.set(id, app);
     }

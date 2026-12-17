@@ -10,7 +10,9 @@ import { buildEntityLink } from "./TileLinks";
 import { StatusIcon } from "./StatusMark";
 import { DEFAULT_ALERT, ServiceFlowGraph, alertLabel, buildServiceFlow, isAlerted, isQuiet, relatedOnly, relatedTo, describeRate, formatFailed, formatMs, serviceTypeLabel, slowRule, type AlertRule, type FlowRate, type FlowStart } from "./ServiceFlowGraph";
 import { ServiceFlowOverview } from "./ServiceFlowOverview";
-import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
+import type { FlowApp, FlowHealth, FlowService } from "../hooks/useServiceFlowData";
+import { NodeAnalyze } from "./NodeAnalyze";
+import type { FlagReason, Neighbour } from "../nodeAnalysis";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
 import { RefreshControl, type RefreshControlProps } from "./RefreshControl";
 import { FullScreenButton, ZoomControl, useZoom } from "./ZoomControl";
@@ -23,6 +25,27 @@ import { STATUS, TIER, VIRTUAL } from "../theme/colors";
 
 /** The URL value that opens the Topology page on this view, as in /topology?view=flow. */
 export const FLOW_VIEW = "flow";
+/**
+ * Why a service is red under the chosen rule, in figures - what the details panel says and what the
+ * Assist analysis leads with. A failure share over a handful of requests is called a small sample:
+ * one failure in nine requests is 11% and red, and not worth an investigation on its own.
+ */
+const flowFlag = (rule: AlertRule, health: FlowHealth | undefined, hasProblem: boolean, red: boolean): FlagReason => {
+  const problem = hasProblem ? " · an open Davis problem" : "";
+  const requests = health?.requests ?? 0;
+  const failed = Math.round((requests * (health?.failureRate ?? 0)) / 100);
+  const counts = `${failed.toLocaleString("en-US")} of ${requests.toLocaleString("en-US")} requests failed`;
+  if (!red) return { focus: hasProblem ? "problem" : null, text: `not red under "${alertLabel(rule)}" · ${health ? `${counts}, p95 ${health.p95 === null ? "no data" : formatMs(health.p95)}` : "no request data"}${problem}` };
+  if (rule.kind === "problem") return { focus: "problem", text: `an open Davis problem${health ? ` · ${counts}` : ""}` };
+  const slow = slowRule(rule);
+  if (slow) {
+    const micros = health?.[slow.percentile] ?? null;
+    return { focus: slow.percentile, text: `${slow.percentile} ${micros === null ? "no data" : formatMs(micros)} ≥ ${slow.ms.toLocaleString("en-US")} ms over ${requests.toLocaleString("en-US")} requests${problem}` };
+  }
+  const small = failed < 10 || requests < 100 ? ", a small sample" : "";
+  return { focus: "failure", text: `failure rate ${(health?.failureRate ?? 0).toFixed(1)}% ≥ ${rule.percent}% (${counts}${small})${problem}` };
+};
+
 /** The query string that opens the flow from one RUM application or service. */
 export const flowSearch = (start: { app: string } | { service: string } | null) => {
   const params = new URLSearchParams({ view: FLOW_VIEW });
@@ -270,9 +293,27 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
 
   const startName = start === null ? "" : start.kind === "all" ? "All services" : start.kind === "app" ? start.app.name : services.get(start.id)?.name ?? start.id;
   const focus = layout?.nodes.find((node) => node.id === focusId) ?? null;
-  const focusCalls = focus && layout ? layout.edges.filter((edge) => edge.source === focus.id).flatMap((edge) => layout.nodes.filter((node) => node.id === edge.target)) : [];
-  const focusCallers = focus && layout ? layout.edges.filter((edge) => edge.target === focus.id).flatMap((edge) => layout.nodes.filter((node) => node.id === edge.source)) : [];
+  const focusCalls = useMemo(() => (focus && layout ? layout.edges.filter((edge) => edge.source === focus.id).flatMap((edge) => layout.nodes.filter((node) => node.id === edge.target)) : []), [focus, layout]);
+  const focusCallers = useMemo(() => (focus && layout ? layout.edges.filter((edge) => edge.target === focus.id).flatMap((edge) => layout.nodes.filter((node) => node.id === edge.source)) : []), [focus, layout]);
   const focusRate = focus ? rates.get(focus.id) : undefined;
+  const analysis = useMemo(() => {
+    if (!focus) return null;
+    const window = { from: Date.parse(resolved.from), to: Date.parse(resolved.to) };
+    const state = (id: string) => `${alerted.has(id) ? "red, " : ""}${describeRate(rates.get(id), alertRule, alerted.has(id))}`;
+    if (focus.kind === "app") {
+      const app = apps.find((candidate) => `app:${candidate.id}` === focus.id || candidate.id === focus.id);
+      const id = app?.classicId ?? focus.id.replace(/^app:/, "");
+      return { target: { kind: "rum" as const, id, name: focus.name }, reason: { focus: null, text: `RUM application calling ${focusCalls.length} service${focusCalls.length === 1 ? "" : "s"} in this flow` }, window,
+        neighbours: focusCalls.map((node): Neighbour => ({ relation: "calls", id: node.id, state: state(node.id) })) };
+    }
+    return {
+      target: { kind: "service" as const, id: focus.id, name: focus.name },
+      reason: flowFlag(alertRule, health.get(focus.id), problemIds.has(focus.id), alerted.has(focus.id)),
+      window,
+      neighbours: [...focusCalls.map((node): Neighbour => ({ relation: "calls", id: node.id, state: state(node.id) })), ...focusCallers.filter((node) => node.kind === "service").map((node): Neighbour => ({ relation: "called by", id: node.id, state: state(node.id) }))],
+      callees: focusCalls.filter((node) => node.kind === "service" && !node.unknown).map((node) => node.id),
+    };
+  }, [alertRule, alerted, apps, focus, focusCallers, focusCalls, health, problemIds, rates, resolved.from, resolved.to]);
   const focusLink = focus ? (focus.kind === "app" ? buildEntityLink("rum", focus.id.replace(/^app:/, ""), timeframe) : focus.unknown ? null : buildEntityLink("service", focus.id, timeframe)) : null;
 
   // Zoom belongs to one picture: another start, view or filter is drawn whole again, a refresh is not.
@@ -365,6 +406,7 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
               {focus.kind === "service" && focus.id !== startId && !focus.unknown && <div className="flow-restart"><Button size="condensed" onClick={() => pick("service", focus.id)}>Start the flow here</Button></div>}
               {focus.unknown && <p className="virtual-note">Not in the classic service model - typically an OTLP-only service - so what it calls is unknown.</p>}
             </div>
+            {analysis && <NodeAnalyze {...analysis} />}
             <div>
               <div className="detail-type">Calls ({focusCalls.length}{focus.hiddenCalls > 0 ? ` + ${focus.hiddenCalls} not drawn` : ""})</div>
               <ul className="flow-relations">{focusCalls.map((node) => <li key={node.id}><button type="button" onClick={() => setFocusId(node.id)}>{node.name}</button></li>)}{focusCalls.length === 0 && <li>—</li>}</ul>

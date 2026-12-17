@@ -150,7 +150,7 @@ const UNPARENTED = Number.MAX_SAFE_INTEGER;
  * service above a 97,000 req/min one purely because bytes are the bigger number. Values in the
  * column's own unit sort first, and only values sharing a unit are compared against each other.
  */
-const SECONDARY_UNITS = new Set(["B/s"]);
+const SECONDARY_UNITS = new Set(["B/s", "classic"]);
 const unitRank = (node: TopologyNode) => SECONDARY_UNITS.has(node.unit) ? 1 : 0;
 
 /** Keeps low-traffic entities legible: 0.01 req/min must not round away to 0.0. */
@@ -172,6 +172,7 @@ export const formatThroughput = (bytesPerSecond: number) => {
 
 const formatValue = (value: number, unit: string) => {
   if (unit === "B/s") return formatThroughput(value);
+  if (unit === "classic") return "classic RUM · no rate in Grail";
   if (unit === "containers") return value > 0 ? `${value} container${value === 1 ? "" : "s"}` : "— containers";
   if (unit === "pods") return `${value.toLocaleString("en-US")} pod${value === 1 ? "" : "s"}`;
   if (unit === "processes") return `${value.toLocaleString("en-US")} process${value === 1 ? "" : "es"}`;

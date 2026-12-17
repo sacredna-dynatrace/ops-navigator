@@ -179,10 +179,10 @@ export const logScopeOf = (problem: AnalysisProblem, hostsOf: (serviceId: string
 export const ANALYSIS_LEAD_MINUTES = 30;
 
 /** Minute precision in UTC, the way Assist and DQL read timestamps. */
-const isoMinute = (time: number) => `${new Date(time).toISOString().slice(0, 16)}Z`;
+export const isoMinute = (time: number) => `${new Date(time).toISOString().slice(0, 16)}Z`;
 
 /** "UTC+09:00" for the zone at that moment, so daylight saving is right; null if it cannot be read. */
-const utcOffset = (time: number, zone: string): string | null => {
+export const utcOffset = (time: number, zone: string): string | null => {
   try {
     const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(time)
       .find((part) => part.type === "timeZoneName")?.value;

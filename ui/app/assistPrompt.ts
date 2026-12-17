@@ -30,6 +30,24 @@ export const ANSWER_LANGUAGES: { value: AnswerLanguage; label: string }[] = [
 /** Korean by default: the reason the selector exists is that answers did not come back in Korean. */
 export const DEFAULT_ANSWER_LANGUAGE: AnswerLanguage = "ko";
 
+/**
+ * The answer language is remembered per browser and shared by every Analyze button - Blast radius and
+ * the topology's node analysis - so a choice made on one page holds on the other. Storage can be
+ * unavailable, so it is optional.
+ */
+const LANGUAGE_KEY = "ops-navigator.blast.answerLanguage";
+export const readAnswerLanguage = (): AnswerLanguage => {
+  try {
+    const stored = window.localStorage.getItem(LANGUAGE_KEY);
+    return ANSWER_LANGUAGES.some((option) => option.value === stored) ? (stored as AnswerLanguage) : DEFAULT_ANSWER_LANGUAGE;
+  } catch {
+    return DEFAULT_ANSWER_LANGUAGE;
+  }
+};
+export const storeAnswerLanguage = (language: AnswerLanguage) => {
+  try { window.localStorage.setItem(LANGUAGE_KEY, language); } catch { /* the choice just is not remembered */ }
+};
+
 /** "ko-KR" to "Korean"; null for English, empty or unreadable codes. */
 const nonEnglishName = (code: string | undefined): string | null => {
   if (!code || /^en([-_]|$)/i.test(code)) return null;

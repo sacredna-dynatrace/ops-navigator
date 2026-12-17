@@ -5,7 +5,7 @@ import { Markdown } from "@dynatrace/strato-components/content";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Sheet } from "@dynatrace/strato-components/overlays";
 import { sendIntent } from "@dynatrace-sdk/navigation";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { SearchInput, Select, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { AiIcon, ExternalLinkIcon } from "@dynatrace/strato-icons";
 import { BlastRadiusGraph, buildBlastLayout, type BlastLayout, type BlastLinkOf } from "../components/BlastRadiusGraph";
@@ -18,7 +18,7 @@ import { buildClusterListLink, buildDiskLink, buildEntityLink, buildProblemFront
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useBlastRadiusData, useProblemDescription, type BlastProblem, type BlastQueryKey } from "../hooks/useBlastRadiusData";
 import { paletteVars } from "../theme/colors";
-import { ANSWER_LANGUAGES, ASSIST_INTENT, DEFAULT_ANSWER_LANGUAGE, answerLanguage, explainPrompt, followUpPrompt, type AnswerLanguage } from "../assistPrompt";
+import { ANSWER_LANGUAGES, ASSIST_INTENT, answerLanguage, explainPrompt, followUpPrompt, readAnswerLanguage, storeAnswerLanguage, type AnswerLanguage } from "../assistPrompt";
 import { logScopeOf } from "../problemAnalysis";
 import { AutoAnalysisSheet } from "../components/AutoAnalysisSheet";
 import { useAnalyzeWorkflows, useProblemAgentAnalysis, type ProblemAnalysis } from "../hooks/useAnalyzeWorkflow";
@@ -129,20 +129,6 @@ const originLabel = (problem: BlastProblem) =>
   problem.origin === "root" ? `Root: ${problem.rootName ?? problem.rootId ?? ""}`
     : problem.origin === "self" ? `Self: ${problem.originName ?? ""}`
     : `Events: ${eventsLabel(problem)}`;
-
-/** The answer language is remembered per browser; storage can be unavailable, so it is optional. */
-const LANGUAGE_KEY = "ops-navigator.blast.answerLanguage";
-const readLanguage = (): AnswerLanguage => {
-  try {
-    const stored = window.localStorage.getItem(LANGUAGE_KEY);
-    return ANSWER_LANGUAGES.some((option) => option.value === stored) ? (stored as AnswerLanguage) : DEFAULT_ANSWER_LANGUAGE;
-  } catch {
-    return DEFAULT_ANSWER_LANGUAGE;
-  }
-};
-const storeLanguage = (language: AnswerLanguage) => {
-  try { window.localStorage.setItem(LANGUAGE_KEY, language); } catch { /* the choice just is not remembered */ }
-};
 
 type StatusFilter = "all" | "open" | "closed";
 type ProblemSort = "newest" | "oldest" | "impact";
@@ -256,7 +242,9 @@ export const BlastRadius = () => {
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
   const [category, setCategory] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // `?problem=P-…` opens on that problem - the topology's node analysis links here when it finds one open.
+  const [searchParams] = useSearchParams();
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get("problem"));
   const { tags, setTags } = useTagFilter();
   const { segments } = useSegments();
   const tagOptions = useServiceTagOptions();
@@ -276,8 +264,8 @@ export const BlastRadius = () => {
 
   const categories = useMemo(() => [...new Set(problems.map((problem) => problem.category))].sort(), [problems]);
   const [status, setStatus] = useState<StatusFilter>("all");
-  const [language, setLanguage] = useState<AnswerLanguage>(readLanguage);
-  const chooseLanguage = (value: AnswerLanguage) => { setLanguage(value); storeLanguage(value); };
+  const [language, setLanguage] = useState<AnswerLanguage>(readAnswerLanguage);
+  const chooseLanguage = (value: AnswerLanguage) => { setLanguage(value); storeAnswerLanguage(value); };
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<ProblemSort>("newest");
   /** A time range picked on the trend chart; it narrows the list, not the chart. */

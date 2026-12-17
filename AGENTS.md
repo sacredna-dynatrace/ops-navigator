@@ -167,6 +167,7 @@ ui/
       InfraProcesses.tsx     # Processes layer: every process group outside Kubernetes, by technology or by its servers' tags
       InfraPanel.tsx         # What the layers share: frame, red rule control, details column
       InfraBlocks.tsx        # Their canvas: packs the boxes, sizes the blocks to the panel
+      NodeAnalyze.tsx        # "Analyze with Assist" in the topology's details panels: why it is red, the evidence, the prompt
     hooks/useInfraMapData.ts # Servers layer's queries; useInfraWorkloads.ts and useInfraProcesses.ts have the other layers'
     hooks/useSegmentMembers.ts # Which services/servers/workloads/process groups the selected segment keeps (Service flow, Infra map)
     hooks/useInfraTags.ts    # The Infra map's tag list and matching: tags of hosts, nodes and process groups
@@ -177,6 +178,7 @@ ui/
       Automation.tsx         # "/automation" route (rightmost nav item) — cards that create ready-made workflows
   assets/                    # Static images and SVGs bundled with the app
   app/problemAnalysis.ts     # Analyze-problem prompt (no imports) - shared by the page and the action
+  app/nodeAnalysis.ts        # Node analysis (no SDK imports): evidence queries per node kind, evidence lines, the Assist prompt
 actions/
   build-analysis-prompt.action.ts  # Workflow action: builds the Analyze-problem prompt for a Davis problem
 ui/app/analyzeWorkflow.ts          # Analyze Problem workflows (SRE agent): template, create intent, run event, result
@@ -253,6 +255,9 @@ Reintroducing a raw-record scan should be a deliberate decision, not a convenien
 The one deliberate exception is the Starfield page (`/starfield`), a response-time scatter that
 needs each request's own duration: it reads root spans for a 5-15 minute window, capped at 25,000
 records. See "Starfield" in the notes.
+The second is the node analysis ("Analyze with Assist" in the topology's details panels): on a click
+only, it groups one service's failed spans over at most two hours and counts error-log lines in one
+scope. See "Node analysis" in the notes.
 
 ### The map is not the tiles
 

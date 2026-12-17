@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { NodeAnalyze } from "./NodeAnalyze";
+import type { FlagReason } from "../nodeAnalysis";
 import type { Timeframe } from "@dynatrace/strato-components/core";
 import { Switch } from "@dynatrace/strato-components/forms";
 import { Button } from "@dynatrace/strato-components/buttons";
@@ -82,6 +84,16 @@ const PlaceLine = ({ place, server, timeframe, onOpenServer }: { place: ProcessP
   </li>;
 };
 
+/** Why a process group is red under the chosen rule, in figures, for the Assist analysis. */
+const processFlag = (rule: ProcessRule, process: InfraProcess): FlagReason => {
+  const cpu = highest(process, "cpu");
+  const memory = highest(process, "memory");
+  const figures = `CPU ${formatPercent(cpu)} and memory ${formatPercent(memory)} of the server at the most, on ${process.places.length} server${process.places.length === 1 ? "" : "s"}, ${process.problems} open problem${process.problems === 1 ? "" : "s"}`;
+  if (!isRed(rule, process)) return { focus: process.problems > 0 ? "problem" : null, text: `not red under "${RULE_NAMES[rule.kind]}" · ${figures}` };
+  if (rule.kind === "problem") return { focus: "problem", text: `${process.problems} open Davis problem${process.problems === 1 ? "" : "s"} · ${figures}` };
+  return { focus: rule.kind, text: `${RULE_NAMES[rule.kind]} ${formatPercent(rule.kind === "cpu" ? cpu : memory)} ≥ ${rule.thresholds[rule.kind] ?? "?"}% · ${figures}` };
+};
+
 const ProcessDetails = ({ process, rule, resolved, timeframe, servers, onClose, onOpenService, onOpenServer }: {
   process: InfraProcess; rule: ProcessRule; resolved: ResolvedTimeframe; timeframe: Timeframe; servers: Map<string, InfraHost>; onClose: () => void; onOpenService: (id: string) => void; onOpenServer: (server: ServerRef) => void;
 }) => {
@@ -100,6 +112,7 @@ const ProcessDetails = ({ process, rule, resolved, timeframe, servers, onClose, 
       <span className="flow-detail-sub">CPU and memory are shares of the whole server.</span>
       {cpu === null && memory === null && <p className="virtual-note">No usage data: OneAgent in Discovery mode finds processes but does not measure them.</p>}
     </div>
+    <NodeAnalyze target={{ kind: "processGroup", id: process.id, name: process.name }} reason={processFlag(rule, process)} window={{ from: Date.parse(resolved.from), to: Date.parse(resolved.to) }} />
     <Section title="Servers" isLoading={false} error={null} empty="None." items={places.map((place) => <PlaceLine key={place.hostId} place={place} server={servers.get(place.hostId)} timeframe={timeframe} onOpenServer={onOpenServer} />)} />
     <Section title="Services" {...services} empty="No monitored services." items={services.items.map((item) => <li key={item.id}><button type="button" title="Show the service flow from here" onClick={() => onOpenService(item.id)}>{item.name}</button></li>)} />
   </Details>;

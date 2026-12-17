@@ -269,18 +269,52 @@ const QUERY_CAPS: Record<TopologyQueryKey, number> = {
  *
  * Names are not resolvable with `entityName` for this model, so they come from node lookups.
  * Smartscape carries no call volume, so these edges are topology only.
+ *
+ * Smartscape alone is not enough: on one tenant it recorded no FRONTEND -> SERVICE edge in 24 hours
+ * (4 in 7 days) while the classic applications listed 33 for the same 2 hours, so every RUM
+ * application stood on the map with nothing to its right. The classic `calls[dt.entity.service]`
+ * of web, mobile and custom applications is appended and de-duplicated per application and service.
+ * `app` stays the Smartscape `FRONTEND-…` id where one exists (the deep link and Service flow key on
+ * it) and falls back to the classic id. `expand` leaves the Smartscape rows' single `svc` as it is.
+ *
+ * Classic RUM has no request metric in Grail (`dt.frontend.*` is the new RUM's), so a classic-only
+ * application is not filtered by traffic: `fetch dt.entity.application` with the window already
+ * returns only applications whose lifetime reaches into it - on one tenant 1 of 3, on another 15
+ * whose lifetimes all ended minutes ago against 4 with new-RUM requests.
  */
-const rumServiceQuery = (timeframe: ResolvedTimeframe) => `smartscapeEdges calls, ${timeWindow(timeframe)}
+export const rumServiceQuery = (timeframe: ResolvedTimeframe) => `smartscapeEdges calls, ${timeWindow(timeframe)}
 | filter source_type == "FRONTEND" and target_type == "SERVICE"
 | fields app = toString(source_id), svc = toString(target_id)
 | lookup [
     smartscapeNodes FRONTEND, ${timeWindow(timeframe)}
     | fields app = toString(id), app_name = name, app_classic = toString(id_classic)
   ], sourceField: app, lookupField: app, fields: { app_name, app_classic }
+| append [
+    fetch dt.entity.application, ${timeWindow(timeframe)}
+    | fields app_classic = toString(id), app_name = entity.name, svc = calls[dt.entity.service]
+  ]
+| append [
+    fetch dt.entity.mobile_application, ${timeWindow(timeframe)}
+    | fields app_classic = toString(id), app_name = entity.name, svc = calls[dt.entity.service]
+  ]
+| append [
+    fetch dt.entity.custom_application, ${timeWindow(timeframe)}
+    | fields app_classic = toString(id), app_name = entity.name, svc = calls[dt.entity.service]
+  ]
+| expand svc
+| fieldsAdd svc = toString(svc)
+| filter isNotNull(svc)
+| dedup { app_classic, svc }
+| lookup [
+    smartscapeNodes FRONTEND, ${timeWindow(timeframe)}
+    | fields app_classic = toString(id_classic), frontend = toString(id)
+  ], sourceField: app_classic, lookupField: app_classic, fields: { frontend }
+| fieldsAdd app = coalesce(app, frontend, app_classic)
 | lookup [
     smartscapeNodes SERVICE, ${timeWindow(timeframe)}
     | fields svc = toString(id), svc_name = name
   ], sourceField: svc, lookupField: svc, fields: { svc_name }
+| fields app, app_name, app_classic, svc, svc_name
 | sort app_name asc, svc_name asc
 | limit ${EDGE_LIMIT}`;
 
@@ -635,6 +669,8 @@ const addNode = (nodes: Map<string, TopologyNode>, node: TopologyNode) => {
  * reference a node that does not exist and silently disappear. Never overwrites a metric-derived
  * node, so the tiles keep the values already reconciled against the Dynatrace UI.
  */
+/** The unit of a classic RUM application's node: it has no request rate in Grail, so none is shown. */
+export const CLASSIC_RUM_UNIT = "classic";
 const ensureNode = (nodes: Map<string, TopologyNode>, node: TopologyNode) => {
   if (!nodes.has(node.id)) nodes.set(node.id, node);
 };
@@ -1001,7 +1037,8 @@ export const useTopologyData = (timeframe: Timeframe, refreshedAt: number, sortB
        */
       const appKey = text(record, "app_classic") || appId;
       const rumNodeId = `rum-${appKey}`;
-      ensureNode(nodes, { id: rumNodeId, entityId: appId, name: text(record, "app_name") || appId, kind: "rum", subtitle: "RUM application", value: 0, unit: "req/min" });
+      // Not in the new-RUM request metric: a classic RUM application, which has no rate in Grail.
+      ensureNode(nodes, { id: rumNodeId, entityId: appId, name: text(record, "app_name") || appId, kind: "rum", subtitle: "RUM application (classic)", value: 0, unit: CLASSIC_RUM_UNIT });
       const existing = nodes.get(rumNodeId);
       if (existing && !existing.entityId) existing.entityId = appId;
       ensureNode(nodes, { id: `service-${serviceId}`, name: text(record, "svc_name") || serviceId, kind: "service", subtitle: "Service", value: 0, unit: "req/min" });

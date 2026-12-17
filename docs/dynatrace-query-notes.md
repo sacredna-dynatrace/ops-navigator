@@ -1010,6 +1010,20 @@ Measured 2026-12-11 over two hours (`smartscapeEdges calls` SERVICE→SERVICE ag
   not model as SERVICE - tenant D: 51 databases, 4 externals) and service pairs Smartscape has no edge for.
 - Smartscape `SERVICE` ids equal the classic `SERVICE-…` ids (13/13 on diw85600), so the RUM entry
   edges (Smartscape FRONTEND→SERVICE) key straight into the classic call graph.
+- **Smartscape's FRONTEND→SERVICE edges are sparse.** On one tenant (2026-12-17) there were none in 24 hours
+  and 4 in 7 days, while the classic `calls[dt.entity.service]` of `dt.entity.application` held 33 for the
+  same 2 hours, one or more for every application - each RUM application stood alone on the map. Since
+  1.0.85 `rumServiceQuery` (shared by the traffic map and the service flow) appends the classic web,
+  mobile and custom applications' calls and de-duplicates per application and service; `app` stays the
+  `FRONTEND-…` id where Smartscape has the node. diw85600 had no Smartscape edge either and gets 2.
+- **Classic RUM has no request metric in Grail.** `dt.frontend.*` is the new RUM's; a classic-only tenant
+  (2026-12-17) had no value in it and only `dt.sfm.*` self-monitoring RUM metrics. Filtering the classic
+  rows by `dt.frontend.request.count` (as 1.0.85 first did) dropped every classic application - that
+  tenant's Service flow had no RUM application at all, and on another tenant 11 of 15 live applications
+  went missing (their lifetimes all ended minutes before). `fetch dt.entity.application` with the window
+  already keeps only applications whose lifetime reaches into it (1 of 3 on the classic tenant), so
+  there is no traffic filter. A classic application's node says "RUM application (classic)" and shows
+  no rate (`CLASSIC_RUM_UNIT`); the RUM tile counts it.
 - Shape: one tenant D frontend ran 9 depths deep with 51 services at depth 3; tenant E has no RUM
   applications at all, which is why the page also starts from a service.
 - Whole-tenant roots: the services RUM calls first, every service no other service calls, and for a
@@ -1115,6 +1129,11 @@ The traffic map had the same traps the Infra map was built around:
   the traffic map's covers its details column too, so a selected node's links stay in reach.
 - **1.0.84:** the details are the service flow's: a column inside the panel that opens on a selection and
   closes with its X, the map taking the whole width otherwise. The idle "Busiest service" column went with it.
+- **1.0.85:** RUM applications connect again: their calls come from Smartscape and the classic
+  applications together (see "Smartscape's FRONTEND→SERVICE edges are sparse" under Service flow).
+- **1.0.86:** classic RUM applications count and draw too, without a rate (see "Classic RUM has no
+  request metric in Grail" under Service flow).
+- **1.0.87:** the details panel says why a node is red and analyzes it with Assist (see "Node analysis").
 - **Links** to other apps always froze the timeframe: `ROLLING` in `TileLinks.ts` had lost its
   backslashes and matched nothing, so "Last 2 hours" opened as a fixed window.
 
@@ -1176,3 +1195,46 @@ and diw85600.
   short of pods and none a minute later, so a pod counts as missing after three 5-minute buckets.
 - What runs on a server is read when it is clicked: workloads through `K8S_POD runs_on K8S_NODE`, services
   from both entity models, processes outside containers through `PROCESS runs_on HOST`.
+
+## Node analysis
+
+"Analyze with Assist" in the details panels of the traffic map, the service flow and the infra map
+(`nodeAnalysis.ts`, `NodeAnalyze.tsx`), for services, hosts, process groups, Kubernetes workloads and RUM
+applications. Checked 2026-12-17 on tenants with classic RUM only, with Kubernetes and with new RUM.
+
+- **The app needs `storage:logs:read` (1.0.88).** The error-log count runs with the app's scopes, not
+  the user's; without that scope it fails and Assist reported "no permission for logs". Tests through
+  dtctl cannot catch a missing app scope - the token has its own.
+
+- **Why a node is red, first.** Most red nodes have no Davis problem: they cross the view's rule. The
+  panel says which rule in figures - "failure rate 11.1% ≥ 5% (1 of 9 requests failed, a small sample)" -
+  before anything runs. Under 10 failures or 100 requests the share is called a small sample.
+- **The app gathers the evidence, Assist drills down.** Assist stops at its tool-call limit with no answer
+  at all, so "look at every log, trace and metric" loses answers. On the click the app runs about ten
+  queries in two stages (the second needs the first's scope, hosts and worst bucket), all outside the
+  page's segments: the node's metrics against the previous window of the same length, the worst bucket,
+  endpoints, callees, failed spans grouped, error-log lines, host and container resources, Davis events,
+  and the last 7 days of problems (recurrence). About 2 s a query; 2,500-4,600 characters of prompt.
+- **Figures only in the prompt.** Assist rejects a whole prompt it suspects of personal data, and spans
+  here carry request headers and client IPs, exception messages carry user data. The prompt gets counts,
+  ids, Kubernetes names, endpoint names and code locations; an IP becomes "an IP address", a query string
+  is cut. Assist reads the raw records itself - what it queries is not blocked.
+- **Failed spans: a deliberate raw-span scan.** One service, `request.is_failed` or `span.status_code ==
+  "error"`, grouped by span kind, HTTP status, exception and `server.address`, at most two hours - the
+  timeframe, or two hours around the worst bucket. Client spans show the downstream address that failed:
+  one service's 500s at 05:12-05:13 came with client 500s to its downstream in the same minute.
+  Spans are sampled (395 failed spans against 1,178 failures in the metric), so volumes come from metrics.
+- **Exception type:** `` span.events[][`exception.type`] `` returned arrays of nulls that
+  `arrayFirst(arrayRemoveNulls(...))` did not reduce; `` span.events[0][`exception.type`] `` reads the first
+  event. One tenant's spans have no `exception.type` at all - the file and line stand in
+  (`HttpUtils.java:200`), and a type when there is one (`java.lang.NullPointerException`).
+- **A response-time percentile can sit still.** `percentile(dt.service.request.response_time, 50, scalar:
+  true)` gave 18.675 ms for 30 minutes, 2 hours and the 2 hours before: the metric is a histogram and
+  the value is a bucket boundary. The prompt calls the figures histogram estimates.
+- **No logs is evidence.** A service whose namespace has no log lines at all is said so, and Assist is told
+  not to search further - a search for logs that do not exist used up the calls before.
+- **No record for the previous window** means no requests in it: "the previous window had no requests".
+- **What cannot be gathered:** services on a Kubernetes host (the service metric has no host there), a
+  workload's problems (no classic id), and a classic RUM application's figures (none in Grail).
+- An open problem among the evidence links to Blast radius, which now opens on `?problem=P-…`.
+
