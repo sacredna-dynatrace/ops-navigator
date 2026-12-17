@@ -13,7 +13,7 @@ import { ServiceFlowOverview } from "./ServiceFlowOverview";
 import type { FlowApp, FlowService } from "../hooks/useServiceFlowData";
 import { useServiceFlowData, type FlowQueryKey } from "../hooks/useServiceFlowData";
 import { RefreshControl, type RefreshControlProps } from "./RefreshControl";
-import { ZoomControl, useZoom } from "./ZoomControl";
+import { FullScreenButton, ZoomControl, useZoom } from "./ZoomControl";
 import { useFullScreen } from "../hooks/useFullScreen";
 import { segmentServicesQuery, useSegmentMembers } from "../hooks/useSegmentMembers";
 import { hasAnyTag } from "../hooks/useInfraTags";
@@ -298,6 +298,7 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
         <StartPicker apps={apps} services={serviceList} serviceCount={services.size} alerted={alerted} rule={alertRule} rates={rates} value={appParam ? `app:${appParam}` : serviceParam ? `service:${serviceParam}` : "all"} label={startName}
           onChange={(value) => { if (value === "all") pick("all"); else if (value.startsWith("app:")) pick("app", value.slice(4)); else if (value.startsWith("service:")) pick("service", value.slice(8)); }} />
         {layout && <ZoomControl view={view} />}
+        {layout && start !== null && <FullScreenButton isFull={isFull} onToggle={toggleFull} />}
         {/* The page heading's own control, covered in full screen. */}
         {isFull && <div className="flow-refresh"><RefreshControl {...refresh} isRefreshing={refresh.isRefreshing || isFetching} /></div>}
       </div>
@@ -339,7 +340,6 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
             <ToggleButtonGroup.Item value="overview">Overview</ToggleButtonGroup.Item>
             <ToggleButtonGroup.Item value="fit">Fit to width</ToggleButtonGroup.Item>
           </ToggleButtonGroup>
-          {fullButton}
           </div>
         </div>
         </div>

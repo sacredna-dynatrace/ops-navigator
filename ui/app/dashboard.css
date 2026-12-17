@@ -50,6 +50,10 @@
 .query-inspector-heading button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #7dd3fc; border-radius: 4px; background: white; color: #075985; cursor: pointer; padding: 5px 10px; font-size: 11px; }
 .query-inspector pre { margin: 0; padding: 16px; overflow: auto; color: #334155; font: 12px/1.55 Consolas, monospace; white-space: pre-wrap; }
 .content-grid { display: grid; grid-template-columns: minmax(0, 1fr) 294px; gap: 20px; max-width: 1440px; margin: 0 auto; }
+/* The traffic map: the whole width, its details inside it as in the service flow. Full screen over the whole app frame. */
+.traffic-section { max-width: 1440px; margin: 0 auto; }
+.traffic-section .graph-panel { min-width: 0; }
+.traffic-section.is-full { position: fixed; inset: 0; z-index: 10; max-width: none; margin: 0; padding: 14px; align-items: start; overflow: auto; overscroll-behavior: contain; background: var(--dashboard-background); }
 .graph-panel, .details-panel { border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); box-shadow: 0 8px 24px rgb(30 58 80 / 5%); }
 /* Wraps so the controls drop below the title instead of overflowing into the details panel. */
 .panel-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px 20px; padding: 20px 22px 12px; }
@@ -363,6 +367,9 @@
 .flow-title > h2 + * + .flow-refresh { margin-left: auto; }
 /* Zoom sits at the right end of the title line, where it neither covers the graph nor adds a row. */
 .flow-zoom { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+/* Full screen after the zoom; at the right end of its own when there is no zoom. */
+.flow-full { margin-left: auto; }
+.flow-zoom + .flow-full, .live-indicator + .flow-full { margin-left: 4px; }
 .flow-zoom .flow-zoom-reset { min-width: 64px; justify-content: center; font-variant-numeric: tabular-nums; }
 .flow-refresh .refresh-now { display: contents; }
 .flow-refresh .refresh-updated { position: static; order: -1; margin-right: 8px; }

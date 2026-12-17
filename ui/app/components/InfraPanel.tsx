@@ -6,7 +6,7 @@ import { Text } from "@dynatrace/strato-components/typography";
 import { MaximizeIcon, MinimizeIcon, XmarkIcon } from "@dynatrace/strato-icons";
 import { InfraBlocks, type InfraGroup } from "./InfraBlocks";
 import { RefreshControl, type RefreshControlProps } from "./RefreshControl";
-import { ZoomControl, useZoom } from "./ZoomControl";
+import { FullScreenButton, ZoomControl, useZoom } from "./ZoomControl";
 
 /** What the infra map's layers - servers, workloads - have in common: the frame, its controls, the details column. */
 
@@ -144,6 +144,7 @@ export const InfraPanel = ({ full: { isFull, toggle }, refresh, picker, filters,
         <h2>Infra map</h2>
         {picker}
         {groups.length > 0 && <ZoomControl view={view} />}
+        {hasData && !state.isLoading && <FullScreenButton isFull={isFull} onToggle={toggle} />}
         {isFull && <div className="flow-refresh"><RefreshControl {...refresh} isRefreshing={refresh.isRefreshing || state.isFetching} /></div>}
       </div>
       {isFull && messages}
@@ -155,7 +156,6 @@ export const InfraPanel = ({ full: { isFull, toggle }, refresh, picker, filters,
               {filters}
               {controls}
               <Switch value={redOnly} onChange={onRedOnly}>Red only</Switch>
-              {fullButton}
             </div>
           </div>
         </div>

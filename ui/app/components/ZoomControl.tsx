@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from "react";
 import { Button } from "@dynatrace/strato-components/buttons";
-import { ZoomInIcon, ZoomOutIcon } from "@dynatrace/strato-icons";
+import { Tooltip } from "@dynatrace/strato-components/overlays";
+import { MaximizeIcon, MinimizeIcon, ZoomInIcon, ZoomOutIcon } from "@dynatrace/strato-icons";
 import { MAX_ZOOM, MIN_ZOOM, clampZoom, type FlowZoom } from "../hooks/useFlowViewport";
 
 /** What one press of + or - multiplies the zoom by. */
@@ -23,4 +24,16 @@ export const ZoomControl = ({ view: { zoom, onZoom, wheelZooms } }: { view: Flow
     <Button className="flow-zoom-reset" aria-label={`Zoom ${Math.round(zoom * 100)}%, reset to 100%`} disabled={zoom === 1} onClick={() => onZoom(() => 1)}>{Math.round(zoom * 100)}%</Button>
     <Button aria-label="Zoom in" disabled={zoom >= MAX_ZOOM} onClick={() => onZoom((current) => clampZoom(current * ZOOM_STEP))}><Button.Prefix><ZoomInIcon /></Button.Prefix></Button>
   </div>
+);
+
+/**
+ * Full screen as an icon at the end of the title line, beside the zoom: on the controls line it was
+ * the last item and the first to wrap onto a line of its own once the segment and tag filters came.
+ */
+export const FullScreenButton = ({ isFull, onToggle }: { isFull: boolean; onToggle: () => void }) => (
+  <span className="flow-full">
+    <Tooltip text={isFull ? "Exit full screen (Esc)" : "Full screen"}>
+      <Button aria-label={isFull ? "Exit full screen" : "Full screen"} aria-pressed={isFull} onClick={onToggle}><Button.Prefix>{isFull ? <MinimizeIcon /> : <MaximizeIcon />}</Button.Prefix></Button>
+    </Tooltip>
+  </span>
 );

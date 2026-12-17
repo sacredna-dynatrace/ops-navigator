@@ -1108,6 +1108,13 @@ The traffic map had the same traps the Infra map was built around:
   traffic) cuts it to 31. "Top N" is the original animated map - traffic bands, particles, the external
   callers box and the per-column sort, which only it has. Drawing every node there was not an option:
   92 px rows (58,000 px for 631 services) and up to 10 SMIL particles per call.
+- **1.0.83:** the search box is gone; "Selected path only" (Overview and Fit to width) draws only the
+  selected node's path, as in the service flow (tenant A, one host: 9 nodes). Top N has no switch: it
+  already focuses on the selection. Full screen is an icon on the title line beside the zoom in all three
+  views - on the controls line it was the first thing to wrap once the segment and tag filters came - and
+  the traffic map's covers its details column too, so a selected node's links stay in reach.
+- **1.0.84:** the details are the service flow's: a column inside the panel that opens on a selection and
+  closes with its X, the map taking the whole width otherwise. The idle "Busiest service" column went with it.
 - **Links** to other apps always froze the timeframe: `ROLLING` in `TileLinks.ts` had lost its
   backslashes and matched nothing, so "Last 2 hours" opened as a fixed window.
 

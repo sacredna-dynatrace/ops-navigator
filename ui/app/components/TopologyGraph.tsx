@@ -566,7 +566,7 @@ export const TopologyGraph = ({ nodes, edges, sortBy, perColumn = DEFAULT_DRAWN_
             <title>{describeEdge(edge)}</title>
           </g>;
         })}
-        {columns.map(({ kind, hidden, beyond }, column) => (hidden > 0 || beyond > 0) && <text key={`overflow-${kind}`} x={columnX[kind]} y={Math.max(FIRST_ROW_Y + layout.overflowRow[column] * ROW_HEIGHT - 8, virtualBottom(kind) + 22)} textAnchor="middle" className="topology-overflow-label">{beyond > 0 ? `+${beyond.toLocaleString()} more services · find them with search or sort` : `+${hidden} more not drawn`}</text>)}
+        {columns.map(({ kind, hidden, beyond }, column) => (hidden > 0 || beyond > 0) && <text key={`overflow-${kind}`} x={columnX[kind]} y={Math.max(FIRST_ROW_Y + layout.overflowRow[column] * ROW_HEIGHT - 8, virtualBottom(kind) + 22)} textAnchor="middle" className="topology-overflow-label">{beyond > 0 ? `+${beyond.toLocaleString()} more services · see them all in Overview or Fit to width` : `+${hidden} more not drawn`}</text>)}
         {drawnNodes.map((node) => {
           const position = positions.get(node.id);
           if (!position) return null;
