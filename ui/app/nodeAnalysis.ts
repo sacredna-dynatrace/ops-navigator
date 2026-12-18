@@ -47,6 +47,19 @@ const PROBLEM_DAYS = 7;
 const iso = (time: number) => new Date(time).toISOString();
 const between = (from: number, to: number) => `from: "${iso(from)}", to: "${iso(to)}"`;
 const dqlString = (value: string) => `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
+/**
+ * The fullest disk from bytes, for hosts that send no `dt.host.disk.used.percent`: OneAgent in
+ * Discovery mode sends `dt.host.disk.used` and `.avail` only. used / (used + avail) is the percent
+ * the host page shows; on hosts that send both it matches within 0.02 points.
+ * Adds `disk_bytes`, the highest percent of any disk in any bucket, to records keyed by `dt.entity.host`.
+ */
+export const fullestDiskLookup = (window: string, filter = "") => `| lookup [
+    timeseries { used = avg(dt.host.disk.used), avail = avg(dt.host.disk.avail) }, by: { dt.entity.host, dt.entity.disk }${filter ? `, filter: ${filter}` : ""}, ${window}
+    | fieldsAdd pct = 100 * used[] / (used[] + avail[])
+    | fieldsAdd pct = arrayMax(pct)
+    | summarize disk_bytes = max(pct), by: { dt.entity.host }
+  ], sourceField: dt.entity.host, lookupField: dt.entity.host, fields: { disk_bytes }`;
+
 const dqlArray = (values: string[]) => `array(${[...new Set(values)].filter(Boolean).slice(0, 20).map(dqlString).join(", ")})`;
 /** The previous window of the same length, for "is this new?". */
 const previousOf = (window: AnalysisWindow): AnalysisWindow => ({ from: window.from - (window.to - window.from), to: window.from });
@@ -105,7 +118,8 @@ const problemsQuery = (ids: string[], window: AnalysisWindow) => `fetch dt.davis
 | limit 10`;
 
 const hostResourcesQuery = (hosts: string[], window: AnalysisWindow) => `timeseries { cpu = avg(dt.host.cpu.usage), memory = avg(dt.host.memory.usage), disk = max(dt.host.disk.used.percent) }, by: { dt.entity.host }, filter: in(dt.entity.host, ${dqlArray(hosts)}), ${between(window.from, window.to)}, interval: ${bucketMinutes(window)}m, union: true
-| fields host = dt.entity.host, cpu_avg = arrayAvg(cpu), cpu_peak = arrayMax(cpu), memory_avg = arrayAvg(memory), memory_peak = arrayMax(memory), disk_peak = arrayMax(disk)
+${fullestDiskLookup(between(window.from, window.to), `in(dt.entity.host, ${dqlArray(hosts)})`)}
+| fields host = dt.entity.host, cpu_avg = arrayAvg(cpu), cpu_peak = arrayMax(cpu), memory_avg = arrayAvg(memory), memory_peak = arrayMax(memory), disk_peak = coalesce(arrayMax(disk), disk_bytes)
 | limit 10`;
 
 // ---- Services ------------------------------------------------------------------------------------
@@ -169,6 +183,15 @@ const failedSpansQuery = (id: string, window: AnalysisWindow) => `fetch spans, $
 const hostSeriesQuery = (id: string, window: AnalysisWindow) => {
   const previous = previousOf(window);
   return `timeseries { cpu = avg(dt.host.cpu.usage), memory = avg(dt.host.memory.usage), disk = max(dt.host.disk.used.percent) }, filter: dt.entity.host == ${dqlString(id)}, ${between(previous.from, window.to)}, interval: ${bucketMinutes(window)}m, union: true`;
+};
+
+/** Each disk's percent from bytes over the same buckets, for a host without the percent metric (Discovery mode). */
+const hostDisksQuery = (id: string, window: AnalysisWindow) => {
+  const previous = previousOf(window);
+  return `timeseries { used = avg(dt.host.disk.used), avail = avg(dt.host.disk.avail) }, by: { dt.entity.disk }, filter: dt.entity.host == ${dqlString(id)}, ${between(previous.from, window.to)}, interval: ${bucketMinutes(window)}m
+| fieldsAdd disk = 100 * used[] / (used[] + avail[])
+| fields disk
+| limit 50`;
 };
 
 const hostProcessesQuery = (id: string, window: AnalysisWindow) => `timeseries { cpu = avg(dt.process.cpu.usage), memory = avg(dt.process.memory.working_set_size) }, by: { dt.entity.process_group }, filter: dt.entity.host == ${dqlString(id)}, ${between(window.from, window.to)}, interval: ${bucketMinutes(window)}m
@@ -287,6 +310,7 @@ export const firstStage = (target: AnalysisTarget, window: AnalysisWindow, calle
     ];
     case "host": return [
       { key: "hostSeries", label: "Host resources", query: hostSeriesQuery(target.id, window) },
+      { key: "hostDisks", label: "Disks", query: hostDisksQuery(target.id, window) },
       { key: "processes", label: "Processes", query: hostProcessesQuery(target.id, window) },
       { key: "services", label: "Services", query: servicesOfGroupQuery(`dt.entity.host == ${dqlString(target.id)}`, window) },
     ];
@@ -401,8 +425,18 @@ export const evidenceOf = (target: AnalysisTarget, window: AnalysisWindow, found
       const real = values.filter((value): value is number => value !== null);
       return real.length === 0 ? { avg: null, peak: null } : { avg: real.reduce((sum, value) => sum + value, 0) / real.length, peak: Math.max(...real) };
     };
+    // Discovery mode has no disk percent: the fullest disk per bucket from the per-disk bytes instead.
+    const disks = (results.get("hostDisks") ?? []).map((record) => series(record, "disk"));
+    const fromBytes = disks.length === 0 ? [] : disks[0].map((_, index) => {
+      const values = disks.map((disk) => disk[index]).filter((value): value is number => value !== null && value !== undefined);
+      return values.length === 0 ? null : Math.max(...values);
+    });
+    const seriesOf = (metric: "cpu" | "memory" | "disk") => {
+      const values = series(s, metric);
+      return metric === "disk" && values.every((value) => value === null) ? fromBytes : values;
+    };
     const lines = (["cpu", "memory", "disk"] as const).map((metric) => {
-      const [before, now] = half(series(s, metric));
+      const [before, now] = half(seriesOf(metric));
       const a = stat(now); const b = stat(before);
       const worst = worstBucket(now);
       return `${metric === "disk" ? "Fullest disk" : metric.toUpperCase() === "CPU" ? "CPU" : "Memory"}: average ${percent(a.avg)}, peak ${percent(a.peak)}${worst !== null ? ` at ${at(worst)}` : ""} (previous window average ${percent(b.avg)}, peak ${percent(b.peak)}).`;

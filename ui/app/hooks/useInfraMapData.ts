@@ -4,6 +4,7 @@ import { useDql } from "@dynatrace-sdk/react-hooks";
 import { affectedEntitiesQuery, resolveTimeframe, timeWindow, type ResolvedTimeframe } from "./useTopologyData";
 import { useLastResult } from "./useLastResult";
 import { strings, text } from "../problemAnalysis";
+import { fullestDiskLookup } from "../nodeAnalysis";
 
 type DqlRecord = Record<string, unknown>;
 
@@ -48,14 +49,17 @@ export type InfraHost = {
 
 /**
  * `union: true`, because without it `timeseries` keeps only the hosts that report every metric in
- * the list. 100 of tenant A's 212 hosts run OneAgent in Discovery mode, which sends no disk metrics,
- * and they vanished altogether.
+ * the list. 100 of tenant A's 212 hosts run OneAgent in Discovery mode, which sends no disk percent,
+ * and they vanished altogether. Their disk comes from bytes instead (`fullestDiskLookup`): 130 of
+ * tenant B's 191 hosts had only that.
  */
 const hostsQuery = (timeframe: ResolvedTimeframe) => `timeseries {
     cpu = avg(dt.host.cpu.usage, scalar: true),
     memory = avg(dt.host.memory.usage, scalar: true),
     disk = max(dt.host.disk.used.percent, scalar: true)
   }, by: { dt.entity.host }, union: true, ${timeWindow(timeframe)}
+${fullestDiskLookup(timeWindow(timeframe))}
+| fieldsAdd disk = coalesce(disk, disk_bytes)
 | lookup [
     fetch dt.entity.host, ${timeWindow(timeframe)}
     | fields id, name = entity.name, host_group = hostGroupName, os = osType, tags, cores = logicalCpuCores, memory_total = physicalMemory

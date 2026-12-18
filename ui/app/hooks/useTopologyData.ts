@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Timeframe } from "@dynatrace/strato-components/core";
+import { fullestDiskLookup } from "../nodeAnalysis";
 import { parseTimeAsTimeValue } from "@dynatrace-sdk/units";
 import { useDql } from "@dynatrace-sdk/react-hooks";
 import { tasksQuery } from "./useInfraMapData";
@@ -154,7 +155,8 @@ const hostHealthQuery = (timeframe: ResolvedTimeframe) => `timeseries {
     net_rx = sum(dt.host.net.nic.bytes_rx, default: 0, scalar: true),
     net_tx = sum(dt.host.net.nic.bytes_tx, default: 0, scalar: true)
   }, by: { dt.entity.host }, union: true, ${timeWindow(timeframe)}
-| fields entity_id = dt.entity.host, cpu, memory, disk_used, net_rx, net_tx
+${fullestDiskLookup(timeWindow(timeframe))}
+| fields entity_id = dt.entity.host, cpu, memory, disk_used = coalesce(disk_used, disk_bytes), net_rx, net_tx
 | append [
     ${tasksQuery(timeframe)}
     | fields entity_id = id, cpu, memory = if(isNotNull(memory_used), 100 * memory_used / coalesce(toDouble(limit_mib) * 1048576, toDouble(memory_total))), net_rx = 0, net_tx = 0

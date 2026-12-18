@@ -1196,6 +1196,15 @@ and diw85600.
 - What runs on a server is read when it is clicked: workloads through `K8S_POD runs_on K8S_NODE`, services
   from both entity models, processes outside containers through `PROCESS runs_on HOST`.
 
+## Discovery-mode hosts have disk bytes, not the disk percent
+
+OneAgent in Discovery mode sends `dt.host.disk.used` and `dt.host.disk.avail` but not
+`dt.host.disk.used.percent`, so 130 of one tenant's 191 hosts read "no Disk data" while the host page
+showed their disks (2026-12-18). `fullestDiskLookup` (nodeAnalysis.ts) takes used / (used + avail) per disk
+and the highest per host; on the 61 hosts that send both it matched the percent within 0.014 points.
+The infra map, the traffic map's host details and the node analysis fall back to it (1.0.92). The
+Infra Optimization template's disk queries still read the percent only.
+
 ## Infrastructure-only hosts
 
 A host whose OneAgent runs in `INFRASTRUCTURE` mode (`dt.entity.host` `monitoringMode`) reports its
