@@ -102,6 +102,10 @@ const infrastructureQuery = (timeframe: ResolvedTimeframe, order: QueryOrder) =>
 | fieldsAdd metric_total = arrayAvg(host_cpu)
 | filter isNotNull(metric_total)
 | fields entity_id = dt.entity.host, entity_name = entityName(dt.entity.host, type: "dt.entity.host"), metric_total
+| lookup [
+    fetch dt.entity.host, ${timeWindow(timeframe)}
+    | fields host_key = toString(id), monitoring_mode = monitoringMode
+  ], sourceField: entity_id, lookupField: host_key, fields: { monitoring_mode }
 | append [
     ${tasksQuery(timeframe)}
     | fields entity_id = id, entity_name = if(family != "", family, else: name), metric_total = cpu
@@ -1020,7 +1024,7 @@ export const useTopologyData = (timeframe: Timeframe, refreshedAt: number, sortB
       // An idle host reports 0 and still belongs on the map, so only a missing id disqualifies it.
       const utilisation = numeric(record, "metric_total");
       if (!id) continue;
-      addNode(nodes, { id: `infrastructure-${id}`, name: text(record, "entity_name") || id, kind: "infrastructure", subtitle: "Host CPU usage", value: utilisation, unit: "% CPU" });
+      addNode(nodes, { id: `infrastructure-${id}`, name: text(record, "entity_name") || id, kind: "infrastructure", subtitle: "Host CPU usage", value: utilisation, unit: "% CPU", monitoringMode: text(record, "monitoring_mode") || undefined });
     }
     // Edges come from traces. The metric queries above supply the inventory and the rates; only the
     // spans know which service actually called which, and which host carried the work.

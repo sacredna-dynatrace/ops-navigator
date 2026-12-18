@@ -1196,6 +1196,14 @@ and diw85600.
 - What runs on a server is read when it is clicked: workloads through `K8S_POD runs_on K8S_NODE`, services
   from both entity models, processes outside containers through `PROCESS runs_on HOST`.
 
+## Infrastructure-only hosts
+
+A host whose OneAgent runs in `INFRASTRUCTURE` mode (`dt.entity.host` `monitoringMode`) reports its
+resources and process groups, but no services: its process group instances have no `runs[dt.entity.service]`,
+so the traffic map has no service -> process -> host path to draw and the host stands alone. Not a
+query bug. Every host of one tenant (2026-12-17) was in that mode, its GKE nodes included - those
+still link through their pods - so the details panel explains it only for a host with no edge (1.0.90).
+
 ## Node analysis
 
 "Analyze with Assist" in the details panels of the traffic map, the service flow and the infra map

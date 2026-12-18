@@ -29,6 +29,8 @@ export type TopologyNode = {
   processes?: { id: string; classicId: string; name: string; host: string; hostId: string; problems: number }[];
   /** A stand-in rather than an entity - the external callers of entry services without RUM. */
   virtual?: boolean;
+  /** A host's OneAgent mode: INFRASTRUCTURE creates no services, so no traffic path reaches the host. */
+  monitoringMode?: string;
 };
 
 /**
