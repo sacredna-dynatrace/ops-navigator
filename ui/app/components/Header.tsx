@@ -26,6 +26,9 @@ export const Header = () => {
             Starfield
           </AppHeader.NavigationItem>
         )}
+        <AppHeader.NavigationItem as={Link} to="/security">
+          Security
+        </AppHeader.NavigationItem>
         <AppHeader.NavigationItem as={Link} to="/automation">
           Automation
         </AppHeader.NavigationItem>

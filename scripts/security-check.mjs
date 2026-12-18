@@ -1,0 +1,165 @@
+// Checks the Security page's and the Security Briefing's judgement before a push, with the very code
+// both run (ui/app/securitySignals.ts).
+//   npm run test:security                                   check the template, synthetic and saved sets
+//   npm run test:security -- --live <context> [--hours 24] [--sampling 10] [--name <set>]
+//                                                           run the queries with dtctl for the last
+//                                                           <hours>, save, then check
+// What it checks:
+// 1. securityGenerated.ts matches security-queries/*.dql and securitySignals.ts.
+// 2. The workflow builds: task positions, no "{{" or "{%" in a script (the workflow would read it as
+//    an expression), every script is valid JavaScript.
+// 3. Synthetic sets (security-tests/synthetic/*.json, committed) give the expected findings - a wrong
+//    level found in a report gets a set here, so it cannot come back.
+// 4. Every saved tenant set (security-tests/fixtures/<set>/, ignored by git) renders in both languages
+//    without undefined/NaN/[object Object]; the reports go to tmp/security-check.
+import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
+import { forWindow, generate, QUERY_NAMES, readQuery } from "./gen-security-queries.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const work = join(root, "tmp", "security-check");
+const fixtures = join(root, "security-tests", "fixtures");
+const synthetic = join(root, "security-tests", "synthetic");
+mkdirSync(work, { recursive: true });
+
+let failures = 0;
+const fail = (message) => {
+  failures++;
+  console.error("  FAIL " + message);
+};
+const ok = (message) => console.log("  ok   " + message);
+const argument = (name) => {
+  const index = process.argv.indexOf(name);
+  return index > 0 ? process.argv[index + 1] : undefined;
+};
+const INPUTS = { web: "web_access", windows: "windows_auth", linux: "linux_auth", appsec: "appsec" };
+
+// 0. --live: run the queries for the last hours and save the results. One dtctl call at a time:
+// parallel calls race the token refresh and log the user out.
+const context = argument("--live");
+if (context) {
+  const listed = JSON.parse(execFileSync("dtctl", ["config", "get-contexts", "-o", "json"], { encoding: "utf8" }));
+  const contexts = Array.isArray(listed) ? listed : (listed.result ?? []);
+  const environment = contexts.find((entry) => entry.Name === context)?.Environment ?? context;
+  const set = argument("--name") ?? environment.replace(/^https?:\/\//, "").split(".")[0];
+  const hours = Number(argument("--hours") ?? 24);
+  const sampling = Number(argument("--sampling") ?? (hours > 6 ? 10 : 1));
+  const to = new Date(Math.floor(Date.now() / 60000) * 60000).toISOString();
+  const from = new Date(Date.parse(to) - hours * 3600000).toISOString();
+  console.log(`Running the queries for ${from} ~ ${to} on ${environment} (dtctl --context ${context}), web sampling ${sampling}`);
+  const target = join(fixtures, set);
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "window.json"), JSON.stringify({ from, to, label: `${hours}h`, webSampling: sampling }, null, 1));
+  for (const name of QUERY_NAMES) {
+    const file = join(work, `${name}.dql`);
+    writeFileSync(file, forWindow(readQuery(name), from, to, sampling));
+    try {
+      const output = execFileSync("dtctl", ["--context", context, "query", "-f", file, "-o", "json", "-A", "--max-result-records", "25000"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+      const parsed = JSON.parse(output.slice(output.indexOf("{")));
+      if (parsed.ok === false) throw Object.assign(new Error(JSON.stringify(parsed.error)), { stderr: JSON.stringify(parsed.error) });
+      const records = parsed.result?.records ?? parsed.records ?? [];
+      const scanned = /"scannedBytes":\s*"?(\d+)/.exec(output);
+      writeFileSync(join(target, `${name}.json`), JSON.stringify(records, null, 1));
+      ok(`${name}: ${records.length} records${scanned ? `, ${(Number(scanned[1]) / 1e9).toFixed(2)} GB scanned` : ""}`);
+    } catch (error) {
+      console.log(`  --   ${name}: failed (${String(error.stderr ?? error.message).split("\n")[0].slice(0, 160)})`);
+    }
+  }
+  console.log(`Saved as security-tests/fixtures/${set}`);
+}
+
+// 1. Generated file in step.
+console.log("Generated");
+const { current, next } = generate();
+if (current === next) ok("securityGenerated.ts matches security-queries/*.dql and securitySignals.ts");
+else fail("securityGenerated.ts is out of step - run npm run gen:security-queries");
+
+// 2. The template builds.
+console.log("Template");
+const bundle = join(work, "workflow.mjs");
+await build({ entryPoints: [join(root, "ui", "app", "securityBriefingWorkflow.ts")], bundle: true, format: "esm", platform: "node", outfile: bundle, logLevel: "error" });
+const workflow = await import(pathToFileURL(bundle).href + "?" + Date.now());
+try {
+  const definition = workflow.securityBriefingWorkflow(workflow.DEFAULT_SB_INPUT, "1", "09:00");
+  ok(`${Object.keys(definition.tasks).length} tasks, cron ${definition.trigger.schedule.trigger.cron}`);
+  for (const [name, task] of Object.entries(definition.tasks)) {
+    const script = task.input?.script;
+    if (typeof script !== "string") continue;
+    if (script.includes("{{") || script.includes("{%")) fail(`${name}: the script holds "{{" or "{%"`);
+    try {
+      // Imports and export default out, so a plain vm.Script can parse the rest.
+      new vm.Script(script.replace(/^import .*$/gm, "").replace("export default async function", "async function main"));
+    } catch (error) {
+      fail(`${name}: not valid JavaScript (${error.message})`);
+    }
+  }
+  ok("scripts parse, no expressions inside");
+  if (workflow.summarizeSecurityWorkflow(definition.input, definition.trigger) === null) fail("summarizeSecurityWorkflow does not read its own input");
+} catch (error) {
+  fail(`template does not build: ${error.message}`);
+}
+
+// The core, as the page and the workflow run it.
+const coreBundle = join(work, "core.mjs");
+await build({ entryPoints: [join(root, "ui", "app", "securitySignals.ts")], bundle: true, format: "esm", platform: "node", outfile: coreBundle, logLevel: "error" });
+const core = await import(pathToFileURL(coreBundle).href + "?" + Date.now());
+
+const hoursOf = (window) => {
+  const ms = Date.parse(window.to) - Date.parse(window.from);
+  return Number.isFinite(ms) && ms > 0 ? ms / 3600000 : 1;
+};
+const render = (name, input, window, hosts) => {
+  input = { ...input, hours: hoursOf(window) };
+  for (const language of ["Korean", "English"]) {
+    const { findings, failed } = core.buildSecurityFindings(input, language);
+    const index = core.hostIndex(hosts ?? []);
+    const keys = core.tagKeys(index);
+    const groupBy = language === "English" && keys.length > 0 ? keys[0].key : "";
+    const report = core.buildSecurityReport(findings, failed, window, language, "tenant", "https://tenant.example", (finding) => core.ownerOf(finding, groupBy, index));
+    const text = [report.header, report.summary, report.agenda, report.groups, report.details, report.usual, report.footer].join("\n\n");
+    writeFileSync(join(work, `${name}.${language}.md`), text);
+    const bad = /undefined|NaN|\[object Object\]/.exec(text);
+    if (bad) fail(`${name} (${language}): report holds "${bad[0]}"`);
+    if (findings.some((finding) => !finding.key || !finding.title || !finding.action)) fail(`${name} (${language}): a finding without key, title or action`);
+    if (new Set(findings.map((finding) => finding.key)).size !== findings.length) fail(`${name} (${language}): two findings share a key`);
+    if (language === "Korean") {
+      const levels = { high: 0, medium: 0, low: 0 };
+      for (const finding of findings) levels[finding.severity]++;
+      ok(`${name}: ${findings.length} findings (high ${levels.high}, medium ${levels.medium}, low ${levels.low})${failed.length ? `, failed: ${failed.join(", ")}` : ""}${groupBy ? "" : ""}`);
+    }
+  }
+};
+
+// 3. Synthetic sets with their expected findings.
+console.log("Synthetic");
+for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry) => entry.endsWith(".json")) : []) {
+  const set = JSON.parse(readFileSync(join(synthetic, file), "utf8"));
+  const { findings } = core.buildSecurityFindings({ ...set.input, hours: hoursOf(set.window ?? { from: "2026-12-17T23:00:00Z", to: "2026-12-18T00:00:00Z" }) }, "Korean");
+  for (const expected of set.expect) {
+    const match = findings.find((finding) => finding.kind === expected.kind && (expected.subject === undefined || finding.subject === expected.subject));
+    if (!match) fail(`${file}: no ${expected.kind}${expected.subject ? " " + expected.subject : ""} finding`);
+    else if (expected.severity && match.severity !== expected.severity) fail(`${file}: ${expected.kind} ${match.subject} is ${match.severity}, expected ${expected.severity} - ${expected.why ?? ""}`);
+    else if (expected.usual !== undefined && match.usual !== expected.usual) fail(`${file}: ${expected.kind} ${match.subject} usual=${match.usual}, expected ${expected.usual}`);
+    else if (expected.hosts !== undefined && match.hosts.length !== expected.hosts) fail(`${file}: ${expected.kind} ${match.subject} on ${match.hosts.length} hosts, expected ${expected.hosts}`);
+    else ok(`${file}: ${expected.kind} ${match.subject} ${match.severity}`);
+  }
+  if (set.count !== undefined && findings.length !== set.count) fail(`${file}: ${findings.length} findings, expected ${set.count}`);
+  render(`synthetic-${file.replace(/\.json$/, "")}`, set.input, set.window ?? { from: "2026-12-17T23:00:00Z", to: "2026-12-18T00:00:00Z", label: "synthetic", webSampling: 1 }, set.hosts);
+}
+
+// 4. Saved tenant sets.
+console.log("Saved sets");
+for (const set of existsSync(fixtures) ? readdirSync(fixtures) : []) {
+  const dir = join(fixtures, set);
+  const read = (name) => (existsSync(join(dir, `${name}.json`)) ? JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8")) : null);
+  const input = Object.fromEntries(Object.entries(INPUTS).map(([key, name]) => [key, read(name)]));
+  const window = read("window") ?? { from: "", to: "", label: set, webSampling: 1 };
+  render(set, input, window, read("hosts"));
+}
+
+console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
+process.exit(failures === 0 ? 0 : 1);

@@ -3,7 +3,7 @@
   "environmentUrl": "https://diw85600.apps.dynatrace.com/",
   "app": {
     "name": "Ops Navigator",
-    "version": "1.0.92",
+    "version": "1.0.93",
     "description": "See how your system connects, where problems spread, and let AI explain why",
     "id": "my.ops.navigator",
     "scopes": [
@@ -12,7 +12,12 @@
       { "name": "storage:smartscape:read", "comment": "Resolve service, application, and infrastructure entity names" },
       { "name": "storage:entities:read", "comment": "Read dt.entity.application, service, and host records" },
       { "name": "storage:metrics:read", "comment": "Read RUM, service, and host metrics" },
-      { "name": "storage:logs:read", "comment": "Count error-log lines for the node Analyze with Assist runs on (topology details panels)" },
+      { "name": "storage:logs:read", "comment": "Count error-log lines for the node Analyze with Assist runs on (topology details panels), and read access, Windows Security and Linux auth logs on the Security page" },
+      { "name": "storage:security.events:read", "comment": "Read Dynatrace Application Security events (attacks, vulnerabilities) on the Security page; the page works without it" },
+      { "name": "state:app-states:read", "comment": "Read who handled which security signal (the Security page's shared triage state)" },
+      { "name": "state:app-states:write", "comment": "Save a security signal's triage state (ack, in progress, done, normal) for everyone to see" },
+      { "name": "state:user-app-states:read", "comment": "Read the user's own Security page choices: what to group by and which groups are theirs" },
+      { "name": "state:user-app-states:write", "comment": "Save the user's own Security page choices" },
       { "name": "storage:events:read", "comment": "Read dt.davis.problems for the problem count tile" },
       { "name": "storage:user.events:read", "comment": "Read user.events to correlate RUM traces with backend services" },
       { "name": "davis:analyzers:execute", "comment": "Run the Davis forecast analyzer for the selected node's headline metric" },

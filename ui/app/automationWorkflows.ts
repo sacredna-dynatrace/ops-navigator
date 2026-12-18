@@ -35,6 +35,16 @@ import {
   type MbInput,
 } from "./morningBriefingWorkflow";
 
+import {
+  SB_MARKER_PATTERN,
+  SB_TEMPLATE_VERSION,
+  SB_WINDOW_TASK,
+  SB_WORKFLOW_SEARCH,
+  securityBriefingWorkflow,
+  summarizeSecurityWorkflow,
+  type SbInput,
+} from "./securityBriefingWorkflow";
+
 /**
  * The Automation page's workflows. Like the Analyze Problem ones (analyzeWorkflow.ts) the app cannot
  * write workflows: it links to the Workflows app's create-workflow intent with the definition filled
@@ -54,6 +64,10 @@ export const createGithubWorkflowLink = (input: GithubIssueInput) =>
 /** The same, for the Morning Briefing workflow - its schedule time (KST) goes into the trigger. */
 export const createMorningWorkflowLink = (input: MbInput, time: string) =>
   getIntentLink(morningBriefingWorkflow(input, time), "dynatrace.automations", "create-workflow");
+
+/** The same, for the Security Briefing workflow - its weekday and time (KST) go into the trigger. */
+export const createSecurityWorkflowLink = (input: SbInput, day: string, time: string) =>
+  getIntentLink(securityBriefingWorkflow(input, day, time), "dynatrace.automations", "create-workflow");
 
 const base = () => getEnvironmentUrl().replace(/\/$/, "");
 /** A run in the Workflows app. */
@@ -199,6 +213,32 @@ export const findMorningWorkflows = async (): Promise<CreatedWorkflow[]> => {
       deployed: full.isDeployed === true,
       triggerType: full.triggerType,
       settings: summarizeMorningWorkflow(full.input, full.trigger),
+      lastRun: last ? await lastRunOf(last) : null,
+    });
+  }
+  return found.sort((a, b) => b.version - a.version);
+};
+
+/** The Security Briefing workflows this app made, by the marker in time_window; newest template first. */
+export const findSecurityWorkflows = async (): Promise<CreatedWorkflow[]> => {
+  const list = await workflowsClient.getWorkflows({ search: SB_WORKFLOW_SEARCH, limit: 50 });
+  const found: CreatedWorkflow[] = [];
+  for (const workflow of list.results) {
+    const full = await workflowsClient.getWorkflow({ id: workflow.id });
+    const script = (full.tasks?.[SB_WINDOW_TASK]?.input as { script?: string } | undefined)?.script ?? "";
+    const match = SB_MARKER_PATTERN.exec(script);
+    if (!match) continue;
+    const version = Number(match[1]);
+    const last = full.lastExecution;
+    found.push({
+      id: full.id,
+      title: full.title,
+      version,
+      outdated: version < SB_TEMPLATE_VERSION,
+      isPrivate: full.isPrivate === true,
+      deployed: full.isDeployed === true,
+      triggerType: full.triggerType,
+      settings: summarizeSecurityWorkflow(full.input, full.trigger),
       lastRun: last ? await lastRunOf(last) : null,
     });
   }

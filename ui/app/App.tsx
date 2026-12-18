@@ -9,6 +9,7 @@ import { TagFilterProvider } from "./components/SharedFilters";
 import { Automation } from "./pages/Automation";
 import { BlastRadius } from "./pages/BlastRadius";
 import { Home } from "./pages/Home";
+import { Security } from "./pages/Security";
 import { flowSearch } from "./components/ServiceFlowView";
 import { Starfield } from "./pages/Starfield";
 
@@ -40,6 +41,7 @@ export const App = () => {
                 <Route path="/automation" element={<Automation />} />
                 <Route path="/blast-radius" element={<BlastRadius />} />
                 <Route path="/topology" element={<Home />} />
+                <Route path="/security" element={<Security />} />
                 <Route path="/service-flow" element={<ServiceFlowRedirect />} />
                 {/* Switched off in the app settings: a bookmarked link lands on the first page instead. */}
                 <Route path="/starfield" element={showStarfield ? (isLoading ? null : <Starfield />) : <Navigate to="/blast-radius" replace />} />

@@ -4,7 +4,19 @@ import { Chip } from "@dynatrace/strato-components/content";
 import { Checkbox, FieldSet, FormField, Label, TextInput, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { ExternalLinkIcon } from "@dynatrace/strato-icons";
 import { workflowLink } from "../analyzeWorkflow";
-import { INFRA_WORKFLOW_PERMISSIONS, checkInfraData, createGithubWorkflowLink, createInfraWorkflowLink, createMorningWorkflowLink, executionLink, findGithubWorkflows, findInfraWorkflows, findMorningWorkflows, type CreatedWorkflow, type InfraDataAvailability, type LastRun } from "../automationWorkflows";
+import { INFRA_WORKFLOW_PERMISSIONS, checkInfraData, createGithubWorkflowLink, createInfraWorkflowLink, createMorningWorkflowLink, createSecurityWorkflowLink, executionLink, findGithubWorkflows, findInfraWorkflows, findMorningWorkflows, findSecurityWorkflows, type CreatedWorkflow, type InfraDataAvailability, type LastRun } from "../automationWorkflows";
+import {
+  DEFAULT_SB_DAY,
+  DEFAULT_SB_INPUT,
+  DEFAULT_SB_TIME,
+  SB_DAYS,
+  SB_TEMPLATE_VERSION,
+  SB_WEB_SAMPLINGS,
+  SB_WORKFLOW_PERMISSIONS,
+  SB_WORKFLOW_TITLE,
+  type SbDelivery,
+  type SbLanguage,
+} from "../securityBriefingWorkflow";
 import {
   DEFAULT_MB_INPUT,
   DEFAULT_MB_TIME,
@@ -474,6 +486,180 @@ const MorningBriefingCard = () => {
   );
 };
 
+const SECURITY_NOTES: RowNotes = {
+  outdated: (version) => <>이전 템플릿(v{version})입니다. v{SB_TEMPLATE_VERSION}로 다시 만들면, 새 workflow가 처음 실행될 때 이 workflow를 휴지통으로 옮깁니다. 그 전까지 둘 다 켜 두면 브리핑이 두 번 옵니다.</>,
+  draft: <>Draft 상태입니다. Run으로 시험할 수 있지만, 정한 요일·시각에 매주 실행하려면 Workflows 앱에서 <b>Deploy</b>하세요.</>,
+};
+
+/**
+ * Security Briefing: last week's security signals from logs, by owner group with a review agenda, every
+ * week on the day and time the customer picks - the input of a weekly security review with the
+ * developers and owners. The same judgement as the Security page.
+ */
+const SecurityBriefingCard = () => {
+  const { found, reload } = useCreatedWorkflows(findSecurityWorkflows);
+  const [day, setDay] = useState<string>(DEFAULT_SB_DAY);
+  const [time, setTime] = useState(DEFAULT_SB_TIME);
+  const [byEmail, setByEmail] = useState(DEFAULT_SB_INPUT.delivery !== "notebook");
+  const [byNotebook, setByNotebook] = useState(DEFAULT_SB_INPUT.delivery !== "email");
+  const delivery: SbDelivery | null = byEmail && byNotebook ? "both" : byEmail ? "email" : byNotebook ? "notebook" : null;
+  const [language, setLanguage] = useState<SbLanguage>(DEFAULT_SB_INPUT.language);
+  const [sampling, setSampling] = useState<number>(DEFAULT_SB_INPUT.webSampling);
+  const [groupBy, setGroupBy] = useState("");
+  const [to, setTo] = useState("");
+  const [cc, setCc] = useState("");
+  const [bcc, setBcc] = useState("");
+
+  const workflows = found.kind === "ready" ? found.workflows : [];
+  const hasCurrent = workflows.some((workflow) => !workflow.outdated);
+  const recipients = useMemo(() => ({ to: parseRecipients(to), cc: parseRecipients(cc), bcc: parseRecipients(bcc) }), [to, cc, bcc]);
+  const invalid = [...recipients.to, ...recipients.cc, ...recipients.bcc].filter((address) => !isEmailAddress(address));
+  const problems = [
+    !TIME_PATTERN.test(time.trim()) && "실행 시각을 HH:MM 형식(예: 09:00)으로 입력하세요.",
+    delivery === null && "결과 전달 방식을 하나 이상 고르세요.",
+    byEmail && recipients.to.length === 0 && "받는 사람(To)을 한 명 이상 입력하세요.",
+    byEmail && invalid.length > 0 && `이메일 주소 형식이 아닙니다: ${invalid.join(", ")}`,
+  ].filter((problem): problem is string => typeof problem === "string");
+
+  const createLink = useMemo(
+    () => createSecurityWorkflowLink(
+      { delivery: delivery ?? "notebook", language, emails: byEmail ? recipients : { to: [], cc: [], bcc: [] }, webSampling: sampling, groupBy: groupBy.trim(), weekEnding: "" },
+      day,
+      TIME_PATTERN.test(time.trim()) ? time.trim() : DEFAULT_SB_TIME,
+    ),
+    [delivery, language, byEmail, recipients, sampling, groupBy, day, time],
+  );
+
+  const form = (
+    <>
+      <div className="automation-form">
+        <FormField>
+          <Label>실행 요일 (매주)</Label>
+          <ToggleButtonGroup value={day} onChange={(value: string) => setDay(value || DEFAULT_SB_DAY)}>
+            {SB_DAYS.map((option) => <ToggleButtonGroup.Item key={option.value} value={option.value}>{option.label}</ToggleButtonGroup.Item>)}
+          </ToggleButtonGroup>
+        </FormField>
+        <FormField>
+          <Label>실행 시각 (KST)</Label>
+          <TextInput value={time} onChange={setTime} placeholder="09:00" />
+        </FormField>
+        <p className="automation-note">실행한 날 0시(KST) 직전의 <b>7일</b>을 보고합니다. 월요일 09:00이면 지난주 월~일입니다. 리뷰 회의 직전 시각으로 정하세요.</p>
+
+        <FormField>
+          <Label>담당 그룹 기준 (호스트 태그 키, 비우면 호스트 그룹)</Label>
+          <TextInput value={groupBy} onChange={setGroupBy} placeholder="예: [AWS]Team, owner" />
+        </FormField>
+
+        <FieldSet>
+          <FieldSet.Legend>결과 전달 (하나 이상)</FieldSet.Legend>
+          <div className="automation-scope">
+            <div>
+              <Checkbox id="security-delivery-email" name="security-delivery-email" value={byEmail} onChange={(checked: boolean) => setByEmail(checked)}>이메일</Checkbox>
+              <span className="automation-note">요약, 리뷰 안건, 담당 그룹별 현황, 신호 상세를 담은 메일 한 통.</span>
+            </div>
+            <div>
+              <Checkbox id="security-delivery-notebook" name="security-delivery-notebook" value={byNotebook} onChange={(checked: boolean) => setByNotebook(checked)}>노트북 생성</Checkbox>
+              <span className="automation-note">같은 내용과, 그 주의 절대 시각으로 고정된 쿼리를 담은 노트북 하나.</span>
+            </div>
+          </div>
+        </FieldSet>
+
+        {byEmail && (
+          <div className="automation-emails">
+            <FormField>
+              <Label>받는 사람 (To)</Label>
+              <TextInput value={to} onChange={setTo} placeholder="security@example.com, dev-leads@example.com" />
+            </FormField>
+            <FormField>
+              <Label>참조 (CC)</Label>
+              <TextInput value={cc} onChange={setCc} />
+            </FormField>
+            <FormField>
+              <Label>숨은 참조 (BCC)</Label>
+              <TextInput value={bcc} onChange={setBcc} />
+            </FormField>
+            <p className="automation-note">여러 명은 쉼표로 구분합니다. 개발 리드와 보안 담당자를 함께 넣으세요.</p>
+          </div>
+        )}
+
+        <FormField>
+          <Label>웹 접근 로그 샘플링</Label>
+          <ToggleButtonGroup value={String(sampling)} onChange={(value: string) => setSampling(Number(value) || 10)}>
+            {SB_WEB_SAMPLINGS.map((value) => <ToggleButtonGroup.Item key={value} value={String(value)}>1/{value}</ToggleButtonGroup.Item>)}
+          </ToggleButtonGroup>
+        </FormField>
+        <p className="automation-note">
+          웹 접근 로그는 양이 많습니다. 한 환경은 하루 접근 로그를 다 읽는 데 113GB였고, 1/10이면 한 주에 약 105GB입니다. 1/100이면 몇 번뿐인 시도가 빠질 수 있습니다.
+          Windows 보안 로그와 Linux 인증 로그는 필드로 걸러 전부 읽습니다(같은 환경에서 한 주 각각 약 100GB).
+        </p>
+
+        <FormField>
+          <Label>리포트 언어</Label>
+          <ToggleButtonGroup value={language} onChange={(value: string) => setLanguage(value === "English" ? "English" : "Korean")}>
+            <ToggleButtonGroup.Item value="Korean">한국어</ToggleButtonGroup.Item>
+            <ToggleButtonGroup.Item value="English">English</ToggleButtonGroup.Item>
+          </ToggleButtonGroup>
+        </FormField>
+      </div>
+
+      {problems.length > 0 && <ul className="automation-problems">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
+
+      <div className="automation-actions">
+        {problems.length > 0
+          ? <Button variant={hasCurrent ? "default" : "emphasized"} color="primary" disabled>{hasCurrent ? "하나 더 만들기" : "워크플로 만들기"}</Button>
+          : <Button as="a" href={createLink} target="_blank" rel="noopener noreferrer" variant={hasCurrent ? "default" : "emphasized"} color="primary">
+              {hasCurrent ? "하나 더 만들기" : workflows.length > 0 ? `v${SB_TEMPLATE_VERSION}로 다시 만들기` : "워크플로 만들기"}
+              <Button.Suffix><ExternalLinkIcon /></Button.Suffix>
+            </Button>}
+        <span className="automation-note">Workflows 앱이 새 탭에서 열립니다. 저장한 뒤 <b>Deploy</b>해야 매주 실행됩니다.</span>
+      </div>
+    </>
+  );
+
+  return (
+    <article className="automation-card">
+      <header className="automation-card-header">
+        <div>
+          <h2>{SB_WORKFLOW_TITLE}</h2>
+          <p className="automation-note">
+            매주 정한 요일·시각에 지난 7일의 로그 기반 보안 신호(웹 공격 시도, 401/403 반복, 로그온 실패, 계정·권한 변경, 서비스 설치·로그 삭제, Application Security)를 담당 그룹별로 정리합니다.
+            맨 위의 <b>리뷰 안건</b>은 평소와 다른 높음·중간 신호와 그 조치입니다. 개발자·담당자와 함께하는 주간 보안 리뷰의 자료로 쓰세요. 앱의 Security 페이지와 같은 기준으로 판단합니다.
+          </p>
+        </div>
+        <span className="automation-card-status"><StatusChip found={found} /></span>
+      </header>
+
+      <section className={`automation-banner automation-banner-${hasCurrent ? "ok" : workflows.length > 0 ? "old" : "none"}`}>
+        {found.kind === "loading" && <span>이 환경에 만들어져 있는지 확인하는 중…</span>}
+        {found.kind === "unknown" && <span>workflow 목록을 읽지 못했습니다 ({found.message}). 만들기는 그대로 쓸 수 있습니다.</span>}
+        {found.kind === "ready" && workflows.length === 0 && <span>아직 이 환경에 만들어지지 않았습니다. 아래에서 요일·시각과 전달 방식을 정하고 만드세요.</span>}
+        {hasCurrent && <strong className="automation-banner-title">✓ 이 환경에 만들어져 있습니다</strong>}
+        {workflows.map((workflow) => <CreatedRow key={workflow.id} workflow={workflow} notes={SECURITY_NOTES} />)}
+        <div className="automation-banner-footer">
+          <Button size="condensed" onClick={reload}>새로 고침</Button>
+        </div>
+      </section>
+
+      {hasCurrent
+        ? <details className="automation-more"><summary>다른 설정으로 하나 더 만들기</summary>{form}</details>
+        : form}
+
+      <details className="automation-details">
+        <summary>만든 뒤 할 일과 판단 기준</summary>
+        <ol>
+          <li>저장한 workflow는 <b>Draft</b>입니다. <b>Run</b>으로 한 번 시험한 뒤 <b>Deploy</b>하세요. Draft로는 스케줄이 동작하지 않습니다.</li>
+          <li>지난 주를 다시 보려면 Run할 때 Input의 <code>weekEnding</code>에 <code>2026-12-14</code>처럼 KST 날짜를 넣으세요. 그 날 0시 직전 7일을 보고합니다. <code>dtctl exec workflow &lt;id&gt; --params weekEnding=2026-12-14 --params delivery=notebook</code>이면 메일 없이 노트북만 만듭니다.</li>
+          <li><b>심각도</b>: 공격 도구(sqlmap, nikto, nuclei 등), 2xx로 응답한 인젝션 시도, 외부 IP의 시간당 300회 이상 401/403, 계정 생성, 관리자 그룹 추가, 감사 로그 삭제, root 직접 로그온, 외부에서 온 로그온 실패는 <b>높음</b>입니다. 시간당 50회 이상 401/403, 민감 파일 탐색, 서비스·예약 작업 생성, 암호 재설정, 계정 변경은 <b>중간</b>입니다.</li>
+          <li><b>낮춤</b>: 내부 IP의 401/403(git 클라이언트, 내부 도구), 모두 4xx로 거부된 탐색, zgrab·masscan 같은 인터넷 전체 스캐너, 이전 주에도 비슷하게 있던 Windows 이벤트(평소 패턴)는 한 단계 낮춥니다. 같은 /24 대역에서 함께 온 웹 시도와, 여러 호스트에 같은 계정·서비스로 퍼진 변경은 하나로 묶습니다.</li>
+          <li>한 주 동안 처리 상태(확인·조치 중·조치 완료·정상)는 앱의 <b>Security</b> 페이지에 남기세요. 리포트는 신호를 보여 주고, 처리 기록은 페이지에 쌓입니다.</li>
+          <li>전달 방식·언어·수신자·샘플링·담당 그룹 기준은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>webSampling</code>, <code>groupBy</code>)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
+          <li>Authorization settings를 맞춤 선택으로 제한했다면 다음 권한을 허용하세요: <code>{SB_WORKFLOW_PERMISSIONS.join(", ")}</code>.</li>
+        </ol>
+      </details>
+    </article>
+  );
+};
+
 /**
  * Problem → GitHub Issue: the repository the issues go to, their labels and the report language. The
  * GitHub connection is picked in the Workflows editor - the app cannot list connections.
@@ -599,6 +785,7 @@ export const Automation = () => (
       <InfraOptimizationCard />
       <GithubIssueCard />
       <MorningBriefingCard />
+      <SecurityBriefingCard />
     </div>
   </main>
 );

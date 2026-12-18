@@ -1,0 +1,21 @@
+// Linux authentication logs: SSH logon failures, logons as root, account and group changes, sudo
+// refusals - by kind, host and source IP. log.source is matched exactly: Grail then reads only those
+// files (a wildcard on log.source read 113 GB a day on tenant D, the exact list 15 GB). The window
+// only, no window before: /var/log/messages is the large one.
+fetch logs, from: "{FROM}", to: "{TO}"
+| filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "/var/log/messages"})
+| filter contains(content, "sshd") or contains(content, "sudo") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed")
+| fieldsAdd kind = if(matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure")), "ssh_fail",
+    else: if(matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root"), "root_login",
+    else: if(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers")), "sudo_fail",
+    else: if(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed"), "account_change",
+    else: null))))
+| filter isNotNull(kind)
+| parse content, "LD ' from ' IPADDR:ip"
+| parse content, "LD (' for invalid user ' | ' for ' | 'acct=' | 'name=' | 'user=') NSPACE:account"
+| fieldsAdd account = if(replaceString(account, "\"", "") != "?", replaceString(account, "\"", ""))
+| summarize { count = count(), ips = collectDistinct(ip, maxLength: 10), accounts = collectDistinct(account, maxLength: 10),
+    sample = takeMax(substring(content, from: 0, to: 300)), first = min(timestamp), last = max(timestamp) },
+    by: { kind, host = host.name, group = dt.host_group.id, source = log.source }
+| sort count desc
+| limit 1000

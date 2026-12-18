@@ -1,0 +1,34 @@
+// Web access logs (nginx, Apache, IIS, GitLab): attack tools, injection and traversal payloads, probes
+// for files no site should serve, and 401/403 answers - per client IP, host group and log file.
+// Line by line: on tenant D one record held 130-200 access lines, and a line wrapped onto a second
+// indented line ("LF SPACE+" joins them back). Formats differ per file, so the status is the first
+// of three places that holds one, and the client the first IP of the line (X-Forwarded-For first)
+// or, for IIS, the forwarded IP or c-ip. DPL does not backtrack: "LD ' '" stops at the first space.
+// Query strings are often masked (<masked-value-log>), so payloads in them may not show.
+fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}
+| filter matchesValue(log.source, "*access*log*") or matchesValue(log.source, "*\\W3SVC*") or matchesValue(log.source, "*u_ex*.log")
+| fields timestamp, log.source, host.name, dt.host_group.id, line = splitString(replacePattern(content, "LF SPACE+", " "), "\n")
+| expand line
+| fieldsAdd l = lower(line)
+| filter not contains(l, "elb-healthchecker")
+| fieldsAdd kind = if(contains(l, "sqlmap") or contains(l, "nikto") or contains(l, "nmap scripting") or contains(l, "masscan") or contains(l, "zgrab") or contains(l, "nuclei") or contains(l, "wpscan") or contains(l, "dirbuster") or contains(l, "gobuster") or contains(l, "fuzz faster") or contains(l, "acunetix") or contains(l, "nessus") or contains(l, "openvas"), "scanner_tool",
+    else: if(contains(l, "../") or contains(l, "..%2f") or contains(l, "%2e%2e") or contains(l, "union select") or contains(l, "union%20select") or contains(l, "union+select") or contains(l, "<script") or contains(l, "%3cscript") or contains(l, "${jndi") or contains(l, "%24%7bjndi") or contains(l, "/bin/sh") or contains(l, "cmd.exe") or contains(l, "etc/passwd") or contains(l, "information_schema") or contains(l, "sleep(") or contains(l, "%27%20or%20") or contains(l, "' or '1'='1"), "injection",
+    else: if(contains(l, "/.env") or contains(l, "/.git/") or contains(l, "wp-login.php") or contains(l, "/wp-admin") or contains(l, "xmlrpc.php") or contains(l, "phpmyadmin") or contains(l, "/.aws/") or contains(l, "actuator/env") or contains(l, "actuator/heapdump") or contains(l, "/server-status") or contains(l, "/cgi-bin/") or contains(l, "phpunit") or contains(l, "/boaform") or contains(l, "/hnap1") or contains(l, "/.svn/") or contains(l, "/web.config") or contains(l, "/.ds_store"), "probe_path",
+    else: null)))
+| parse line, "LD ']' SPACE? INT:s1"
+| parse line, "LD 'HTTP/' LD '\" ' INT:s2"
+| parse line, "LD ' - ' IPV4:cip ' ' NSPACE ' ' NSPACE ' ' INT:s3"
+| fieldsAdd status = coalesce(if(s1 >= 100 and s1 < 600, s1), if(s2 >= 100 and s2 < 600, s2), if(s3 >= 100 and s3 < 600, s3))
+| fieldsAdd kind = coalesce(kind, if(status == 401 or status == 403, "auth_denied"))
+| filter isNotNull(kind)
+| parse line, "IPADDR:ip1"
+| parse line, "'-' SPACE IPADDR:ip2"
+| parse line, "LD:beforeXff ',+'"
+| fieldsAdd ip = toString(coalesce(ip1, if(isNotNull(beforeXff), toIp(arrayLast(splitString(beforeXff, " ")))), cip, ip2))
+| summarize { count = count(), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)), first = min(timestamp), last = max(timestamp) },
+    by: { kind, ip, group = dt.host_group.id, source = log.source }
+// Single 401/403s are users mistyping or tokens expiring; 50 an IP in the window is a pattern.
+| filter kind != "auth_denied" or count * {WEB_SAMPLING} >= 50
+| sort count desc
+| limit 1000
+| fieldsAdd sampling = {WEB_SAMPLING}

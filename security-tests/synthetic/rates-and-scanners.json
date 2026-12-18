@@ -1,0 +1,24 @@
+{
+  "about": "A day's window on tenant D (2026-12-18): denials are judged per hour - a mobile app's token refreshes from carrier NAT addresses (800 a day) are not a pattern, the portal macro is; zgrab probing Exchange paths is a survey scanner, sqlmap is an attack tool.",
+  "window": { "from": "2026-12-17T00:00:00Z", "to": "2026-12-18T00:00:00Z", "label": "24h", "webSampling": 10 },
+  "input": {
+    "web": [
+      { "kind": "auth_denied", "ip": "198.51.100.24", "group": "APP", "source": "/var/log/nginx/app-api.access.log", "hosts": ["app-01", "app-02"], "status": ["401"], "count": "80", "sampling": "10", "first": "2026-12-17T01:00:00Z", "last": "2026-12-17T23:00:00Z", "sample": "POST /v1/auth/refresh-token 401" },
+      { "kind": "auth_denied", "ip": "198.51.100.219", "group": "BOOK", "source": "/var/log/nginx/portal.access.log", "hosts": ["portal-01"], "status": ["403"], "count": "10566", "sampling": "10", "first": "2026-12-17T00:00:00Z", "last": "2026-12-18T00:00:00Z", "sample": "POST /api/slots/detail 403" },
+      { "kind": "auth_denied", "ip": "192.0.2.130", "group": "BOOK", "source": "/var/log/nginx/portal.access.log", "hosts": ["portal-01"], "status": ["403"], "count": "200", "sampling": "10", "first": "2026-12-17T00:00:00Z", "last": "2026-12-18T00:00:00Z", "sample": "POST /api/slots/detail 403" },
+      { "kind": "scanner_tool", "ip": "192.0.2.13", "group": "BOOK", "source": "/var/log/nginx/portal.access.log", "hosts": ["portal-01"], "status": ["302"], "count": "1", "sampling": "10", "first": "2026-12-17T03:41:38Z", "last": "2026-12-17T03:41:38Z", "sample": "GET /owa/auth/x.js HTTP/1.1\" 302 0 \"-\" \"Mozilla/5.0 zgrab/0.x\"" },
+      { "kind": "scanner_tool", "ip": "198.51.100.14", "group": "BOOK", "source": "/var/log/nginx/portal.access.log", "hosts": ["portal-01"], "status": ["404"], "count": "3", "sampling": "10", "first": "2026-12-17T03:41:38Z", "last": "2026-12-17T03:41:38Z", "sample": "GET /?id=1 HTTP/1.1\" 404 0 \"-\" \"sqlmap/1.8\"" }
+    ],
+    "windows": [],
+    "linux": [],
+    "appsec": []
+  },
+  "expect": [
+    { "kind": "auth_denied", "subject": "198.51.100.24", "severity": "low", "why": "800 a day is 33 an hour: token refreshes" },
+    { "kind": "auth_denied", "subject": "198.51.100.219", "severity": "high", "why": "105,660 a day is 4,400 an hour" },
+    { "kind": "auth_denied", "subject": "192.0.2.130", "severity": "medium", "why": "2,000 a day is 83 an hour" },
+    { "kind": "scanner_tool", "subject": "192.0.2.13", "severity": "medium", "why": "zgrab is a survey scanner" },
+    { "kind": "scanner_tool", "subject": "198.51.100.14", "severity": "high", "why": "sqlmap is an attack tool" }
+  ],
+  "count": 5
+}

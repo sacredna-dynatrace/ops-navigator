@@ -1,0 +1,5 @@
+// Every host's name, host group and tags - to group the signals by a tag of their hosts ([AWS]Team,
+// owner) instead of the host group. Entities, not logs: a few MB.
+fetch dt.entity.host
+| fields name = entity.name, group = hostGroupName, tags
+| limit 25000

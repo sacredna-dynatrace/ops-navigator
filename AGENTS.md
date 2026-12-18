@@ -175,6 +175,7 @@ ui/
     pages/
       BlastRadius.tsx        # "/blast-radius" route (landing page; "/" redirects here) — a Davis problem drawn as rings around its root cause
       Home.tsx               # "/topology" route — topology map, its Service flow view (?view=flow) and its Infra map (?view=infra; "/service-flow" redirects here)
+      Security.tsx           # "/security" route — security signals from logs by owner group, with shared triage state
       Automation.tsx         # "/automation" route (rightmost nav item) — cards that create ready-made workflows
   assets/                    # Static images and SVGs bundled with the app
   app/problemAnalysis.ts     # Analyze-problem prompt (no imports) - shared by the page and the action
@@ -190,6 +191,12 @@ scripts/infra-check.mjs             # npm run test:infra - checks the infra temp
 infra-tests/                        # Synthetic sets and number-check cases (committed); fixtures/ holds tenant results (ignored)
 ui/app/automationWorkflows.ts       # Automation page: create intent, finding workflows this app made
 ui/app/githubIssueWorkflow.ts       # Problem → GitHub Issue template: SRE agent report + error logs filed as an issue, one per problem
+ui/app/securitySignals.ts           # Security findings and the weekly report (no imports): judged once for the page and the workflow
+ui/app/securityGenerated.ts         # Its DQL and the core as plain JS - do not edit; npm run gen:security-queries
+security-queries/*.dql              # The security queries with {FROM} {TO} {PREV_FROM} {WEB_SAMPLING}
+ui/app/securityBriefingWorkflow.ts  # Security Briefing template: last 7 KST days by owner group, weekly cron, notebook/email
+ui/app/hooks/useSecuritySignals.ts  # The Security page's queries; useSecurityTriage.ts keeps triage (app state) and prefs (user app state)
+scripts/security-check.mjs          # npm run test:security [-- --live <ctx> --hours 24] - synthetic sets (security-tests/synthetic) and saved results
 ui/app/morningBriefingWorkflow.ts   # Morning Briefing template: yesterday (KST) in five sections, daily schedule, notebook/email
 ui/app/morningBriefingQueries.ts    # Its DQL as generated JSON strings - do not edit; generated from morning-queries/*.dql
 morning-queries/*.dql               # The briefing's queries with {FROM} {TO} {PREV_FROM} {PREV_TO} {SAMPLING} (npm run gen:morning-queries)
@@ -258,6 +265,9 @@ records. See "Starfield" in the notes.
 The second is the node analysis ("Analyze with Assist" in the topology's details panels): on a click
 only, it groups one service's failed spans over at most two hours and counts error-log lines in one
 scope. See "Node analysis" in the notes.
+The third is the Security page (`/security`) and its weekly briefing: they read access logs line by
+line, the Windows Security log and Linux auth logs, filtered on exact fields where Grail can prune.
+See "Security signals" in the notes.
 
 ### The map is not the tiles
 

@@ -1255,3 +1255,33 @@ applications. Checked 2026-12-17 on tenants with classic RUM only, with Kubernet
   workload's problems (no classic id), and a classic RUM application's figures (none in Grail).
 - An open problem among the evidence links to Blast radius, which now opens on `?problem=P-…`.
 
+
+## Security signals (2026-12-18)
+
+The Security page and the Security Briefing workflow read logs for security signals
+(`security-queries/*.dql`, judged in `ui/app/securitySignals.ts`). What tenant D taught:
+
+- **Exact field values prune the scan; wildcards do not.** A day of logs was 358 GB to read. Filtering
+  on `in(winlog.eventid, {...})` read 7 GB, `log.source == "<file>"` 15 GB for one large file - but
+  `matchesValue(log.source, "*access*log*")` read 113 GB, the same as `summarize by: {log.source}`.
+  So the auth queries list exact sources and event ids; the access-log query cannot (file names differ
+  per server) and controls its cost with `samplingRatio` instead (36 GB a day at 1/10).
+- **A log record can hold many lines.** Access logs arrived as records of 130-200 lines, and one
+  nginx format wraps each request onto an indented second line. The query joins wrapped lines
+  (`replacePattern(content, "LF SPACE+", " ")`), splits on `\n` and `expand`s, so counts are requests.
+- **`LD` stops at a line break; use `DATA` across lines.** Windows event text is multi-line; every
+  `LD '...'` pattern on it returned null without an error.
+- **DPL does not backtrack.** `LD ' ' IPV4` seeks the *first* space and fails if no IP follows it;
+  `LD? IPADDR` cut the first digit off an IP. Anchor on a literal that only occurs where the value is
+  (`' - ' IPV4` for IIS c-ip, `LD:pre ',+'` then the last token for the forwarded IP).
+- **Windows event text is localized** (Korean on tenant D); `winlog.eventid` is not. Parse patterns
+  carry both labels (`('Source Network Address:' | '원본 네트워크 주소:')`).
+- **Query strings are masked** (`<masked-value-log>`), so injection payloads in parameters may not
+  show; paths and User-Agents do.
+- **Noise that is not an attack:** git clients get a 401 before sending credentials (thousands an hour
+  from internal IPs), ELB health checks, mobile apps refreshing expired tokens from carrier NAT
+  addresses, Windows installing per-user services (`CDPUserSvc_<hex>`) at every logon, SSM resetting
+  `ssm-user`'s password. The judgement lowers internal IPs, judges denials per hour, and compares
+  Windows events with the window before ("usual") rather than dropping them.
+- **`security.events`** was empty on tenant D (Application Security off); the query still runs and the
+  page points to the security apps instead.

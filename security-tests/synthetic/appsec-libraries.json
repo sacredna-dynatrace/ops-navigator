@@ -1,0 +1,112 @@
+{
+ "about": "Runtime Vulnerability Analytics on the dev tenant (2026-12-18): 155 vulnerabilities a week, a dozen in one library - one finding per library and host group, at the level of its worst vulnerability.",
+ "window": {
+  "from": "2026-12-10T15:00:00Z",
+  "to": "2026-12-17T15:00:00Z",
+  "label": "week",
+  "webSampling": 10
+ },
+ "input": {
+  "web": [],
+  "windows": [],
+  "linux": [],
+  "appsec": [
+   {
+    "type": "vulnerability",
+    "id": "DTV-1",
+    "risk": "CRITICAL",
+    "group": "shop",
+    "component": "com.example:json-lib",
+    "cve": "CVE-2019-0001",
+    "title": "Deserialization",
+    "count": "6",
+    "hosts": [
+     "node-1",
+     "node-2"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-2",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "com.example:json-lib",
+    "cve": "CVE-2019-0002",
+    "title": "Deserialization 2",
+    "count": "6",
+    "hosts": [
+     "node-2",
+     "node-3"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-3",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "org.example:xml-taglib",
+    "cve": "CVE-2015-0003",
+    "title": "XXE",
+    "count": "2",
+    "hosts": [
+     "node-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-4",
+    "risk": "LOW",
+    "group": "batch",
+    "component": "org.example:xml-taglib",
+    "cve": "",
+    "title": "Info leak",
+    "count": "1",
+    "hosts": [
+     "batch-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z"
+   },
+   {
+    "type": "attack",
+    "id": "SQL injection on /search",
+    "risk": "HIGH",
+    "group": "shop",
+    "title": "SQL injection on /search",
+    "count": "3",
+    "hosts": [
+     "node-1"
+    ],
+    "first": "2026-12-12T15:00:00Z",
+    "last": "2026-12-12T16:00:00Z"
+   }
+  ]
+ },
+ "expect": [
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "com.example:json-lib",
+   "severity": "high",
+   "hosts": 3,
+   "why": "worst is CRITICAL; two vulnerabilities fold into one library"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:xml-taglib",
+   "severity": "medium",
+   "why": "worst HIGH in group shop"
+  },
+  {
+   "kind": "appsec_attack",
+   "subject": "SQL injection on /search",
+   "severity": "high"
+  }
+ ],
+ "count": 4
+}

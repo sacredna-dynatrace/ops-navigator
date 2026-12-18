@@ -1,0 +1,52 @@
+{
+  "about": "The patterns the first run on tenant D showed (2026-12-18), with documentation IPs. One subnet probing .env files together, a booking portal's 403 macro, git clients' 401s inside the network, an agent installed on many hosts every week, SSM resetting ssm-user.",
+  "input": {
+    "web": [
+      { "kind": "probe_path", "ip": "203.0.113.61", "group": "WEB", "source": "/var/log/nginx/www-gw.access.log", "hosts": ["web-01", "web-02"], "status": ["200", "404"], "count": "14", "sampling": "1", "first": "2026-12-17T23:42:22Z", "last": "2026-12-17T23:42:36Z", "sample": "GET /.env.production.local" },
+      { "kind": "probe_path", "ip": "203.0.113.62", "group": "WEB", "source": "/var/log/nginx/www-gw.access.log", "hosts": ["web-01"], "status": ["200"], "count": "12", "sampling": "1", "first": "2026-12-17T23:42:22Z", "last": "2026-12-17T23:42:36Z", "sample": "GET /web.config" },
+      { "kind": "probe_path", "ip": "203.0.113.63", "group": "WEB", "source": "/var/log/nginx/www-gw.access.log", "hosts": ["web-02"], "status": ["200"], "count": "16", "sampling": "1", "first": "2026-12-17T23:42:22Z", "last": "2026-12-17T23:42:36Z", "sample": "GET /admin/.env.local" },
+      { "kind": "probe_path", "ip": "203.0.113.64", "group": "WEB", "source": "/var/log/nginx/www-gw.access.log", "hosts": ["web-02"], "status": ["200"], "count": "14", "sampling": "1", "first": "2026-12-17T23:42:22Z", "last": "2026-12-17T23:42:36Z", "sample": "GET /client/.env" },
+      { "kind": "probe_path", "ip": "198.51.100.7", "group": "API", "source": "/var/log/nginx/api.access.log", "hosts": ["api-01"], "status": ["404"], "count": "3", "sampling": "1", "first": "2026-12-17T23:00:00Z", "last": "2026-12-17T23:00:01Z", "sample": "GET /wp-login.php" },
+      { "kind": "auth_denied", "ip": "198.51.100.219", "group": "BOOK", "source": "/var/log/nginx/portal.access.log", "hosts": ["portal-01", "portal-02", "portal-03"], "status": ["403"], "count": "6931", "sampling": "1", "first": "2026-12-17T23:17:45Z", "last": "2026-12-18T00:16:01Z", "sample": "POST /api/slots/detail 403" },
+      { "kind": "auth_denied", "ip": "10.108.22.5", "group": "DEV", "source": "/var/log/gitlab/nginx/gitlab_access.log", "hosts": ["git-01"], "status": ["401"], "count": "1069", "sampling": "1", "first": "2026-12-17T23:17:46Z", "last": "2026-12-18T00:17:20Z", "sample": "GET /group/repo.git/info/refs 401" },
+      { "kind": "auth_denied", "ip": "192.0.2.5", "group": "API", "source": "/var/log/nginx/api.access.log", "hosts": ["api-01"], "status": ["401"], "count": "22", "sampling": "10", "first": "2026-12-17T23:54:21Z", "last": "2026-12-18T00:02:27Z", "sample": "POST /v1/auth/refresh-token 401" }
+    ],
+    "windows": [
+      { "event": "4697", "host": "win-01", "group": "WIN", "account": null, "object": "CrowdStrike Falcon", "now": "2", "before": "40", "ips": [null], "first": "2026-12-17T05:00:00Z", "last": "2026-12-17T06:00:00Z", "sample": "service installed" },
+      { "event": "4697", "host": "win-02", "group": "WIN", "account": null, "object": "CrowdStrike Falcon", "now": "2", "before": "44", "ips": [null], "first": "2026-12-17T05:00:00Z", "last": "2026-12-17T06:00:00Z", "sample": "service installed" },
+      { "event": "4724", "host": "win-03", "group": "APP", "account": "ssm-user", "object": null, "now": "8", "before": "0", "ips": [null], "first": "2026-12-17T01:00:00Z", "last": "2026-12-17T09:00:00Z", "sample": "password reset" },
+      { "event": "4720", "host": "win-04", "group": "APP", "account": "backup2", "object": null, "now": "1", "before": "0", "ips": [null], "first": "2026-12-17T03:00:00Z", "last": "2026-12-17T03:00:00Z", "sample": "account created" },
+      { "event": "4625", "host": "win-05", "group": "WIN", "account": "svc-backup", "object": null, "now": "1", "before": "0", "ips": ["10.0.20.15"], "first": "2026-12-17T08:03:18Z", "last": "2026-12-17T08:03:18Z", "sample": "logon failed" },
+      { "event": "4625", "host": "win-06", "group": "WIN", "account": "administrator", "object": null, "now": "40", "before": "0", "ips": ["198.51.100.99"], "first": "2026-12-17T08:03:18Z", "last": "2026-12-17T09:03:18Z", "sample": "logon failed" },
+      { "event": "4697", "host": "win-07", "group": "WIN", "account": null, "object": "OldService", "now": "0", "before": "3", "ips": [null], "first": "2026-12-10T05:00:00Z", "last": "2026-12-10T06:00:00Z", "sample": "only the week before" }
+    ],
+    "linux": [
+      { "kind": "account_change", "host": "app-node-01", "group": "APP", "source": "/var/log/messages", "accounts": ["deploy"], "ips": [null], "count": "6", "first": "2026-12-17T08:50:02Z", "last": "2026-12-17T08:50:17Z", "sample": "ADD_GROUP acct=deploy" },
+      { "kind": "account_change", "host": "app-node-02", "group": "APP", "source": "/var/log/messages", "accounts": ["deploy"], "ips": [null], "count": "6", "first": "2026-12-17T08:50:02Z", "last": "2026-12-17T08:50:18Z", "sample": "ADD_GROUP acct=deploy" },
+      { "kind": "account_change", "host": "app-node-03", "group": "APP", "source": "/var/log/messages", "accounts": ["deploy"], "ips": [null], "count": "3", "first": "2026-12-17T08:55:40Z", "last": "2026-12-17T08:55:40Z", "sample": "ADD_GROUP acct=deploy" },
+      { "kind": "ssh_fail", "host": "bastion-01", "group": "OPS", "source": "/var/log/secure", "accounts": ["root", "admin"], "ips": ["198.51.100.40"], "count": "350", "first": "2026-12-17T08:00:00Z", "last": "2026-12-17T09:00:00Z", "sample": "Failed password for root from 198.51.100.40" }
+    ],
+    "appsec": []
+  },
+  "hosts": [
+    { "name": "web-01", "group": "WEB", "tags": ["[AWS]Team:web", "Env:prod"] },
+    { "name": "web-02", "group": "WEB", "tags": ["[AWS]Team:web"] },
+    { "name": "portal-01", "group": "BOOK", "tags": ["[AWS]Team:booking"] },
+    { "name": "git-01", "group": "DEV", "tags": [] }
+  ],
+  "expect": [
+    { "kind": "probe_path", "subject": "203.0.113.0/24 (4 IP)", "severity": "medium", "hosts": 2, "why": "one subnet scanning together is one finding; answered with 200 keeps it medium" },
+    { "kind": "probe_path", "subject": "198.51.100.7", "severity": "low", "why": "every request refused with 404" },
+    { "kind": "auth_denied", "subject": "198.51.100.219", "severity": "high", "hosts": 3, "why": "an external IP's thousands of 403s an hour is a macro" },
+    { "kind": "auth_denied", "subject": "10.108.22.5", "severity": "low", "why": "internal git clients negotiating credentials" },
+    { "kind": "auth_denied", "subject": "192.0.2.5", "severity": "medium", "why": "22 sampled at 1/10 is about 220" },
+    { "kind": "win_service_installed", "subject": "CrowdStrike Falcon", "severity": "low", "usual": true, "hosts": 2, "why": "installed every week: usual, one level down" },
+    { "kind": "win_password_reset", "subject": "ssm-user", "severity": "medium", "usual": false },
+    { "kind": "win_account_created", "subject": "backup2", "severity": "high" },
+    { "kind": "win_logon_fail", "subject": "svc-backup", "severity": "low", "why": "one internal failure" },
+    { "kind": "win_logon_fail", "subject": "administrator", "severity": "high", "why": "from an external IP" },
+    { "kind": "account_change", "subject": "deploy", "severity": "medium", "hosts": 3, "why": "one change rolled out to three hosts is one finding" },
+    { "kind": "ssh_fail", "subject": "root, admin", "severity": "high" }
+  ],
+  "count": 12
+}

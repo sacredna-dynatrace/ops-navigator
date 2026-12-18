@@ -1,0 +1,19 @@
+// Windows Security log: failed logons, accounts created or reset, privileged group changes, lockouts,
+// the audit log cleared, services and scheduled tasks installed - by event, host and account, in the
+// window and the window before it. winlog.eventid is a field, so Grail reads a sliver of the logs
+// (tenant D: 7 GB a day against 358 GB for every log). The text is localized; the parse patterns
+// carry the English and Korean labels. DATA, not LD: LD stops at a line break.
+fetch logs, from: "{PREV_FROM}", to: "{TO}"
+| filter in(winlog.eventid, {"4625", "4720", "4722", "4724", "4728", "4732", "4756", "4740", "1102", "4697", "7045", "4698"})
+| fieldsAdd period = if(timestamp >= toTimestamp("{FROM}"), "now", else: "before")
+| parse content, "DATA ('Source Network Address:' | '원본 네트워크 주소:') SPACE* IPADDR:ip"
+| parse content, "DATA ('로그온을 실패한 계정:' | 'Account For Which Logon Failed:' | '대상 계정:' | 'Target Account:' | '새 계정:' | 'New Account:' | '구성원:' | 'Member:') DATA ('계정 이름:' | 'Account Name:') SPACE* LD:account"
+| parse content, "DATA ('서비스 이름:' | 'Service Name:' | '작업 이름:' | 'Task Name:') SPACE* LD:object"
+| fieldsAdd account = trim(account), object = trim(object)
+// Per-user service instances (CDPUserSvc_38fcd3b1) are installed at every logon - Windows, not a change.
+| filter not (winlog.eventid == "4697" and isNotNull(object) and matchesPattern(object, "LD '_' [0-9a-f]{5,12}"))
+| summarize { now = countIf(period == "now"), before = countIf(period == "before"), ips = collectDistinct(ip, maxLength: 10),
+    sample = takeMax(substring(content, from: 0, to: 400)), first = min(timestamp), last = max(timestamp) },
+    by: { event = winlog.eventid, host = host.name, group = dt.host_group.id, account, object }
+| sort now desc
+| limit 1000
