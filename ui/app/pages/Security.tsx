@@ -1,18 +1,22 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@dynatrace/strato-components/buttons";
-import { Chip } from "@dynatrace/strato-components/content";
-import { SegmentSelector } from "@dynatrace/strato-components/filters";
+import { Accordion, Chip, CodeSnippet } from "@dynatrace/strato-components/content";
+import type { Timeframe } from "@dynatrace/strato-components/core";
+import { SegmentSelector, TimeframeSelector, TIMEFRAME_SELECTOR_PRESETS } from "@dynatrace/strato-components/filters";
 import { Select, TextInput, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { DataTable, type DataTableColumnDef } from "@dynatrace/strato-components/tables";
 import { Text } from "@dynatrace/strato-components/typography";
 import { ExternalLinkIcon } from "@dynatrace/strato-icons";
-import { getEnvironmentUrl } from "@dynatrace-sdk/app-environment";
+import { getAppId, getEnvironmentUrl } from "@dynatrace-sdk/app-environment";
 import { getIntentLink } from "@dynatrace-sdk/navigation";
-import { Link } from "react-router-dom";
+import { useDql } from "@dynatrace-sdk/react-hooks";
+import { Link, useSearchParams } from "react-router-dom";
 import { RefreshControl } from "../components/RefreshControl";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
-import { SECURITY_QUERY_LABELS, SECURITY_WINDOWS, resolveSecurityWindow, useSecuritySignals, type ResolvedSecurityWindow, type SecurityWindow } from "../hooks/useSecuritySignals";
-import { TRIAGE_LABELS, TRIAGE_ORDER, useSecurityPrefs, useSecurityTriage, type Triage, type TriageStatus } from "../hooks/useSecurityTriage";
+import { SECURITY_QUERY_LABELS, securityWindowOf, spanLabel, useSecuritySignals, type ResolvedSecurityWindow } from "../hooks/useSecuritySignals";
+import { resolveTimeframe } from "../hooks/useTopologyData";
+import { TRIAGE_EVENT_TYPE, TRIAGE_LABELS, TRIAGE_ORDER, useSecurityPrefs, useSecurityTriage, type Triage, type TriageStatus } from "../hooks/useSecurityTriage";
+import { evidenceLines, investigationPayload, investigationQueries, remediationUnits, type EvidenceQuery } from "../securityEvidence";
 import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
 import { paletteVars } from "../theme/colors";
 
@@ -22,6 +26,14 @@ const TRIAGE_COLORS: Record<TriageStatus | "new", "neutral" | "primary" | "warni
 
 type StatusFilter = "open" | "all" | "closed";
 type LevelFilter = "important" | "all";
+
+/** The last 24 hours: a day of attempts, read at 1 in 10 on the access logs. */
+const initialTimeframe: Timeframe = {
+  from: { value: "now()-24h", absoluteDate: "", type: "expression" },
+  to: { value: "now()", absoluteDate: "", type: "expression" },
+};
+// Midnight-to-midnight of the previous day, matching the other pages.
+const yesterdayPreset = { from: "now()-1d@d", to: "now()@d" };
 
 const fmt = (value: number) => Math.round(value).toLocaleString("ko-KR");
 const kst = (iso: string) => {
@@ -42,24 +54,143 @@ const RELATED_APPS = [
   { id: "dynatrace.security.posturemanagement", name: "Security Posture Management", text: "Kubernetes·클라우드 설정의 보안 기준 준수." },
 ];
 
-/** A DQL string literal. */
-const dqlString = (value: string) => JSON.stringify(value);
+/** A link back to one finding on this page: Investigations keeps it as the investigation's origin. */
+const findingUrl = (finding: SecFinding) => `${appLink(getAppId())}/security?finding=${encodeURIComponent(finding.key)}`;
 
-/** The raw log lines behind a finding, for the Logs or Notebooks app. */
-const evidenceQuery = (finding: SecFinding, window: ResolvedSecurityWindow) => {
-  const head = `fetch logs, from: ${dqlString(window.from)}, to: ${dqlString(window.to)}`;
-  const hosts = finding.hosts.length > 0 ? `\n| filter in(host.name, {${finding.hosts.slice(0, 20).map(dqlString).join(", ")}})` : "";
-  if (finding.category === "web" || finding.category === "denied") {
-    const ip = finding.subject.includes("/24") ? finding.subject.split(".").slice(0, 3).join(".") + "." : finding.ips[0] ?? "";
-    return `${head}\n| filter log.source == ${dqlString(finding.source)}${hosts}${ip ? `\n| filter contains(content, ${dqlString(ip)})` : ""}\n| sort timestamp desc\n| limit 200`;
+/** Lines: the log lines, newest first. Application Security: its summary, as a small table. */
+const EVIDENCE_LIMITS = { maxResultRecords: 100, maxResultBytes: 5_000_000, defaultScanLimitGbytes: 50 } as const;
+
+const EvidenceRows = ({ evidence }: { evidence: EvidenceQuery }) => {
+  const { data, error, isLoading } = useDql({ query: evidence.query, ...EVIDENCE_LIMITS });
+  const records = (data?.records ?? []).filter((record) => record !== null);
+  const show = (value: unknown) => (value === null || value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value));
+  const columns = records.length > 0 ? Object.keys(records[0]).filter((key) => key !== "timestamp" && key !== "content") : [];
+  return (
+    <div className="security-evidence">
+      <p className="security-evidence-title"><strong>{evidence.name}</strong> <span className="automation-note">{evidence.note} · {kst(evidence.from)} ~ {kst(evidence.to)}</span></p>
+      {isLoading && <p className="automation-note">불러오는 중...</p>}
+      {error && <p className="automation-note">불러오지 못했습니다: {error.message}</p>}
+      {!isLoading && !error && records.length === 0 && <p className="automation-note">이 시간에 맞는 줄이 없습니다. 아래 조사 쿼리로 기간을 넓혀 보세요.</p>}
+      {records.length > 0 && (
+        <ol className="security-evidence-lines">
+          {records.map((record, index) => (
+            <li key={index}>
+              <span className="security-evidence-meta">{record.timestamp ? kst(show(record.timestamp)) : ""}{columns.map((key) => ` · ${show(record[key])}`).join("")}</span>
+              {record.content !== undefined && <span className="security-evidence-content">{show(record.content)}</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+};
+
+/**
+ * A vulnerable library: one row per vulnerability, each opening that vulnerability in the
+ * Vulnerabilities app (its view_vulnerability_via_vulnerability_id intent) - the place to read
+ * exposure, affected processes and the fixed version. Investigations adds nothing here.
+ * The intent takes the app's own id (app.id, from the state report events), not the DTV id the
+ * finding events carry under the same field name; app.display_id is the S-number the app shows.
+ */
+const VULNERABILITIES_APP = "dynatrace.security.vulnerabilities";
+const vulnerabilityLink = (id: string, evidence: EvidenceQuery) =>
+  getIntentLink({ "vulnerability.id": id, "dt.timeframe": { from: evidence.from, to: evidence.to } }, VULNERABILITIES_APP, "view_vulnerability_via_vulnerability_id");
+
+/** "jackson-databind 2.9.9.3 in tomcat backend-* (backend-5f46544d4d-skzsx)": the group's name, without the instance. */
+const groupName = (value: unknown) => (typeof value === "string" ? value.replace(/ \([^()]*\)$/, "") : "-");
+
+/**
+ * What fixing takes: per library version, the vulnerabilities one upgrade clears and the
+ * applications (process groups) that each need it - the finding's count is not the work.
+ */
+const RemediationUnits = ({ evidence }: { evidence: EvidenceQuery }) => {
+  const { data, error, isLoading } = useDql({ query: evidence.query, ...EVIDENCE_LIMITS });
+  const records = (data?.records ?? []).filter((record) => record !== null);
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const versions = new Map<string, { vulnerabilities: number; fixable: number; groups: string[] }>();
+  for (const record of records) {
+    const version = text(record.version) || "버전 미상";
+    const entry = versions.get(version) ?? { vulnerabilities: 0, fixable: 0, groups: [] };
+    entry.vulnerabilities = Math.max(entry.vulnerabilities, Number(text(record.vulnerabilities)) || 0);
+    entry.fixable = Math.max(entry.fixable, Number(text(record.fixable)) || 0);
+    entry.groups.push(groupName(record.name) + (text(record.namespace) ? ` (${text(record.namespace)})` : ""));
+    versions.set(version, entry);
   }
-  if (finding.source === "Windows Security") {
-    const subject = finding.subject !== "-" ? `\n| filter contains(content, ${dqlString(finding.subject)})` : "";
-    return `${head}\n| filter log.source == "Windows Security Log"${hosts}${subject}\n| sort timestamp desc\n| limit 200`;
-  }
-  if (finding.kind === "appsec_vulnerability") return `fetch security.events, from: ${dqlString(window.from)}, to: ${dqlString(window.to)}\n| filter event.type == "VULNERABILITY_FINDING" and component.name == ${dqlString(finding.subject)}\n| summarize { processes = countDistinct(object.id), last = max(timestamp) }, by: { vulnerability.id, vulnerability.title, vulnerability.risk.level, cve = arrayFirst(vulnerability.references.cve), host.name }\n| sort vulnerability.risk.level asc`;
-  if (finding.category === "appsec") return `fetch security.events, from: ${dqlString(window.from)}, to: ${dqlString(window.to)}\n| filter event.type != "VULNERABILITY_STATE_REPORT_EVENT" and event.type != "VULNERABILITY_FINDING"\n| sort timestamp desc\n| limit 200`;
-  return `${head}\n| filter log.source == ${dqlString(finding.source)}${hosts}\n| sort timestamp desc\n| limit 200`;
+  const groups = Array.from(versions.values()).reduce((sum, entry) => sum + entry.groups.length, 0);
+  return (
+    <div className="security-evidence">
+      <p className="security-evidence-title"><strong>{evidence.name}</strong> <span className="automation-note">{evidence.note} · 버전 하나를 올리면 그 버전의 취약점이 함께 해결됩니다</span></p>
+      {isLoading && <p className="automation-note">불러오는 중...</p>}
+      {error && <p className="automation-note">불러오지 못했습니다: {error.message}</p>}
+      {versions.size > 0 && (
+        <ul className="security-remediation">
+          {Array.from(versions.entries()).map(([version, entry]) => (
+            <li key={version}>
+              <strong>버전 {version}</strong> · 취약점 {entry.vulnerabilities}개 (수정 버전 있음 {entry.fixable}개) → 업그레이드할 애플리케이션 {entry.groups.length}개
+              <span className="automation-note">{entry.groups.join(", ")}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {versions.size > 0 && <p className="automation-note">조치: 버전 {versions.size}개 × 애플리케이션 {groups}개. 각 애플리케이션에서 의존성을 수정 버전 이상으로 올리고 다시 배포하세요. 프레임워크를 통해 들어온 라이브러리면 dependencyManagement(Gradle constraints)로 버전을 고정해야 바뀝니다.</p>}
+    </div>
+  );
+};
+
+const VulnerabilityRows = ({ evidence }: { evidence: EvidenceQuery }) => {
+  const { data, error, isLoading } = useDql({ query: evidence.query, ...EVIDENCE_LIMITS });
+  const records = (data?.records ?? []).filter((record) => record !== null);
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  return (
+    <div className="security-evidence">
+      <p className="security-evidence-title"><strong>{evidence.name}{records.length > 0 ? ` ${records.length}개` : ""}</strong> <span className="automation-note">{evidence.note} · 누르면 Vulnerabilities 앱에서 그 취약점이 열립니다</span></p>
+      {isLoading && <p className="automation-note">불러오는 중...</p>}
+      {error && <p className="automation-note">불러오지 못했습니다: {error.message}</p>}
+      {!isLoading && !error && records.length === 0 && <p className="automation-note">이 기간에 보고된 취약점이 없습니다.</p>}
+      {records.length > 0 && (
+        <ol className="security-evidence-lines">
+          {records.map((record, index) => {
+            const id = text(record["app.id"]);
+            const dtv = text(record["vulnerability.id"]);
+            const hosts = Array.isArray(record.hosts) ? record.hosts.length : 0;
+            return (
+              <li key={dtv || index}>
+                <span className="security-evidence-meta">
+                  {text(record["vulnerability.risk.level"])} · {id ? <a href={vulnerabilityLink(id, evidence)} target="_blank" rel="noopener noreferrer">{text(record["app.display_id"]) || dtv}</a> : dtv || "-"}{dtv && id ? ` · ${dtv}` : ""}{text(record.cve) ? ` · ${text(record.cve)}` : ""} · 프로세스 {text(record.processes) || "0"}개 · 호스트 {hosts}대
+                </span>
+                <span className="security-evidence-content">{text(record["vulnerability.title"])}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+};
+
+/** The investigation: one button that opens all of it in Investigations, and each query to read or copy. */
+const InvestigationQueries = ({ finding, queries }: { finding: SecFinding; queries: EvidenceQuery[] }) => {
+  const link = getIntentLink(investigationPayload(finding, queries, { appId: getAppId(), url: findingUrl(finding) }), "dynatrace.security.investigator", "view-multi-query");
+  return (
+    <div className="security-investigation">
+      <div className="security-links">
+        <NewTab href={link}>Investigations에서 조사 (쿼리 {queries.length}개)</NewTab>
+        {finding.kind === "appsec_attack" && <NewTab href={appLink("dynatrace.security.threats.exploits")}>Threats &amp; Exploits</NewTab>}
+      </div>
+      <Accordion multiple size="condensed" showDividers>
+        {queries.map((item) => (
+          <Accordion.Section key={item.id} id={item.id}>
+            <Accordion.SectionLabel>{item.name}</Accordion.SectionLabel>
+            <Accordion.SectionContent>
+              <p className="automation-note">{item.note} · {kst(item.from)} ~ {kst(item.to)}</p>
+              <CodeSnippet language="dql" size="condensed" showCopyAction maxHeight={240} lineBreaks>{item.query}</CodeSnippet>
+              <div className="security-links"><NewTab href={getIntentLink({ "dt.query": item.query })}>다른 앱에서 열기</NewTab></div>
+            </Accordion.SectionContent>
+          </Accordion.Section>
+        ))}
+      </Accordion>
+    </div>
+  );
 };
 
 const NewTab = ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -72,9 +203,61 @@ const TriageChip = ({ triage, finding }: { triage: Triage | null; finding: SecFi
   return <Chip size="condensed" color={TRIAGE_COLORS[status]}>{TRIAGE_LABELS[status]}</Chip>;
 };
 
+type PendingTriage = { id: string; finding: string; triage: Triage; previous: TriageStatus | "new" };
+const statusLabel = (value: unknown) => (typeof value === "string" && value in TRIAGE_LABELS ? TRIAGE_LABELS[value as TriageStatus | "new"] : typeof value === "string" ? value : "-");
+
+/** A finding's triage changes, kept in Grail. The bizevents bucket decides how far back they go. */
+const historyQuery = (findingKey: string) => `fetch bizevents, from: now()-400d
+| filter event.type == ${JSON.stringify(TRIAGE_EVENT_TYPE)} and finding.key == ${JSON.stringify(findingKey)}
+| sort timestamp desc
+| fields timestamp, event.id, triage.status, triage.previous_status, triage.by, triage.note
+| limit 50`;
+
+/**
+ * Who changed this finding's state, from Grail. A change saved here takes up to a minute to come
+ * back from a query, so it shows as waiting until then; the query reruns twice after a save.
+ */
+const TriageHistory = ({ finding, pending, historyError }: { finding: SecFinding; pending: PendingTriage[]; historyError: string | null }) => {
+  const query = historyQuery(finding.key);
+  const { data, error, isLoading, refetch } = useDql({ query, maxResultRecords: 50 });
+  const mine = pending.filter((item) => item.finding === finding.key);
+  const records = (data?.records ?? []).filter((record) => record !== null);
+  const seen = new Set(records.map((record) => (typeof record["event.id"] === "string" ? record["event.id"] : "")));
+  const waiting = mine.filter((item) => !seen.has(item.id)).reverse();
+  useEffect(() => {
+    if (mine.length === 0) return undefined;
+    const timers = [20000, 60000].map((delay) => setTimeout(() => { void refetch(); }, delay));
+    return () => timers.forEach(clearTimeout);
+  }, [mine.length, refetch]);
+  const show = (value: unknown) => (typeof value === "string" ? value : value === null || value === undefined ? "" : JSON.stringify(value));
+  return (
+    <div className="security-history">
+      <p className="security-evidence-title"><strong>처리 이력</strong> <span className="automation-note">Grail에 기록 · 보존 기간은 bizevents 버킷 설정(기본 35일)</span></p>
+      {historyError && <p className="automation-note security-history-error">처리 상태는 저장됐지만 Grail 이력은 기록되지 않았습니다(이벤트 쓰기 권한 storage:events:write 필요): {historyError}</p>}
+      {error && <p className="automation-note">이력을 읽지 못했습니다: {error.message}</p>}
+      {isLoading && records.length === 0 && <p className="automation-note">불러오는 중...</p>}
+      {!isLoading && !error && records.length === 0 && waiting.length === 0 && <p className="automation-note">아직 기록된 처리 이력이 없습니다.</p>}
+      {(waiting.length > 0 || records.length > 0) && (
+        <ol className="security-history-list">
+          {waiting.map((item) => (
+            <li key={item.id}>{kst(item.triage.at)} · {item.triage.by} · {statusLabel(item.previous)} → <strong>{statusLabel(item.triage.status)}</strong>{item.triage.note ? ` · ${item.triage.note}` : ""} <span className="automation-note">(Grail 반영 대기)</span></li>
+          ))}
+          {records.map((record) => (
+            <li key={show(record["event.id"]) || show(record.timestamp)}>{kst(show(record.timestamp))} · {show(record["triage.by"])} · {statusLabel(record["triage.previous_status"])} → <strong>{statusLabel(record["triage.status"])}</strong>{record["triage.note"] ? ` · ${show(record["triage.note"])}` : ""}</li>
+          ))}
+        </ol>
+      )}
+      <div className="security-links"><NewTab href={getIntentLink({ "dt.query": query })}>이력 쿼리 열기</NewTab></div>
+    </div>
+  );
+};
+
 /** One finding: why it is there, what to do, the evidence, and who handled it. */
-const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving }: { finding: SecFinding; owner: string; triage: Triage | null; window: ResolvedSecurityWindow; onSave: (status: TriageStatus, note: string) => void; isSaving: boolean }) => {
+const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pending, historyError }: { finding: SecFinding; owner: string; triage: Triage | null; window: ResolvedSecurityWindow; onSave: (status: TriageStatus, note: string) => void; isSaving: boolean; pending: PendingTriage[]; historyError: string | null }) => {
   const [note, setNote] = useState(triage?.note ?? "");
+  const evidence = useMemo(() => evidenceLines(finding, window), [finding, window]);
+  const queries = useMemo(() => investigationQueries(finding, window), [finding, window]);
+  const remediation = useMemo(() => remediationUnits(finding, window), [finding, window]);
   return (
     <section className="security-details" aria-label="신호 상세">
       <header>
@@ -95,13 +278,10 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving }: { 
         <dt>로그</dt><dd>{finding.source || "-"}</dd>
         <dt>처음·마지막</dt><dd>{kst(finding.first)} ~ {kst(finding.last)}</dd>
       </dl>
-      {finding.sample && <pre className="security-sample">{finding.sample}</pre>}
-      <div className="security-links">
-        <NewTab href={getIntentLink({ "dt.query": evidenceQuery(finding, window) })}>원본 로그 열기</NewTab>
-        {finding.category === "appsec"
-          ? <NewTab href={appLink("dynatrace.security.threats.exploits")}>Threats & Exploits</NewTab>
-          : <NewTab href={appLink("dynatrace.security.investigator")}>Investigations에서 조사</NewTab>}
-      </div>
+      {remediation !== null ? <><RemediationUnits evidence={remediation} /><VulnerabilityRows evidence={evidence} /></> : <>
+        <EvidenceRows evidence={evidence} />
+        <InvestigationQueries finding={finding} queries={queries} />
+      </>}
       <div className="security-triage">
         <Text as="p" className="security-triage-label">처리 상태 {triage ? <span className="automation-note">· {triage.by}, {kst(triage.at)}{triage.note ? ` - ${triage.note}` : ""}</span> : <span className="automation-note">· 아직 아무도 확인하지 않았습니다</span>}</Text>
         <TextInput value={note} onChange={setNote} placeholder="메모 (선택): 차단 티켓, 담당자, 판단 근거" aria-label="처리 메모" />
@@ -112,7 +292,8 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving }: { 
             </Button>
           ))}
         </div>
-        <p className="automation-note">처리 상태는 이 환경의 모든 사용자에게 보입니다. 조치 완료·정상으로 둔 신호가 그 뒤에 다시 잡히면 &quot;다시 발생&quot;으로 표시됩니다.</p>
+        <p className="automation-note">처리 상태는 이 환경의 모든 사용자에게 보이고, 바꿀 때마다 Grail에 이력(bizevents, {TRIAGE_EVENT_TYPE}) 한 건이 남습니다. 조치 완료·정상으로 둔 신호가 그 뒤에 다시 잡히면 &quot;다시 발생&quot;으로 표시됩니다.</p>
+        <TriageHistory finding={finding} pending={pending} historyError={historyError} />
       </div>
     </section>
   );
@@ -120,24 +301,31 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving }: { 
 
 /** Security signals: attacks, denials, logon and account changes from logs, by owner group, with who handled what. */
 export const Security = () => {
-  const [windowChoice, setWindowChoice] = useState<SecurityWindow>(SECURITY_WINDOWS[2]);
+  const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
-  const window = useMemo(() => resolveSecurityWindow(windowChoice, refreshedAt), [windowChoice, refreshedAt]);
-  const { findings, index, tagOptions, isLoading, errors, truncated } = useSecuritySignals(window);
+  const window = useMemo(() => securityWindowOf(resolveTimeframe(timeframe, refreshedAt)), [timeframe, refreshedAt]);
+  const { findings, index, tagOptions, isLoading, errors, truncated, refetch } = useSecuritySignals(window);
   const triage = useSecurityTriage();
   const { prefs, update } = useSecurityPrefs();
-  const refresh = () => setRefreshedAt(Date.now());
+  // A relative timeframe re-resolves on a refresh and reruns the queries; an absolute one has to be refetched.
+  const isAbsolute = timeframe.from.type === "iso8601" && timeframe.to.type === "iso8601";
+  const refresh = useCallback(() => {
+    setRefreshedAt(Date.now());
+    if (isAbsolute) refetch();
+  }, [isAbsolute, refetch]);
   const autoRefresh = useAutoRefresh(refreshedAt, refresh);
 
   const [category, setCategory] = useState<SecCategory | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("important");
-  const [active, setActive] = useState<string | null>(null);
+  // ?finding=<key> opens one finding: the link Investigations keeps back to it.
+  const [searchParams] = useSearchParams();
+  const [active, setActive] = useState<string | null>(() => searchParams.get("finding"));
 
   const groupBy = prefs.groupBy && tagOptions.some((option) => option.key === prefs.groupBy) ? prefs.groupBy : "";
   const ownerFor = useMemo(() => (finding: SecFinding) => ownerOf(finding, groupBy, index), [groupBy, index]);
   const owners = useMemo(() => Array.from(new Set(findings.map(ownerFor))).sort(), [findings, ownerFor]);
-  const myGroups = prefs.myGroups.filter((group) => owners.includes(group));
+  const myGroups = useMemo(() => prefs.myGroups.filter((group) => owners.includes(group)), [prefs.myGroups, owners]);
 
   const inScope = useMemo(() => findings.filter((finding) => myGroups.length === 0 || myGroups.includes(ownerFor(finding))), [findings, myGroups, ownerFor]);
   const shown = useMemo(() => inScope.filter((finding) => {
@@ -170,7 +358,10 @@ export const Security = () => {
     { id: "triage", header: "처리", accessor: (row) => triage.triageOf(row.key)?.status ?? "new", width: 100, cell: ({ rowData }) => <DataTable.DefaultCell><TriageChip triage={triage.triageOf(rowData.key)} finding={rowData} /></DataTable.DefaultCell> },
   ], [groupBy, ownerFor, triage]);
 
-  const activeFinding = shown.find((finding) => finding.key === active) ?? null;
+  // A linked finding opens even where the filters hide it from the table.
+  // The table clears its active row (no event) whenever its data is rebuilt - a refresh, a triage
+  // change: only a click or a key closes the panel, so the onActiveRowChange above ignores those.
+  const activeFinding = shown.find((finding) => finding.key === active) ?? (active !== null && active === searchParams.get("finding") ? findings.find((finding) => finding.key === active) ?? null : null);
   const sampled = window.webSampling > 1;
   const errorEntries = Object.entries(errors).filter(([name]) => name !== "hosts") as [keyof typeof SECURITY_QUERY_LABELS, string][];
 
@@ -187,15 +378,15 @@ export const Security = () => {
         </div>
         <div className="dashboard-actions">
           <SegmentSelector variant="compact" />
-          <ToggleButtonGroup value={windowChoice.value} onChange={(value: string) => { const next = SECURITY_WINDOWS.find((option) => option.value === value); if (next) { setWindowChoice(next); setRefreshedAt(Date.now()); setActive(null); } }} aria-label="기간">
-            {SECURITY_WINDOWS.map((option) => <ToggleButtonGroup.Item key={option.value} value={option.value}>{option.label}</ToggleButtonGroup.Item>)}
-          </ToggleButtonGroup>
+          <TimeframeSelector value={timeframe} onChange={(value) => { if (value) { setTimeframe(value); setRefreshedAt(Date.now()); setActive(null); } }}>
+            <TimeframeSelector.Presets>{TIMEFRAME_SELECTOR_PRESETS.map((preset) => <TimeframeSelector.PresetItem key={`${preset.from}-${preset.to}`} value={preset} />)}<TimeframeSelector.PresetItem value={yesterdayPreset}>Yesterday</TimeframeSelector.PresetItem></TimeframeSelector.Presets>
+          </TimeframeSelector>
           <RefreshControl intervalMs={autoRefresh.intervalMs} nextAt={autoRefresh.nextAt} refreshedAt={refreshedAt} onIntervalChange={autoRefresh.setIntervalMs} onRefresh={refresh} isRefreshing={isLoading} />
         </div>
       </section>
 
       <div className="security-page">
-        {sampled && <div className="query-message" role="status">웹 접근 로그는 {windowChoice.label} 동안 1/{window.webSampling}만 읽습니다. 건수는 추정이고, 몇 번뿐인 시도는 빠질 수 있습니다. 6시간 이하로 보면 전부 읽습니다.</div>}
+        {sampled && <div className="query-message" role="status">웹 접근 로그는 {spanLabel(window.hours)} 동안 1/{window.webSampling}만 읽습니다. 건수는 추정이고, 몇 번뿐인 시도는 빠질 수 있습니다. 6시간 이하로 보면 전부 읽습니다.</div>}
         {errorEntries.length > 0 && <div className="query-message" role="alert">{errorEntries.map(([name, message]) => `${SECURITY_QUERY_LABELS[name]}: ${message}`).join(" · ")}</div>}
         {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
@@ -263,15 +454,15 @@ export const Security = () => {
                   </div>}
             </section>
 
-            <DataTable data={shown} columns={columns} rowId={(row) => row.key} sortable fullWidth resizable interactiveRows activeRow={activeFinding ? activeFinding.key : null} onActiveRowChange={(row) => setActive(row)} loading={isLoading && findings.length === 0} variant={{ verticalDividers: true }}>
+            <DataTable data={shown} columns={columns} rowId={(row) => row.key} sortable fullWidth resizable interactiveRows activeRow={activeFinding ? activeFinding.key : null} onActiveRowChange={(row, event) => { if (row !== null || event !== undefined) setActive(row); }} loading={isLoading && findings.length === 0} variant={{ verticalDividers: true }}>
               <DataTable.EmptyState>{isLoading ? "읽는 중…" : statusFilter === "open" ? "미처리 신호가 없습니다." : "조건에 맞는 신호가 없습니다."}</DataTable.EmptyState>
-              <DataTable.Pagination defaultPageSize={25} />
+              <DataTable.Pagination defaultPageSize={25} pageSizeOptions={[10, 25, 50, 100]} />
             </DataTable>
           </div>
 
           <aside className="security-side">
             {activeFinding
-              ? <FindingDetails key={activeFinding.key} finding={activeFinding} owner={ownerFor(activeFinding)} triage={triage.triageOf(activeFinding.key)} window={window} isSaving={triage.isSaving} onSave={(status, note) => { void triage.save(activeFinding.key, status, note); }} />
+              ? <FindingDetails key={activeFinding.key} finding={activeFinding} owner={ownerFor(activeFinding)} triage={triage.triageOf(activeFinding.key)} window={window} isSaving={triage.isSaving} pending={triage.pending} historyError={triage.historyError} onSave={(status, note) => { void triage.save(activeFinding, status, note); }} />
               : <section className="security-details security-details-empty"><p>표에서 신호를 고르면 근거, 조치, 원본 로그와 처리 상태가 여기에 나옵니다.</p></section>}
             <section className="security-related" aria-label="관련 앱">
               <h2>더 깊이 보기: Dynatrace 보안 앱</h2>

@@ -5,7 +5,9 @@
 fetch logs, from: "{FROM}", to: "{TO}"
 | filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "/var/log/messages"})
 | filter contains(content, "sshd") or contains(content, "sudo") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed")
-| fieldsAdd kind = if(matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure")), "ssh_fail",
+// "Connection closed by invalid user x" and "Disconnected from invalid user x" follow the attempt's own
+// "Invalid user x from" line: counting them counted every attempt on an unknown user twice.
+| fieldsAdd kind = if((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from"), "ssh_fail",
     else: if(matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root"), "root_login",
     else: if(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers")), "sudo_fail",
     else: if(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed"), "account_change",

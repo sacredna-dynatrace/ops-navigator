@@ -107,6 +107,34 @@ try {
 const coreBundle = join(work, "core.mjs");
 await build({ entryPoints: [join(root, "ui", "app", "securitySignals.ts")], bundle: true, format: "esm", platform: "node", outfile: coreBundle, logLevel: "error" });
 const core = await import(pathToFileURL(coreBundle).href + "?" + Date.now());
+const evidenceBundle = join(work, "evidence.mjs");
+await build({ entryPoints: [join(root, "ui", "app", "securityEvidence.ts")], bundle: true, format: "esm", platform: "node", outfile: evidenceBundle, logLevel: "error" });
+const evidence = await import(pathToFileURL(evidenceBundle).href + "?" + Date.now());
+
+/** Every finding's page lines and investigation: built, filled in, ids unique - the page hands them over unchecked. */
+const checkEvidence = (name, findings, window) => {
+  let count = 0;
+  for (const finding of findings) {
+    const lines = evidence.evidenceLines(finding, window);
+    const queries = evidence.investigationQueries(finding, window);
+    const payload = evidence.investigationPayload(finding, queries, { appId: "my.app", url: "https://tenant.example/ui/apps/my.app/security?finding=x" });
+    const remediation = evidence.remediationUnits(finding, window);
+    if ((remediation !== null) !== (finding.kind === "appsec_vulnerability")) fail(`${name}: ${finding.kind} remediation units only for vulnerable libraries`);
+    for (const item of [lines, ...queries, ...(remediation ? [remediation] : [])]) {
+      count++;
+      const bad = /undefined|NaN|\[object Object\]|\$\{/.exec(item.query);
+      if (bad) fail(`${name}: ${finding.kind} query "${item.id}" holds "${bad[0]}"`);
+      if (!/^fetch /.test(item.query)) fail(`${name}: ${finding.kind} query "${item.id}" does not start with fetch`);
+      if (!(Date.parse(item.from) < Date.parse(item.to))) fail(`${name}: ${finding.kind} query "${item.id}" has an empty window`);
+    }
+    const ids = payload["dt.queries"].map((item) => item["dt.query.id"]);
+    if (new Set(ids).size !== ids.length) fail(`${name}: ${finding.kind} investigation repeats a query id`);
+    for (const item of payload["dt.queries"]) {
+      if (!item["dt.query.name"] || item["dt.query.name"].length > evidence.INVESTIGATION_NAME_MAX) fail(`${name}: ${finding.kind} query name "${item["dt.query.name"]}" is not 1-${evidence.INVESTIGATION_NAME_MAX} characters - Investigations refuses it`);
+    }
+  }
+  return count;
+};
 
 const hoursOf = (window) => {
   const ms = Date.parse(window.to) - Date.parse(window.from);
@@ -127,6 +155,8 @@ const render = (name, input, window, hosts) => {
     if (findings.some((finding) => !finding.key || !finding.title || !finding.action)) fail(`${name} (${language}): a finding without key, title or action`);
     if (new Set(findings.map((finding) => finding.key)).size !== findings.length) fail(`${name} (${language}): two findings share a key`);
     if (language === "Korean") {
+      const evidenceQueries = checkEvidence(name, findings, window);
+      if (evidenceQueries === 0 && findings.length > 0) fail(`${name}: no evidence queries`);
       const levels = { high: 0, medium: 0, low: 0 };
       for (const finding of findings) levels[finding.severity]++;
       ok(`${name}: ${findings.length} findings (high ${levels.high}, medium ${levels.medium}, low ${levels.low})${failed.length ? `, failed: ${failed.join(", ")}` : ""}${groupBy ? "" : ""}`);

@@ -3,7 +3,7 @@
   "environmentUrl": "https://diw85600.apps.dynatrace.com/",
   "app": {
     "name": "Ops Navigator",
-    "version": "1.0.93",
+    "version": "1.0.101",
     "description": "See how your system connects, where problems spread, and let AI explain why",
     "id": "my.ops.navigator",
     "scopes": [
@@ -23,7 +23,8 @@
       { "name": "davis:analyzers:execute", "comment": "Run the Davis forecast analyzer for the selected node's headline metric" },
       { "name": "storage:filter-segments:read", "comment": "List and apply segments in the topology map's segment selector" },
       { "name": "automation:workflows:read", "comment": "Show whether the Analyze Problem workflows exist and are switched on (optional: the page works without it)" },
-      { "name": "storage:events:write", "comment": "Send the business event that runs the on-demand Analyze Problem workflow (SRE agent로 분석)" },
+      { "name": "storage:events:write", "comment": "Send the business event that runs the on-demand Analyze Problem workflow (SRE agent로 분석), and record each Security triage change in Grail" },
+      { "name": "storage:bizevents:read", "comment": "Read a security signal's triage history (business events this app recorded) on the Security page" },
       { "name": "app-settings:objects:read", "comment": "Read the page switches an administrator sets in the app settings (settings/schemas/pages.schema.json), e.g. hiding Starfield" },
       { "name": "app-settings:objects:write", "comment": "Save the page switches from the Pages settings widget in the Settings app (settings/pages.widget.tsx); the user's own permission still decides who may" }
     ],

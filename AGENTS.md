@@ -192,10 +192,11 @@ infra-tests/                        # Synthetic sets and number-check cases (com
 ui/app/automationWorkflows.ts       # Automation page: create intent, finding workflows this app made
 ui/app/githubIssueWorkflow.ts       # Problem → GitHub Issue template: SRE agent report + error logs filed as an issue, one per problem
 ui/app/securitySignals.ts           # Security findings and the weekly report (no imports): judged once for the page and the workflow
+ui/app/securityEvidence.ts          # A finding's log lines (shown on a click) and its Investigations queries (view-multi-query intent)
 ui/app/securityGenerated.ts         # Its DQL and the core as plain JS - do not edit; npm run gen:security-queries
 security-queries/*.dql              # The security queries with {FROM} {TO} {PREV_FROM} {WEB_SAMPLING}
 ui/app/securityBriefingWorkflow.ts  # Security Briefing template: last 7 KST days by owner group, weekly cron, notebook/email
-ui/app/hooks/useSecuritySignals.ts  # The Security page's queries; useSecurityTriage.ts keeps triage (app state) and prefs (user app state)
+ui/app/hooks/useSecuritySignals.ts  # The Security page's queries; useSecurityTriage.ts keeps triage (app state + a Grail bizevent per change) and prefs (user app state)
 scripts/security-check.mjs          # npm run test:security [-- --live <ctx> --hours 24] - synthetic sets (security-tests/synthetic) and saved results
 ui/app/morningBriefingWorkflow.ts   # Morning Briefing template: yesterday (KST) in five sections, daily schedule, notebook/email
 ui/app/morningBriefingQueries.ts    # Its DQL as generated JSON strings - do not edit; generated from morning-queries/*.dql

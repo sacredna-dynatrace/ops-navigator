@@ -4,28 +4,28 @@ import { SECURITY_QUERIES, type SecurityQueryName } from "../securityGenerated";
 import { buildSecurityFindings, hostIndex, tagKeys, type SecFinding, type SecHostIndex, type SecRecord } from "../securitySignals";
 
 /**
- * The Security page's windows. The access logs are the cost: a day of them was 113 GB to read on
- * tenant D (36 GB at 1/10 with the line split), so a day reads 1 record in 10 and a week 1 in 100 -
- * counts become estimates and a rare attempt can be missed, which the page says. Up to 6 hours reads
- * every line. The auth queries filter on exact fields and always read everything.
+ * The Security page's window, from the same timeframe selector as the other pages. The access logs
+ * are the cost: a day of them was 113 GB to read on tenant D (36 GB at 1/10 with the line split), so
+ * a window up to 6 hours reads every line, up to 2 days 1 record in 10 and anything longer 1 in 100 -
+ * counts become estimates and a rare attempt can be missed, which the page says. The auth queries
+ * filter on exact fields and always read everything.
  */
-export const SECURITY_WINDOWS = [
-  { value: "1h", label: "1시간", hours: 1, webSampling: 1 },
-  { value: "6h", label: "6시간", hours: 6, webSampling: 1 },
-  { value: "24h", label: "24시간", hours: 24, webSampling: 10 },
-  { value: "7d", label: "7일", hours: 168, webSampling: 100 },
-] as const;
-export type SecurityWindow = (typeof SECURITY_WINDOWS)[number];
+export const webSamplingFor = (hours: number) => (hours <= 6 ? 1 : hours <= 48 ? 10 : 100);
 
 export type ResolvedSecurityWindow = { from: string; to: string; prevFrom: string; hours: number; webSampling: number };
 
-/** The window fixed at the moment of the refresh, so every query reads the same span. */
-export const resolveSecurityWindow = (window: SecurityWindow, at: number): ResolvedSecurityWindow => {
-  const to = Math.floor(at / 60000) * 60000;
-  const from = to - window.hours * 3600000;
+/** A resolved timeframe as the queries need it: the span before it is the "usual" to compare with. */
+export const securityWindowOf = (timeframe: { from: string; to: string }): ResolvedSecurityWindow => {
+  const fromMs = Date.parse(timeframe.from);
+  const toMs = Date.parse(timeframe.to);
+  const span = Math.max(60000, toMs - fromMs);
   const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
-  return { from: iso(from), to: iso(to), prevFrom: iso(from - window.hours * 3600000), hours: window.hours, webSampling: window.webSampling };
+  const hours = span / 3600000;
+  return { from: iso(fromMs), to: iso(toMs), prevFrom: iso(fromMs - span), hours, webSampling: webSamplingFor(hours) };
 };
+
+/** "6시간", "3일" - the window's length for the sampling note. */
+export const spanLabel = (hours: number) => (hours < 48 ? `${Math.round(hours * 10) / 10}시간` : `${Math.round((hours / 24) * 10) / 10}일`);
 
 export const forSecurityWindow = (query: string, window: ResolvedSecurityWindow) => {
   const values: Record<string, string> = { FROM: window.from, TO: window.to, PREV_FROM: window.prevFrom, WEB_SAMPLING: String(window.webSampling) };

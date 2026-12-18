@@ -1,0 +1,295 @@
+/**
+ * The queries behind a Security finding (no SDK imports): the log lines the page shows on a click, and
+ * the investigation the page hands to the Investigations app. Each one filters on what found the
+ * finding - the log file, the host, the source IP or the account - so it returns that finding's lines,
+ * not every line of the host.
+ *
+ * Cost: the access logs were 113 GB a day on tenant D. The lines on the page read the hour before the
+ * finding was last seen; the investigation reads at most the day before it. Only the "every log" query
+ * reads all log sources, and it is named so.
+ */
+import { WINDOWS_KINDS, type SecFinding } from "./securitySignals";
+
+export type EvidenceWindow = { from: string; to: string };
+export type EvidenceQuery = { id: string; name: string; note: string; query: string; from: string; to: string };
+
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+const LINUX_SOURCES = `{"/var/log/secure", "/var/log/auth.log", "/var/log/messages"}`;
+/** The Windows events an investigation reads: logons, lockouts, account and group changes, installs. */
+const WINDOWS_INVESTIGATION_IDS = ["4624", "4625", "4648", "4672", "4720", "4722", "4723", "4724", "4725", "4726", "4728", "4732", "4738", "4740", "4756", "4767", "1102", "4697", "7045", "4698"];
+const WINDOWS_CHANGE_IDS = ["4720", "4722", "4724", "4725", "4726", "4728", "4732", "4738", "4756", "1102", "4697", "7045", "4698"];
+
+const q = (value: string) => JSON.stringify(value);
+const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
+const ms = (value: string, fallback: number) => {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+const isIp = (value: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(value) || /^[0-9a-f:]+:[0-9a-f:]*$/i.test(value);
+const set = (values: string[]) => `{${values.map(q).join(", ")}}`;
+const anyContains = (values: string[], field = "content") => (values.length === 1 ? `contains(${field}, ${q(values[0])})` : `(${values.map((value) => `contains(${field}, ${q(value)})`).join(" or ")})`);
+const hostFilter = (finding: SecFinding) => (finding.hosts.length > 0 ? `\n| filter in(host.name, ${set(finding.hosts.slice(0, 20))})` : "");
+const fetchLogs = (window: EvidenceWindow) => `fetch logs, from: ${q(window.from)}, to: ${q(window.to)}`;
+const fetchEvents = (window: EvidenceWindow) => `fetch security.events, from: ${q(window.from)}, to: ${q(window.to)}`;
+
+/** Finding last seen, clamped into the page window; the span before it, never before the window. */
+const lastSeen = (finding: SecFinding, window: EvidenceWindow) => Math.min(ms(window.to, Date.now()), ms(finding.last, ms(window.to, Date.now())) + 60000);
+const before = (finding: SecFinding, window: EvidenceWindow, span: number, clamp: boolean): EvidenceWindow => {
+  const to = lastSeen(finding, window);
+  const clamped = clamp ? Math.max(ms(window.from, to - span), to - span) : to - span;
+  // Last seen before the window (a record's own clock, a window moved since): the span before it, unclamped.
+  const from = clamped < to ? clamped : to - span;
+  return { from: iso(from), to: iso(to) };
+};
+/** The finding's own span (first to last seen), at most `cap` long. */
+const ownSpan = (finding: SecFinding, window: EvidenceWindow, cap: number): EvidenceWindow => {
+  const to = lastSeen(finding, window);
+  const first = ms(finding.first, ms(window.from, to - cap)) - 60000;
+  return { from: iso(Math.max(first, to - cap)), to: iso(to) };
+};
+
+/**
+ * An account where sshd, sudo and the account tools write it ("for admin ", "user=admin"), not the
+ * bare name: "test" alone matched the host web-test-01 on every line of it.
+ */
+const accountMatch = (accounts: string[]) => `(${accounts.flatMap((account) => [`user ${account} `, `for ${account} `, `user=${account}`, `name=${account}`, `acct="${account}"`, `USER=${account}`, `'${account}'`, `sudo: ${account} `, `sudo:  ${account} `].map((needle) => `contains(content, ${q(needle)})`)).join(" or ")})`;
+
+/** What ties log lines to the finding: its IPs (up to 5), else its accounts. */
+const linuxNeedles = (finding: SecFinding): { ips: string[]; accounts: string[] } => {
+  const ips = finding.ips.filter(isIp);
+  const accounts = finding.subject !== "-" && !isIp(finding.subject) ? finding.subject.split(", ").filter(Boolean) : [];
+  return { ips: ips.length > 0 && ips.length <= 5 ? ips : [], accounts };
+};
+
+const LINUX_KIND_FILTERS: Record<string, string> = {
+  ssh_fail: `((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from"))`,
+  root_login: `(matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root"))`,
+  sudo_fail: `(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers")))`,
+  account_change: `(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed"))`,
+};
+/** How a Linux auth line ended: a logon, a refused one, sudo, an account change. */
+const LINUX_OUTCOME = `| fieldsAdd outcome = if(matchesPhrase(content, "Accepted"), "logon succeeded",
+    else: if(${LINUX_KIND_FILTERS.ssh_fail}, "logon failed",
+    else: if(contains(content, "sudo"), "sudo",
+    else: if(${LINUX_KIND_FILTERS.account_change}, "account change", else: "other"))))`;
+
+const linuxLines = (finding: SecFinding, window: EvidenceWindow) => {
+  const { ips, accounts } = linuxNeedles(finding);
+  const match = ips.length > 0 ? `\n| filter ${anyContains(ips)}` : `\n| filter ${LINUX_KIND_FILTERS[finding.kind] ?? "true"}${accounts.length > 0 ? ` and ${accountMatch(accounts)}` : ""}`;
+  return `${fetchLogs(window)}\n| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}${match}`;
+};
+
+const windowsIds = (finding: SecFinding) => Object.keys(WINDOWS_KINDS).filter((id) => WINDOWS_KINDS[id] === finding.kind);
+const windowsLines = (finding: SecFinding, window: EvidenceWindow) => {
+  const subject = finding.subject !== "-" ? `\n| filter contains(content, ${q(finding.subject)})` : "";
+  return `${fetchLogs(window)}\n| filter in(winlog.eventid, ${set(windowsIds(finding))})${hostFilter(finding)}${subject}`;
+};
+
+/** An access-log finding is one IP or one /24: the needle is the IP, or the /24's "a.b.c." prefix. */
+const webNeedle = (finding: SecFinding) => (finding.subject.includes("/24") ? finding.subject.split(".").slice(0, 3).join(".") + "." : finding.ips[0] ?? "");
+/** The finding query's three places for a status code, for the denied finding's 401/403 lines. */
+const WEB_STATUS = `| parse content, "LD ']' SPACE? INT:s1"
+| parse content, "LD 'HTTP/' LD '\\" ' INT:s2"
+| parse content, "LD ' - ' IPV4:cip ' ' NSPACE ' ' NSPACE ' ' INT:s3"
+| fieldsAdd status = coalesce(if(s1 >= 100 and s1 < 600, s1), if(s2 >= 100 and s2 < 600, s2), if(s3 >= 100 and s3 < 600, s3))`;
+
+/**
+ * Access logs hold many lines per record: split them, as the finding query did, and keep the IP's.
+ * A denied finding keeps its 401/403 lines; the attack kinds keep every line of the IP, since a 200
+ * among them is what matters.
+ */
+const webLines = (finding: SecFinding, window: EvidenceWindow) => webIpLines(finding, window) + (finding.kind === "auth_denied" ? `\n${WEB_STATUS}\n| filter status == 401 or status == 403` : "");
+const webIpLines = (finding: SecFinding, window: EvidenceWindow) => {
+  const needle = webNeedle(finding);
+  const filter = needle ? `\n| filter contains(content, ${q(needle)})` : "";
+  return `${fetchLogs(window)}\n| filter log.source == ${q(finding.source)}${hostFilter(finding)}${filter}
+| fields timestamp, host.name, log.source, content = splitString(replacePattern(content, "LF SPACE+", " "), "\\n")
+| expand content${needle ? `\n| filter contains(content, ${q(needle)})` : ""}`;
+};
+
+const appsecQuery = (finding: SecFinding, window: EvidenceWindow) => {
+  if (finding.kind === "appsec_vulnerability") {
+    return `${fetchEvents(window)}
+| filter event.type == "VULNERABILITY_FINDING" and component.name == ${q(finding.subject)}
+| filter ${finding.group === "-" ? "isNull(dt.host_group.id)" : `dt.host_group.id == ${q(finding.group)}`}
+| summarize { processes = countDistinct(object.id), hosts = collectDistinct(host.name, maxLength: 10), last = max(timestamp) }, by: { vulnerability.id, vulnerability.title, vulnerability.risk.level, cve = arrayFirst(vulnerability.references.cve) }
+| lookup [
+    fetch security.events, from: ${q(iso(Math.max(ms(window.from, 0), ms(window.to, Date.now()) - HOUR)))}, to: ${q(window.to)}
+    | filter event.type == "VULNERABILITY_STATE_REPORT_EVENT" and affected_entity.vulnerable_component.package_name == ${q(finding.subject)}
+    | summarize { app.id = takeLast(vulnerability.id), app.display_id = takeLast(vulnerability.display_id) }, by: { vulnerability.external_id }
+  ], sourceField: vulnerability.id, lookupField: vulnerability.external_id, fields: { app.id, app.display_id }
+| fieldsAdd rank = if(vulnerability.risk.level == "CRITICAL", 1, else: if(vulnerability.risk.level == "HIGH", 2, else: if(vulnerability.risk.level == "MEDIUM", 3, else: 4)))
+| sort rank asc, processes desc
+| fieldsRemove rank`;
+  }
+  return `${fetchEvents(window)}
+| filter event.type != "VULNERABILITY_STATE_REPORT_EVENT" and event.type != "VULNERABILITY_FINDING"
+| sort timestamp desc
+| limit 200`;
+};
+
+const LINE_FIELDS = "| fields timestamp, host.name, log.source, content";
+
+/**
+ * What fixing a vulnerable library takes: one row per library version and process group in the
+ * finding's host group. The finding counts vulnerabilities, but one upgrade of a version clears all
+ * of its vulnerabilities - once in every application (process group) that bundles it.
+ */
+export function remediationUnits(finding: SecFinding, window: EvidenceWindow): EvidenceQuery | null {
+  if (finding.kind !== "appsec_vulnerability") return null;
+  return {
+    id: "remediation", name: "조치 단위", note: "선택한 기간", from: window.from, to: window.to,
+    query: `${fetchEvents(window)}
+| filter event.type == "VULNERABILITY_FINDING" and component.name == ${q(finding.subject)}
+| filter ${finding.group === "-" ? "isNull(dt.host_group.id)" : `dt.host_group.id == ${q(finding.group)}`}
+| summarize { vulnerabilities = countDistinct(vulnerability.id), fixable = countDistinct(if(vulnerability.remediation.status == "AVAILABLE", vulnerability.id)), processes = countDistinct(object.id), name = takeAny(object.name), namespace = takeAny(k8s.namespace.name) }, by: { version = component.version, dt.entity.process_group }
+| sort version asc, name asc
+| limit 100`,
+  };
+}
+
+/**
+ * The lines the page shows for a finding: the hour before it was last seen (a finding seen once is
+ * in that hour as well), newest first. Application Security has no lines: its summary instead.
+ */
+export function evidenceLines(finding: SecFinding, window: EvidenceWindow): EvidenceQuery {
+  const span = before(finding, window, HOUR, true);
+  const base = { id: "lines", name: "관련 로그", note: "마지막 발생 전 1시간, 최근 100줄", from: span.from, to: span.to };
+  if (finding.kind === "appsec_vulnerability") return { ...base, name: "취약점", note: "선택한 기간, 위험도순", from: window.from, to: window.to, query: appsecQuery(finding, window) };
+  if (finding.category === "appsec") return { ...base, note: "선택한 기간", from: window.from, to: window.to, query: appsecQuery(finding, window) };
+  const lines = finding.source === "Windows Security" ? windowsLines(finding, span) : finding.category === "web" || finding.category === "denied" ? webLines(finding, span) : linuxLines(finding, span);
+  return { ...base, query: `${lines}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 100` };
+}
+
+const query = (id: string, name: string, note: string, window: EvidenceWindow, text: string): EvidenceQuery => ({ id, name, note, query: text, from: window.from, to: window.to });
+
+/** Every log line that names the IP, by host and source - the one query that reads all logs. */
+const everyLog = (needle: string, window: EvidenceWindow, id: string) => query(id, "이 IP가 나온 모든 로그", "모든 로그를 읽습니다. 로그가 많은 환경에서는 기간을 줄이세요.", window, `${fetchLogs(window)}
+| filter contains(content, ${q(needle)})
+| summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, log.source }
+| sort lines desc
+| limit 200`);
+
+const linuxInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
+  const span = ownSpan(finding, window, 7 * DAY);
+  const week = before(finding, window, 7 * DAY, false);
+  const day = before(finding, window, DAY, false);
+  const { ips, accounts } = linuxNeedles(finding);
+  const queries = [query("raw", "원본 로그", "신호가 잡힌 기간", span, `${linuxLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`)];
+  if (ips.length > 0) {
+    queries.push(query("outcome", "로그온 성공 여부 (7일, 모든 Linux 호스트)", "logon succeeded가 있으면 침입 가능성 - 그 호스트부터 확인", week, `${fetchLogs(week)}
+| filter in(log.source, ${LINUX_SOURCES})
+| filter ${anyContains(ips)}
+${LINUX_OUTCOME}
+| summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, outcome }
+| sort outcome desc, lines desc`));
+    queries.push(query("accounts", "시도한 계정", "없는 계정이 많으면 무작위 대입, 실제 계정이면 표적 공격", span, `${fetchLogs(span)}
+| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
+| filter ${anyContains(ips)} and ${LINUX_KIND_FILTERS.ssh_fail}
+| parse content, "LD ('Invalid user ' | ' for invalid user ' | ' for ' | ' user=') NSPACE:account"
+| summarize { attempts = count(), last = max(timestamp) }, by: { account }
+| sort attempts desc
+| limit 200`));
+    queries.push(everyLog(ips[0], day, "every"));
+  } else if (accounts.length > 0) {
+    queries.push(query("account", "이 계정의 활동 (7일, 모든 Linux 호스트)", "로그온·sudo·계정 변경이 어느 호스트에서 있었는지", week, `${fetchLogs(week)}
+| filter in(log.source, ${LINUX_SOURCES})
+| filter ${accountMatch(accounts)}
+${LINUX_OUTCOME}
+| summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, outcome }
+| sort lines desc`));
+  }
+  return queries;
+};
+
+const windowsInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
+  const span = ownSpan(finding, window, 7 * DAY);
+  const week = before(finding, window, 7 * DAY, false);
+  const subject = finding.subject !== "-" ? finding.subject : "";
+  const queries = [query("raw", "원본 로그", "신호가 잡힌 기간", span, `${windowsLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`)];
+  if (subject) {
+    const logon = finding.kind === "win_logon_fail" || finding.kind === "win_lockout";
+    queries.push(query("subject", logon ? "이 계정의 로그온·잠금 (7일)" : "이 대상의 보안 이벤트 (7일)", logon ? "4624(성공)가 실패 뒤에 있으면 암호가 맞았다는 뜻" : "만든·바꾼 계정이 그 뒤 로그온했는지(4624)", week, `${fetchLogs(week)}
+| filter in(winlog.eventid, ${set(logon ? ["4624", "4625", "4740", "4767"] : WINDOWS_INVESTIGATION_IDS)})
+| filter contains(content, ${q(subject)})
+| summarize { events = count(), first = min(timestamp), last = max(timestamp) }, by: { winlog.eventid, host.name }
+| sort last desc`));
+  }
+  const ips = finding.ips.filter(isIp).slice(0, 5);
+  if (finding.kind === "win_logon_fail" && ips.length > 0) {
+    queries.push(query("targets", "같은 IP가 노린 계정", "여러 계정이면 암호 대입(spraying)", span, `${fetchLogs(span)}
+| filter winlog.eventid == "4625"
+| filter ${anyContains(ips)}
+| parse content, "DATA ('로그온을 실패한 계정:' | 'Account For Which Logon Failed:') DATA ('계정 이름:' | 'Account Name:') SPACE* LD:account"
+| summarize { failures = count(), hosts = collectDistinct(host.name, maxLength: 10), last = max(timestamp) }, by: { account = trim(account) }
+| sort failures desc
+| limit 200`));
+  }
+  if (finding.category === "account" || finding.category === "system") {
+    queries.push(query("changes", "같은 호스트의 다른 변경", "같은 시각의 변경이 여러 개면 한 사람·한 작업일 가능성", span, `${fetchLogs(span)}
+| filter in(winlog.eventid, ${set(WINDOWS_CHANGE_IDS)})${hostFilter(finding)}
+| summarize { events = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { winlog.eventid, host.name }
+| sort last desc`));
+  }
+  return queries;
+};
+
+const webInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
+  const span = ownSpan(finding, window, DAY);
+  const day = before(finding, window, DAY, false);
+  const needle = webNeedle(finding);
+  const queries = [
+    query("raw", "원본 로그", "신호가 잡힌 기간(최대 1일)", span, `${webLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
+    query("paths", "요청 경로·응답 코드", "탐색 경로에 2xx가 있으면 파일이 실제로 나갔는지 확인", span, `${webIpLines(finding, span)}
+| parse content, "LD ('\\"GET ' | '\\"POST ' | '\\"HEAD ' | '\\"PUT ' | '\\"DELETE ' | '\\"OPTIONS ' | ' GET ' | ' POST ' | ' HEAD ') NSPACE:path"
+| fieldsAdd path = arrayFirst(splitString(path, "?"))
+${WEB_STATUS}
+| summarize { requests = count(), last = max(timestamp) }, by: { status, path }
+| sort requests desc
+| limit 200`),
+  ];
+  if (finding.subject.includes("/24")) {
+    queries.push(query("ips", "대역 안 IP별 요청", "/24 안의 IP별 요청 수", span, `${webLines(finding, span)}
+| parse content, "IPADDR:ip1"
+| parse content, "'-' SPACE IPADDR:ip2"
+| summarize { requests = count(), last = max(timestamp) }, by: { ip = toString(coalesce(ip1, ip2)) }
+| sort requests desc
+| limit 200`));
+  }
+  if (needle) queries.push(everyLog(needle, day, "every"));
+  return queries;
+};
+
+/** The investigation for a finding: named queries, each with its own window, most direct first. */
+export function investigationQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
+  if (finding.category === "appsec") return [query("raw", finding.kind === "appsec_vulnerability" ? "취약점·영향 호스트" : "공격 이벤트", "선택한 기간", window, appsecQuery(finding, window))];
+  if (finding.source === "Windows Security") return windowsInvestigation(finding, window);
+  if (finding.category === "web" || finding.category === "denied") return webInvestigation(finding, window);
+  return linuxInvestigation(finding, window);
+}
+
+/** FNV-1a: query ids that stay the same for one finding, so a second hand-over does not duplicate them. */
+const hash = (text: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36);
+};
+
+/** Investigations refuses a query (a "node") named longer than 35 characters - and then runs none. */
+export const INVESTIGATION_NAME_MAX = 35;
+const shortName = (name: string) => (name.length <= INVESTIGATION_NAME_MAX ? name : name.slice(0, INVESTIGATION_NAME_MAX - 1) + "…");
+
+/** The `view-multi-query` intent of the Investigations app: every query, named, with its window. */
+export function investigationPayload(finding: SecFinding, queries: EvidenceQuery[], origin: { appId: string; url: string }) {
+  const id = hash(finding.key);
+  return {
+    "dt.origin": { source_app_id: origin.appId, observable_id: finding.key, observable_url: origin.url },
+    "dt.queries": queries.map((item) => ({
+      "dt.query.id": `ops-navigator-${id}-${item.id}`,
+      "dt.query.name": shortName(item.name),
+      "dt.query": item.query,
+      "dt.timeframe": { from: item.from, to: item.to },
+    })),
+  };
+}

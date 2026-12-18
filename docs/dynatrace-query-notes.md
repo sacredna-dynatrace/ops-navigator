@@ -1285,3 +1285,63 @@ The Security page and the Security Briefing workflow read logs for security sign
   Windows events with the window before ("usual") rather than dropping them.
 - **`security.events`** was empty on tenant D (Application Security off); the query still runs and the
   page points to the security apps instead.
+
+### A finding's evidence and the Investigations hand-over (2026-12-18)
+
+- **Investigations takes queries by intent.** Its manifest (v1.350) offers `view-query` (`dt.query`,
+  `dt.timeframe`) and `view-multi-query` (`dt.queries`: id, name, query, timeframe each; `dt.origin`:
+  source_app_id, observable_id, observable_url - all three required). A query name ("node name") over
+  35 characters is refused with a toast and then no query is added at all. The page sends the latter with
+  `getIntentLink(payload, "dynatrace.security.investigator", "view-multi-query")`; the origin URL is
+  `/security?finding=<key>`, which opens that finding. Read the intents with
+  `dtctl get app dynatrace.security.investigator -o json` (`manifest.intents`).
+- **Every evidence query filters on what found the finding**: the log file, the hosts, the IP or the
+  account. Matching a bare account name matched the host name (`test` in `web-test-01`) on every line, so
+  accounts are matched where sshd, sudo and the account tools write them (`for x `, `user=x`, ...).
+- **Cost.** The lines on the page read the hour before the finding was last seen (about 1 GB of access
+  logs on tenant D); the investigation reads at most a day of access logs. Only "every log naming the
+  IP" reads all sources - 196 MB a day on the dev tenant, but far more on tenant D, so it is named so.
+- **sshd writes an unknown user twice**: `Invalid user x from ip`, then `Connection closed by invalid
+  user x ip` (or `Disconnected from invalid user`). `matchesPhrase(content, "Invalid user")` matched
+  both, so every such attempt counted twice; the Linux query now drops the closing lines.
+- **Strato's DataTable drops its active row whenever `data` is a new array** (it calls
+  `onActiveRowChange(null)` with no event). The Security page rebuilt its rows on every render (a
+  triage object and a filtered group list made anew each time), so a click opened the details for one
+  render and closed them on the next - the panel never showed. Keep the table's `data` memoized on
+  stable inputs, and ignore a `null` without an event (a refresh rebuilds the rows as well).
+  Reproduced and checked in jsdom with the page and saved query results.
+
+### Triage history in Grail (2026-12-18)
+
+- **Two stores, on purpose.** The current state stays in app state (instant, no expiry, no Grail write
+  permission needed); each change is also a business event, `event.type == "ops-navigator.security.triage"`
+  (`businessEventsClient.ingest`, cloudevent; scope `storage:events:write`, read with
+  `storage:bizevents:read`). Grail alone would lose a "normal (false positive)" mark when the
+  bucket expires it (default_bizevents keeps 35 days), make the page wait for ingest, and need every
+  user to hold `storage:events:write`.
+- **Cloudevent `data` fields land top-level** (`finding.key`, `triage.status`, ...); `source` becomes
+  `event.provider`, `id` becomes `event.id`. An array field arrives as JSON text, so hosts are joined.
+  An event showed up in `fetch bizevents` about 40 seconds after ingest on the dev tenant.
+- To keep the history longer than 35 days, an admin routes this event type to a bucket with longer
+  retention (OpenPipeline); the page and the query do not change.
+
+### Vulnerabilities hand-over (2026-12-18)
+
+- A vulnerable-library finding does not go to Investigations. Its panel lists one row per
+  `vulnerability.id` (DTV-...), filtered to the finding's host group (`isNull(dt.host_group.id)` for "-"),
+  risk first. Each row opens the Vulnerabilities app's `view_vulnerability_via_vulnerability_id` intent.
+- **The intent's `vulnerability.id` is the app's own id, not the finding's.** In `VULNERABILITY_FINDING`
+  events `vulnerability.id` is the DTV id (DTV-2019-JAVA-0000050); the app keys on the numeric
+  `vulnerability.id` of `VULNERABILITY_STATE_REPORT_EVENT` (7980536050210571488), whose
+  `vulnerability.external_id` is the DTV id and `vulnerability.display_id` the S-number the app shows
+  (S-651). A DTV id in the intent opened the app without the vulnerability (1.0.99). The panel looks the
+  app id up from the state reports of the window's last hour (they arrive every few minutes; 1:1 on my-env).
+- The app's plain URL opens its Prioritization list unfiltered - do not offer it as "this finding".
+- `sort vulnerability.risk.level` is alphabetical (CRITICAL, HIGH, LOW, MEDIUM); sort on a rank instead.
+- The app's other intents: `view_vulnerability_finding_via_id` (needs event.id, event.type
+  VULNERABILITY_FINDING, timestamp) and `view-findings-for-entity` (entityScope) - not used.
+- **A library's count is vulnerabilities, not work.** The panel's "조치 단위" groups the finding events by
+  `component.version` and `dt.entity.process_group` (both on `VULNERABILITY_FINDING`, with
+  `vulnerability.remediation.status`): one upgrade per version clears all its vulnerabilities, once in
+  each process group. On my-env jackson-databind's 55 were one version (2.9.9.3) in three Tomcat groups.
+  The group name is `object.name` without its " (instance)" suffix.

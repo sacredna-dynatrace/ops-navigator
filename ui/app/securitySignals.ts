@@ -172,7 +172,7 @@ export const SEC_CATEGORY_TITLES: Record<SecLanguage, Record<SecCategory, string
   English: { web: "Web attacks", denied: "Repeated denials", logon: "Logon failures, privileged logons", account: "Account and privilege changes", system: "System changes", appsec: "Application Security" },
 };
 
-const WINDOWS_KINDS: Record<string, string> = {
+export const WINDOWS_KINDS: Record<string, string> = {
   "4625": "win_logon_fail", "4740": "win_lockout", "4720": "win_account_created", "4722": "win_account_enabled", "4724": "win_password_reset",
   "4728": "win_admin_group", "4732": "win_admin_group", "4756": "win_admin_group", "1102": "win_log_cleared", "4697": "win_service_installed",
   "7045": "win_service_installed", "4698": "win_task_created",
