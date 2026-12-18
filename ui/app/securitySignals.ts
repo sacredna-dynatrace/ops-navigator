@@ -159,6 +159,11 @@ export const SEC_KINDS: Record<string, Kind> = {
     Korean: { title: "애플리케이션 공격 탐지", why: "Dynatrace Runtime Application Protection이 공격을 탐지했습니다.", action: "Threats & Exploits 앱에서 공격 경로와 차단 여부를 확인하세요." },
     English: { title: "Application attack", why: "Dynatrace Runtime Application Protection detected an attack.", action: "Open it in Threats & Exploits to see the path and whether it was blocked." },
   },
+  appsec_kubernetes: {
+    category: "appsec", severity: "medium",
+    Korean: { title: "Kubernetes 취약점", why: "Runtime Vulnerability Analytics가 이 Kubernetes 버전의 노드에서 취약점을 찾았습니다. 건수는 취약점 수입니다.", action: "Vulnerabilities 앱에서 수정된 버전을 확인하고 클러스터를 업그레이드하세요. 관리형(GKE, EKS, AKS)이면 노드 풀 업그레이드입니다." },
+    English: { title: "Kubernetes vulnerability", why: "Runtime Vulnerability Analytics found vulnerabilities in the nodes of this Kubernetes version. The count is the number of vulnerabilities.", action: "Check the fixed version in Vulnerabilities and upgrade the cluster - on GKE, EKS or AKS, the node pools." },
+  },
   appsec_vulnerability: {
     category: "appsec", severity: "medium",
     Korean: { title: "취약한 라이브러리", why: "Runtime Vulnerability Analytics가 실행 중인 이 라이브러리에서 취약점을 찾았습니다. 건수는 취약점 수입니다.", action: "Vulnerabilities 앱에서 수정된 버전을 확인하고 라이브러리를 올리세요. CRITICAL부터 처리하세요." },
@@ -363,10 +368,11 @@ const RISK_ORDER: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LO
  */
 const appsecDrafts = (records: SecRecord[]): Draft[] => {
   const attacks: Draft[] = [];
-  const libraries = new Map<string, { records: SecRecord[]; group: string; component: string }>();
+  const libraries = new Map<string, { records: SecRecord[]; group: string; component: string; kind: string }>();
   for (const record of records) {
     const group = str(record.group) || "-";
-    if (str(record.type) !== "vulnerability") {
+    const type = str(record.type);
+    if (type !== "vulnerability" && type !== "kubernetes") {
       attacks.push(draft("appsec_attack", {
         subject: str(record.title) || str(record.id) || "-", group, hosts: list(record.hosts), source: "Dynatrace Application Security",
         count: num(record.count), first: str(record.first), last: str(record.last), statuses: list(record.risk),
@@ -375,17 +381,18 @@ const appsecDrafts = (records: SecRecord[]): Draft[] => {
       continue;
     }
     const component = str(record.component) || str(record.title) || "-";
-    const id = component + "|" + group;
-    const entry = libraries.get(id) ?? { records: [], group, component };
+    const kind = type === "kubernetes" ? "appsec_kubernetes" : "appsec_vulnerability";
+    const id = kind + "|" + component + "|" + group;
+    const entry = libraries.get(id) ?? { records: [], group, component, kind };
     entry.records.push(record);
     libraries.set(id, entry);
   }
-  const vulnerabilities = Array.from(libraries.values()).map(({ records: items, group, component }) => {
+  const vulnerabilities = Array.from(libraries.values()).map(({ records: items, group, component, kind }) => {
     const sorted = items.slice().sort((a, b) => (RISK_ORDER[str(a.risk)] ?? 4) - (RISK_ORDER[str(b.risk)] ?? 4) || num(b.count) - num(a.count));
     const worst = str(sorted[0].risk);
     const severity: SecSeverity = worst === "CRITICAL" ? "high" : worst === "HIGH" ? "medium" : "low";
     const risks = Array.from(new Set(sorted.map((item) => str(item.risk))));
-    return draft("appsec_vulnerability", {
+    return draft(kind, {
       severity,
       subject: component,
       group,
@@ -396,7 +403,7 @@ const appsecDrafts = (records: SecRecord[]): Draft[] => {
       first: items.reduce((value, item) => minIso(value, str(item.first)), ""),
       last: items.reduce((value, item) => maxIso(value, str(item.last)), ""),
       sample: sorted.slice(0, 5).map((item) => "[" + str(item.risk) + "] " + str(item.title) + (str(item.cve) ? " (" + str(item.cve) + ")" : "")).join("\n"),
-      key: ["appsec_vulnerability", component, group].join("|"),
+      key: [kind, component, group].join("|"),
     });
   });
   return [...attacks, ...vulnerabilities];

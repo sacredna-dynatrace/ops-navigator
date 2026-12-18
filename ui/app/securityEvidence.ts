@@ -108,7 +108,24 @@ const webIpLines = (finding: SecFinding, window: EvidenceWindow) => {
 | expand content${needle ? `\n| filter contains(content, ${q(needle)})` : ""}`;
 };
 
+/** Kubernetes vulnerabilities are state reports: the window's last hour is the current state. */
+const lastHour = (window: EvidenceWindow): EvidenceWindow => ({ from: iso(Math.max(ms(window.from, 0), ms(window.to, Date.now()) - HOUR)), to: window.to });
+/** A Kubernetes finding's nodes: its version ("Kubernetes v1.36.3" of "Kubernetes v1.36.3 worker"), on its nodes unless the list was cut at 10. */
+const kubernetesNodes = (finding: SecFinding, window: EvidenceWindow) => `${fetchEvents(lastHour(window))}
+| filter event.type == "VULNERABILITY_STATE_REPORT_EVENT" and vulnerability.technology == "KUBERNETES"
+| filter startsWith(affected_entity.vulnerable_component.name, ${q(finding.subject + " ")})${finding.hosts.length > 0 && finding.hosts.length < 10 ? `\n| filter in(affected_entity.name, ${set(finding.hosts)})` : ""}
+| filter vulnerability.resolution.status == "OPEN" and vulnerability.mute.status != "MUTED"`;
+const RANK = `| fieldsAdd rank = if(vulnerability.risk.level == "CRITICAL", 1, else: if(vulnerability.risk.level == "HIGH", 2, else: if(vulnerability.risk.level == "MEDIUM", 3, else: 4)))`;
+
 const appsecQuery = (finding: SecFinding, window: EvidenceWindow) => {
+  if (finding.kind === "appsec_kubernetes") {
+    // The state reports carry the app's own id and S-number: no lookup needed.
+    return `${kubernetesNodes(finding, window)}
+| summarize { nodes = countDistinct(affected_entity.id), hosts = collectDistinct(affected_entity.name, maxLength: 10), cve = takeMax(arrayFirst(vulnerability.references.cve)), last = max(timestamp) }, by: { app.id = vulnerability.id, app.display_id = vulnerability.display_id, vulnerability.id = vulnerability.external_id, vulnerability.title, vulnerability.risk.level }
+${RANK}
+| sort rank asc, nodes desc
+| fieldsRemove rank`;
+  }
   if (finding.kind === "appsec_vulnerability") {
     return `${fetchEvents(window)}
 | filter event.type == "VULNERABILITY_FINDING" and component.name == ${q(finding.subject)}
@@ -137,6 +154,18 @@ const LINE_FIELDS = "| fields timestamp, host.name, log.source, content";
  * of its vulnerabilities - once in every application (process group) that bundles it.
  */
 export function remediationUnits(finding: SecFinding, window: EvidenceWindow): EvidenceQuery | null {
+  if (finding.kind === "appsec_kubernetes") {
+    // Kubernetes: one upgrade per cluster; name and namespace in the shape of the library rows.
+    const span = lastHour(window);
+    return {
+      id: "remediation", name: "조치 단위", note: "기간 끝 1시간의 상태", from: span.from, to: span.to,
+      query: `${kubernetesNodes(finding, window)}
+| summarize { vulnerabilities = countDistinct(vulnerability.id), fixable = countDistinct(if(vulnerability.is_fix_available == true, vulnerability.id)), nodes = countDistinct(affected_entity.id) }, by: { version = ${q(finding.subject)}, name = arrayFirst(related_entities.kubernetes_clusters.names) }
+| fieldsAdd namespace = concat("노드 ", toString(nodes), "대")
+| sort name asc
+| limit 100`,
+    };
+  }
   if (finding.kind !== "appsec_vulnerability") return null;
   return {
     id: "remediation", name: "조치 단위", note: "선택한 기간", from: window.from, to: window.to,
@@ -157,6 +186,7 @@ export function evidenceLines(finding: SecFinding, window: EvidenceWindow): Evid
   const span = before(finding, window, HOUR, true);
   const base = { id: "lines", name: "관련 로그", note: "마지막 발생 전 1시간, 최근 100줄", from: span.from, to: span.to };
   if (finding.kind === "appsec_vulnerability") return { ...base, name: "취약점", note: "선택한 기간, 위험도순", from: window.from, to: window.to, query: appsecQuery(finding, window) };
+  if (finding.kind === "appsec_kubernetes") return { ...base, name: "취약점", note: "기간 끝 1시간의 상태, 위험도순", ...lastHour(window), query: appsecQuery(finding, window) };
   if (finding.category === "appsec") return { ...base, note: "선택한 기간", from: window.from, to: window.to, query: appsecQuery(finding, window) };
   const lines = finding.source === "Windows Security" ? windowsLines(finding, span) : finding.category === "web" || finding.category === "denied" ? webLines(finding, span) : linuxLines(finding, span);
   return { ...base, query: `${lines}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 100` };
@@ -263,6 +293,7 @@ ${WEB_STATUS}
 
 /** The investigation for a finding: named queries, each with its own window, most direct first. */
 export function investigationQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
+  if (finding.kind === "appsec_kubernetes") return [query("raw", "Kubernetes 취약점·노드", "기간 끝 1시간의 상태", lastHour(window), appsecQuery(finding, window))];
   if (finding.category === "appsec") return [query("raw", finding.kind === "appsec_vulnerability" ? "취약점·영향 호스트" : "공격 이벤트", "선택한 기간", window, appsecQuery(finding, window))];
   if (finding.source === "Windows Security") return windowsInvestigation(finding, window);
   if (finding.category === "web" || finding.category === "denied") return webInvestigation(finding, window);

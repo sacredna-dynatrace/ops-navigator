@@ -1345,3 +1345,22 @@ The Security page and the Security Briefing workflow read logs for security sign
   `vulnerability.remediation.status`): one upgrade per version clears all its vulnerabilities, once in
   each process group. On my-env jackson-databind's 55 were one version (2.9.9.3) in three Tomcat groups.
   The group name is `object.name` without its " (instance)" suffix.
+- **One vulnerability, several libraries.** A DTV id can be reported for several components in the same
+  process (three jstl artifacts; tomcat-catalina and tomcat-embed-core). `appsec.dql` grouped by the id
+  and took `takeMax(component.name)`, so the other libraries lost that vulnerability - and a library with
+  only shared ones vanished: 24 findings where my-env had 27 (2026-12-18). The component is now a key.
+- How the numbers relate (my-env, 2026-12-18): the Vulnerabilities app's 158 = 154 Java (one per DTV id
+  and library - the finding events' 153 such pairs) + 4 Kubernetes node vulnerabilities, which have no
+  `VULNERABILITY_FINDING` events and so are not on the Security page. Security Advisor's "Upgrade
+  jackson-databind: 59" counts its vulnerabilities over every version (2.9.9.3: 55, 2.21.4: 10, 6 shared);
+  the page splits by host group, so 55 and 10. The Application Security tile counts findings
+  (library x host group), not vulnerabilities.
+- **Kubernetes node vulnerabilities (1.0.103)** have no `VULNERABILITY_FINDING` events - only
+  `VULNERABILITY_STATE_REPORT_EVENT` per node (`vulnerability.technology == "KUBERNETES"`,
+  `affected_entity.type == "KUBERNETES_NODE"`), every few minutes. `appsec.dql` appends them from the
+  window's last hour (current state, 15 MB on my-env): one finding per Kubernetes version ("Kubernetes
+  v1.36.3" of "Kubernetes v1.36.3 worker") and host group, counted by S-number (`display_id`) - S-493
+  and S-494 share DTV-2025-GO-0000051. The reports carry no host group: a node takes the one of the
+  host with its short name (`dt.entity.host`, `entity.name` before the first dot); unmonitored nodes
+  are "-". Some reports have no `affected_entity.name` (a cluster-level copy) and are skipped.
+  The panel lists them with the app id straight from the reports and groups the fix by cluster.

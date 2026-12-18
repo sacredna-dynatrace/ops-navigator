@@ -1,5 +1,5 @@
 {
- "about": "Runtime Vulnerability Analytics on the dev tenant (2026-12-18): 155 vulnerabilities a week, a dozen in one library - one finding per library and host group, at the level of its worst vulnerability.",
+ "about": "Runtime Vulnerability Analytics on the dev tenant (2026-12-18): 155 vulnerabilities a week, a dozen in one library - one finding per library and host group, at the level of its worst vulnerability. Kubernetes node vulnerabilities (state reports) are one finding per version and host group, like a library; a vulnerability shared by two libraries stays in both.",
  "window": {
   "from": "2026-12-10T15:00:00Z",
   "to": "2026-12-17T15:00:00Z",
@@ -85,6 +85,85 @@
     ],
     "first": "2026-12-12T15:00:00Z",
     "last": "2026-12-12T16:00:00Z"
+   },
+   {
+    "type": "kubernetes",
+    "id": "DTV-2025-GO-0000051",
+    "risk": "MEDIUM",
+    "group": "shop",
+    "component": "Kubernetes v1.36.6-gke.1",
+    "cve": "CVE-2025-1767",
+    "title": "Kubernetes DTV-2025-GO-0000051",
+    "count": "2",
+    "hosts": [
+     "node-1",
+     "node-2"
+    ],
+    "first": "2025-03-14T09:11:18Z",
+    "last": "2026-12-17T14:58:00Z"
+   },
+   {
+    "type": "kubernetes",
+    "id": "DTV-2025-GO-0000421",
+    "risk": "LOW",
+    "group": "shop",
+    "component": "Kubernetes v1.36.6-gke.1",
+    "cve": "CVE-2025-1767",
+    "title": "Kubernetes DTV-2025-GO-0000421",
+    "count": "2",
+    "hosts": [
+     "node-1",
+     "node-2"
+    ],
+    "first": "2025-03-14T09:11:18Z",
+    "last": "2026-12-17T14:58:00Z"
+   },
+   {
+    "type": "kubernetes",
+    "id": "DTV-2025-GO-0000051",
+    "risk": "MEDIUM",
+    "group": null,
+    "component": "Kubernetes v1.36.3",
+    "cve": "CVE-2025-1767",
+    "title": "Kubernetes DTV-2025-GO-0000051",
+    "count": "3",
+    "hosts": [
+     "k8s-w1",
+     "k8s-w2",
+     "k8s-cp1"
+    ],
+    "first": "2025-03-14T09:11:18Z",
+    "last": "2026-12-17T14:58:00Z"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-9",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "org.example:servlet-a",
+    "cve": "",
+    "title": "Shared",
+    "count": "1",
+    "hosts": [
+     "node-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-9",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "org.example:servlet-b",
+    "cve": "",
+    "title": "Shared",
+    "count": "1",
+    "hosts": [
+     "node-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z"
    }
   ]
  },
@@ -106,7 +185,32 @@
    "kind": "appsec_attack",
    "subject": "SQL injection on /search",
    "severity": "high"
+  },
+  {
+   "kind": "appsec_kubernetes",
+   "subject": "Kubernetes v1.36.6-gke.1",
+   "severity": "low",
+   "hosts": 2,
+   "why": "worst MEDIUM; two vulnerabilities fold into one version"
+  },
+  {
+   "kind": "appsec_kubernetes",
+   "subject": "Kubernetes v1.36.3",
+   "severity": "low",
+   "hosts": 3,
+   "why": "another version (and group) is another finding"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:servlet-a",
+   "severity": "medium"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:servlet-b",
+   "severity": "medium",
+   "why": "a shared DTV id must not drop the second library"
   }
  ],
- "count": 4
+ "count": 8
 }

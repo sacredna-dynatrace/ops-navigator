@@ -119,7 +119,7 @@ const checkEvidence = (name, findings, window) => {
     const queries = evidence.investigationQueries(finding, window);
     const payload = evidence.investigationPayload(finding, queries, { appId: "my.app", url: "https://tenant.example/ui/apps/my.app/security?finding=x" });
     const remediation = evidence.remediationUnits(finding, window);
-    if ((remediation !== null) !== (finding.kind === "appsec_vulnerability")) fail(`${name}: ${finding.kind} remediation units only for vulnerable libraries`);
+    if ((remediation !== null) !== (finding.kind === "appsec_vulnerability" || finding.kind === "appsec_kubernetes")) fail(`${name}: ${finding.kind} remediation units only for vulnerable libraries and Kubernetes`);
     for (const item of [lines, ...queries, ...(remediation ? [remediation] : [])]) {
       count++;
       const bad = /undefined|NaN|\[object Object\]|\$\{/.exec(item.query);

@@ -8,9 +8,26 @@ fetch security.events, from: "{FROM}", to: "{TO}"
 | filter event.type != "VULNERABILITY_STATE_REPORT_EVENT"
 | filter event.type == "VULNERABILITY_FINDING" or isNotNull(finding.title)
 | fieldsAdd type = if(event.type == "VULNERABILITY_FINDING", "vulnerability", else: "attack")
+// One vulnerability can sit in several libraries (DTV-2020-JAVA-0000042 in three jstl artifacts,
+// one Tomcat CVE in tomcat-catalina and tomcat-embed-core): the library is part of the row, or all
+// but one of them disappear (24 findings where the tenant had 27).
 | summarize { count = countDistinct(object.id), hosts = collectDistinct(host.name, maxLength: 10), title = takeMax(coalesce(vulnerability.title, finding.title)),
-    component = takeMax(component.name), cve = takeMax(arrayFirst(vulnerability.references.cve)), first = min(timestamp), last = max(timestamp) },
-    by: { type, id = coalesce(vulnerability.id, finding.title), risk = coalesce(vulnerability.risk.level, dt.security.risk.level, finding.severity), group = dt.host_group.id }
+    cve = takeMax(arrayFirst(vulnerability.references.cve)), first = min(timestamp), last = max(timestamp) },
+    by: { type, id = coalesce(vulnerability.id, finding.title), risk = coalesce(vulnerability.risk.level, dt.security.risk.level, finding.severity), group = dt.host_group.id, component = component.name }
+// Kubernetes vulnerabilities have no VULNERABILITY_FINDING events: they come only as state reports per
+// node, every few minutes - the window's last hour is the current state (15 MB on the dev tenant).
+// Nodes get the host group of the host of the same short name; unmonitored nodes have none ("-").
+// Counted by the app's S-number, as the Vulnerabilities app counts: two of them can share a DTV id.
+| append [
+    fetch security.events, from: toTimestamp("{TO}") - 1h, to: "{TO}"
+    | filter event.type == "VULNERABILITY_STATE_REPORT_EVENT" and vulnerability.technology == "KUBERNETES" and isNotNull(affected_entity.name)
+    | filter vulnerability.resolution.status == "OPEN" and vulnerability.mute.status != "MUTED"
+    | fieldsAdd node = affected_entity.name
+    | lookup [fetch dt.entity.host | fieldsAdd node = arrayFirst(splitString(entity.name, ".")) | fields node, hostGroupName], sourceField: node, lookupField: node, fields: { hostGroupName }
+    | summarize { count = countDistinct(affected_entity.id), hosts = collectDistinct(node, maxLength: 10), title = takeMax(vulnerability.title),
+        cve = takeMax(arrayFirst(vulnerability.references.cve)), first = toTimestamp(min(vulnerability.parent.first_seen)), last = max(timestamp) },
+        by: { type = "kubernetes", id = vulnerability.display_id, risk = vulnerability.risk.level, group = hostGroupName, component = concat("Kubernetes ", arrayElement(splitString(affected_entity.vulnerable_component.name, " "), 1)) }
+  ]
 | fieldsAdd rank = if(risk == "CRITICAL", 0, else: if(risk == "HIGH", 1, else: if(risk == "MEDIUM", 2, else: 3)))
 | sort rank asc, count desc
 | limit 1000

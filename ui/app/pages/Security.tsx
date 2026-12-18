@@ -103,7 +103,8 @@ const groupName = (value: unknown) => (typeof value === "string" ? value.replace
  * What fixing takes: per library version, the vulnerabilities one upgrade clears and the
  * applications (process groups) that each need it - the finding's count is not the work.
  */
-const RemediationUnits = ({ evidence }: { evidence: EvidenceQuery }) => {
+const RemediationUnits = ({ evidence, kubernetes }: { evidence: EvidenceQuery; kubernetes: boolean }) => {
+  const unit = kubernetes ? "클러스터" : "애플리케이션";
   const { data, error, isLoading } = useDql({ query: evidence.query, ...EVIDENCE_LIMITS });
   const records = (data?.records ?? []).filter((record) => record !== null);
   const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -126,13 +127,15 @@ const RemediationUnits = ({ evidence }: { evidence: EvidenceQuery }) => {
         <ul className="security-remediation">
           {Array.from(versions.entries()).map(([version, entry]) => (
             <li key={version}>
-              <strong>버전 {version}</strong> · 취약점 {entry.vulnerabilities}개 (수정 버전 있음 {entry.fixable}개) → 업그레이드할 애플리케이션 {entry.groups.length}개
+              <strong>버전 {version}</strong> · 취약점 {entry.vulnerabilities}개 (수정 버전 있음 {entry.fixable}개) → 업그레이드할 {unit} {entry.groups.length}개
               <span className="automation-note">{entry.groups.join(", ")}</span>
             </li>
           ))}
         </ul>
       )}
-      {versions.size > 0 && <p className="automation-note">조치: 버전 {versions.size}개 × 애플리케이션 {groups}개. 각 애플리케이션에서 의존성을 수정 버전 이상으로 올리고 다시 배포하세요. 프레임워크를 통해 들어온 라이브러리면 dependencyManagement(Gradle constraints)로 버전을 고정해야 바뀝니다.</p>}
+      {versions.size > 0 && (kubernetes
+        ? <p className="automation-note">조치: 버전 {versions.size}개 × 클러스터 {groups}개. 각 클러스터의 컨트롤 플레인과 노드를 수정 버전 이상으로 업그레이드하세요. 관리형(GKE, EKS, AKS)은 노드 풀 업그레이드입니다.</p>
+        : <p className="automation-note">조치: 버전 {versions.size}개 × 애플리케이션 {groups}개. 각 애플리케이션에서 의존성을 수정 버전 이상으로 올리고 다시 배포하세요. 프레임워크를 통해 들어온 라이브러리면 dependencyManagement(Gradle constraints)로 버전을 고정해야 바뀝니다.</p>)}
     </div>
   );
 };
@@ -156,7 +159,7 @@ const VulnerabilityRows = ({ evidence }: { evidence: EvidenceQuery }) => {
             return (
               <li key={dtv || index}>
                 <span className="security-evidence-meta">
-                  {text(record["vulnerability.risk.level"])} · {id ? <a href={vulnerabilityLink(id, evidence)} target="_blank" rel="noopener noreferrer">{text(record["app.display_id"]) || dtv}</a> : dtv || "-"}{dtv && id ? ` · ${dtv}` : ""}{text(record.cve) ? ` · ${text(record.cve)}` : ""} · 프로세스 {text(record.processes) || "0"}개 · 호스트 {hosts}대
+                  {text(record["vulnerability.risk.level"])} · {id ? <a href={vulnerabilityLink(id, evidence)} target="_blank" rel="noopener noreferrer">{text(record["app.display_id"]) || dtv}</a> : dtv || "-"}{dtv && id ? ` · ${dtv}` : ""}{text(record.cve) ? ` · ${text(record.cve)}` : ""}{record.nodes !== undefined ? ` · 노드 ${text(record.nodes) || "0"}대` : ` · 프로세스 ${text(record.processes) || "0"}개 · 호스트 ${hosts}대`}
                 </span>
                 <span className="security-evidence-content">{text(record["vulnerability.title"])}</span>
               </li>
@@ -278,7 +281,7 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
         <dt>로그</dt><dd>{finding.source || "-"}</dd>
         <dt>처음·마지막</dt><dd>{kst(finding.first)} ~ {kst(finding.last)}</dd>
       </dl>
-      {remediation !== null ? <><RemediationUnits evidence={remediation} /><VulnerabilityRows evidence={evidence} /></> : <>
+      {remediation !== null ? <><RemediationUnits evidence={remediation} kubernetes={finding.kind === "appsec_kubernetes"} /><VulnerabilityRows evidence={evidence} /></> : <>
         <EvidenceRows evidence={evidence} />
         <InvestigationQueries finding={finding} queries={queries} />
       </>}
