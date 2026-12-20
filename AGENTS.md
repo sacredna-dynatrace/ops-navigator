@@ -149,7 +149,7 @@ npm run update           # Update dt-app and SDK dependencies to latest compatib
 ```text
 app.config.json              # App metadata: name, ID, version, environmentUrl, scopes
 settings/schemas/pages.schema.json  # App settings an admin sets per environment (showStarfield); read by ui/app/hooks/usePageSettings.ts
-settings/schemas/security.schema.json # The Security page's scan limit per query and /var/log/messages switch (settings/security.widget.tsx); read by useSecuritySettings.ts
+settings/schemas/security.schema.json # The Security page's scan limit per query and /var/log/messages switch (settings/general.widget.tsx, one Settings entry with pages); read by useSecuritySettings.ts
 package.json                 # npm scripts and dependencies
 eslint.config.mjs            # ESLint flat config (security + Strato import rules)
 ui/

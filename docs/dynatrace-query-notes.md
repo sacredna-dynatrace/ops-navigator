@@ -1463,7 +1463,7 @@ The Security page and the Security Briefing workflow read logs for security sign
   warning; `metadata.grail.scannedBytes` equals the limit exactly (1,000,000,000 at 1 GB on my-env).
   So "capped" is scannedBytes >= limit. The DQL task of a workflow keeps the metadata in its result.
 - **The administrator decides:** app settings `security` (scan limit per query, default 50 GB;
-  /var/log/messages in the patterns, default off) through `settings/security.widget.tsx`; the
+  /var/log/messages in the patterns, default off) through `settings/general.widget.tsx`; the
   briefing card asks for its own (default 200 GB, input `scanLimitGB`, `patternMessages`). The page
   shows what each query read and a notice for one that hit the limit; the report a "읽은 양" row.
 - **Default window 6 hours, every line.** Tenant D: access logs 16.3 GB, Windows 10.9 (with the 24

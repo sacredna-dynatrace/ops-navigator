@@ -3,7 +3,7 @@ import { queryExecutionClient } from "@dynatrace-sdk/client-query";
 import { useAppState, useSetAppState, useSettingsV2 } from "@dynatrace-sdk/react-hooks";
 import { SECURITY_QUERIES } from "../securityGenerated";
 
-/** The app settings schema in settings/schemas/security.schema.json (settings/security.widget.tsx). */
+/** The app settings schema in settings/schemas/security.schema.json (edited in settings/general.widget.tsx). */
 export const SECURITY_SCHEMA_ID = "security";
 export const DEFAULT_SCAN_LIMIT_GB = 50;
 
