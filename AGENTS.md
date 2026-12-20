@@ -149,6 +149,7 @@ npm run update           # Update dt-app and SDK dependencies to latest compatib
 ```text
 app.config.json              # App metadata: name, ID, version, environmentUrl, scopes
 settings/schemas/pages.schema.json  # App settings an admin sets per environment (showStarfield); read by ui/app/hooks/usePageSettings.ts
+settings/schemas/security.schema.json # The Security page's scan limit per query and /var/log/messages switch (settings/security.widget.tsx); read by useSecuritySettings.ts
 package.json                 # npm scripts and dependencies
 eslint.config.mjs            # ESLint flat config (security + Strato import rules)
 ui/
@@ -193,10 +194,11 @@ ui/app/automationWorkflows.ts       # Automation page: create intent, finding wo
 ui/app/githubIssueWorkflow.ts       # Problem → GitHub Issue template: SRE agent report + error logs filed as an issue, one per problem
 ui/app/securitySignals.ts           # Security findings and the weekly report (no imports): judged once for the page and the workflow
 ui/app/securityEvidence.ts          # A finding's log lines (shown on a click) and its Investigations queries (view-multi-query intent)
+ui/app/securityAnalysis.ts          # "Assist로 분석" on a finding: the panel's evidence, addresses masked, as an Assist prompt (no SDK imports)
 ui/app/securityGenerated.ts         # Its DQL and the core as plain JS - do not edit; npm run gen:security-queries
-security-queries/*.dql              # The security queries with {FROM} {TO} {PREV_FROM} {WEB_SAMPLING}
+security-queries/*.dql              # The security queries with {FROM} {TO} {PREV_FROM} {BASE_FROM} {WEB_SAMPLING} {SCAN_LIMIT} {WEB_SOURCES} {PATTERN_MESSAGES}; new_patterns.dql runs on a click and weekly only; web_sources.dql finds the access log files web_access.dql reads by exact name
 ui/app/securityBriefingWorkflow.ts  # Security Briefing template: last 7 KST days by owner group, weekly cron, notebook/email
-ui/app/hooks/useSecuritySignals.ts  # The Security page's queries; useSecurityTriage.ts keeps triage (app state + a Grail bizevent per change) and prefs (user app state)
+ui/app/hooks/useSecuritySignals.ts  # The Security page's queries; useSecurityTriage.ts keeps triage (app state + a Grail bizevent per change) and prefs (user app state); useSecuritySettings.ts the admin's limits and the access log file list (app state)
 scripts/security-check.mjs          # npm run test:security [-- --live <ctx> --hours 24] - synthetic sets (security-tests/synthetic) and saved results
 ui/app/morningBriefingWorkflow.ts   # Morning Briefing template: yesterday (KST) in five sections, daily schedule, notebook/email
 ui/app/morningBriefingQueries.ts    # Its DQL as generated JSON strings - do not edit; generated from morning-queries/*.dql

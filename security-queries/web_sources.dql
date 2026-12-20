@@ -1,0 +1,10 @@
+// The environment's access log files by name, for web_access.dql's exact source list: the wildcards
+// read nearly every log (113 GB a day on tenant D), so they run here over 7 days at 1 record in 1000 -
+// 2.5 GB and 77 files on tenant D (a day at 1 in 100: 1.6 GB, 64 files). The page keeps the list (app
+// state, refreshed weekly, a file kept 30 days), the briefing finds it for its week. A file with only a
+// few lines a week can be missed by the sample; it joins on a later refresh.
+fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {SOURCE_SAMPLING}, scanLimitGBytes: {SCAN_LIMIT}
+| filter matchesValue(log.source, "*access*log*") or matchesValue(log.source, "*\\W3SVC*") or matchesValue(log.source, "*u_ex*.log")
+| summarize lines = count(), by: {log.source}
+| sort lines desc
+| limit 500

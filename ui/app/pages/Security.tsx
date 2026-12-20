@@ -6,18 +6,23 @@ import { SegmentSelector, TimeframeSelector, TIMEFRAME_SELECTOR_PRESETS } from "
 import { Select, TextInput, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { DataTable, type DataTableColumnDef } from "@dynatrace/strato-components/tables";
 import { Text } from "@dynatrace/strato-components/typography";
-import { ExternalLinkIcon } from "@dynatrace/strato-icons";
+import { AiIcon, ExternalLinkIcon } from "@dynatrace/strato-icons";
 import { getAppId, getEnvironmentUrl } from "@dynatrace-sdk/app-environment";
-import { getIntentLink } from "@dynatrace-sdk/navigation";
+import { queryExecutionClient } from "@dynatrace-sdk/client-query";
+import { getIntentLink, sendIntent } from "@dynatrace-sdk/navigation";
 import { useDql } from "@dynatrace-sdk/react-hooks";
 import { Link, useSearchParams } from "react-router-dom";
+import { ASSIST_INTENT, answerLanguage, browserTimeZone, readAnswerLanguage } from "../assistPrompt";
 import { RefreshControl } from "../components/RefreshControl";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
-import { SECURITY_QUERY_LABELS, securityWindowOf, spanLabel, useSecuritySignals, type ResolvedSecurityWindow } from "../hooks/useSecuritySignals";
+import { useSecuritySettings, useWebSources } from "../hooks/useSecuritySettings";
+import { SECURITY_QUERY_LABELS, forSecurityWindow, scanOf, securityWindowOf, spanLabel, useSecuritySignals, type ResolvedSecurityWindow, type SecurityQueryOptions, type SecurityScan } from "../hooks/useSecuritySignals";
 import { resolveTimeframe } from "../hooks/useTopologyData";
 import { TRIAGE_EVENT_TYPE, TRIAGE_LABELS, TRIAGE_ORDER, useSecurityPrefs, useSecurityTriage, type Triage, type TriageStatus } from "../hooks/useSecurityTriage";
+import { Masker, analysisQueries, findingSection, questionsFor, sectionOf, securityPrompt, type AnalysisSection } from "../securityAnalysis";
 import { evidenceLines, investigationPayload, investigationQueries, remediationUnits, type EvidenceQuery } from "../securityEvidence";
-import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
+import { SECURITY_QUERIES } from "../securityGenerated";
+import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecRecord, type SecSeverity } from "../securitySignals";
 import { paletteVars } from "../theme/colors";
 
 const SEVERITY_LABELS: Record<SecSeverity, string> = { high: "높음", medium: "중간", low: "낮음" };
@@ -27,9 +32,12 @@ const TRIAGE_COLORS: Record<TriageStatus | "new", "neutral" | "primary" | "warni
 type StatusFilter = "open" | "all" | "closed";
 type LevelFilter = "important" | "all";
 
-/** The last 24 hours: a day of attempts, read at 1 in 10 on the access logs. */
+/**
+ * The last 6 hours: every access log line read (no sampling), about 30 GB over all queries on a large
+ * environment against 60 GB for a day at 1 in 10. Windows events are compared with the 24 hours before.
+ */
 const initialTimeframe: Timeframe = {
-  from: { value: "now()-24h", absoluteDate: "", type: "expression" },
+  from: { value: "now()-6h", absoluteDate: "", type: "expression" },
   to: { value: "now()", absoluteDate: "", type: "expression" },
 };
 // Midnight-to-midnight of the previous day, matching the other pages.
@@ -256,6 +264,136 @@ const TriageHistory = ({ finding, pending, historyError }: { finding: SecFinding
 };
 
 /** One finding: why it is there, what to do, the evidence, and who handled it. */
+type AnalyzeState =
+  | { kind: "idle" }
+  | { kind: "collecting"; done: number; total: number }
+  | { kind: "sent"; sections: AnalysisSection[]; prompt: string }
+  | { kind: "error"; message: string };
+
+const runQuery = async (query: string, maxResultRecords: number) => {
+  let result = await queryExecutionClient.queryExecute({ body: { query, requestTimeoutMilliseconds: 30_000, maxResultRecords, maxResultBytes: 5_000_000 } });
+  while (result.state === "RUNNING" && result.requestToken) {
+    result = await queryExecutionClient.queryPoll({ requestToken: result.requestToken, requestTimeoutMilliseconds: 10_000 });
+  }
+  const records = (result.result?.records ?? []).flatMap((record) => (record && typeof record === "object" ? [record as Record<string, unknown>] : []));
+  return { records, metadata: result.result?.metadata };
+};
+
+const runEvidence = async (query: string, maxResultRecords = 100): Promise<Record<string, unknown>[]> => (await runQuery(query, maxResultRecords)).records;
+
+/**
+ * "Assist로 분석": runs the panel's evidence queries (not the one over every log) on the click, masks
+ * addresses, query strings and e-mails - Assist refuses a prompt over one IP - and opens Assist on it
+ * (`securityAnalysis.ts`). What was sent stays listed under the button.
+ */
+const SecurityAnalyze = ({ finding, owner, window }: { finding: SecFinding; owner: string; window: ResolvedSecurityWindow }) => {
+  const [state, setState] = useState<AnalyzeState>({ kind: "idle" });
+  const key = `${finding.key}|${window.from}|${window.to}`;
+  useEffect(() => { setState({ kind: "idle" }); }, [key]);
+  const send = (prompt: string) => sendIntent({ prompt, execute: true }, ASSIST_INTENT);
+  const run = async () => {
+    const queries = analysisQueries(finding, window);
+    let done = 0;
+    setState({ kind: "collecting", done, total: queries.length });
+    try {
+      const results = await Promise.all(queries.map(async (item) => {
+        try {
+          return { item, records: await runEvidence(item.query), error: null };
+        } catch (error) {
+          return { item, records: null, error: error instanceof Error ? error.message : String(error) };
+        } finally {
+          done += 1;
+          setState({ kind: "collecting", done, total: queries.length });
+        }
+      }));
+      const mask = new Masker(finding.ips);
+      const sections = [findingSection(finding, owner, mask), ...results.map(({ item, records, error }) => sectionOf(item, records, error, mask))];
+      const prompt = securityPrompt(sections, mask.legend, answerLanguage(readAnswerLanguage()), browserTimeZone(), questionsFor(finding));
+      setState({ kind: "sent", sections, prompt });
+      send(prompt);
+    } catch (error) {
+      setState({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  return (
+    <div className="security-analyze">
+      <div className="security-links">
+        <Button size="condensed" variant="emphasized" disabled={state.kind === "collecting"} onClick={() => { void run(); }}>
+          <Button.Prefix><AiIcon /></Button.Prefix>
+          {state.kind === "collecting" ? `근거 수집 중… ${state.done}/${state.total}` : state.kind === "sent" ? "다시 분석" : "Assist로 분석"}
+        </Button>
+        {state.kind === "sent" && <Button size="condensed" onClick={() => send(state.prompt)}>Assist 다시 열기</Button>}
+      </div>
+      {state.kind === "idle" && <p className="automation-note">아래 근거 쿼리를 실행해 요약하고, IP·URL 쿼리 문자열·이메일을 가린 뒤 Assist에 판정(공격·스캔·오탐), 성공 여부, 조치를 묻습니다.</p>}
+      {state.kind === "error" && <p className="automation-note">근거를 모으지 못했습니다: {state.message}</p>}
+      {state.kind === "sent" && (
+        <details className="node-analyze-evidence">
+          <summary>Assist에 보낸 근거 ({state.sections.length}개 묶음, {state.prompt.length.toLocaleString()}자)</summary>
+          <pre className="security-analyze-prompt">{state.prompt}</pre>
+        </details>
+      )}
+    </div>
+  );
+};
+
+/** new_patterns.dql reads the window and the span before it: the page runs it for windows up to this long. */
+const PATTERN_MAX_HOURS = 7 * 24;
+
+type PatternScan =
+  | { kind: "idle" }
+  | { kind: "running" }
+  | { kind: "done"; key: string; records: SecRecord[]; scan: SecurityScan | null }
+  | { kind: "error"; message: string };
+
+/**
+ * "처음 보는 패턴 찾기": runs new_patterns.dql on a click - auth log templates and Windows events the
+ * comparison span did not have, or far above their rate - and puts what it finds into the table as
+ * "처음 보는 로그 패턴" (system changes). Not on every load: it reads the window plus 3 days or more
+ * before it - /var/log/messages too only when the administrator switched it on (15 GB a day on tenant D).
+ */
+const PatternScanBar = ({ window, scan, found, onRun, messages, ready }: { window: ResolvedSecurityWindow; scan: PatternScan; found: number; onRun: () => void; messages: boolean; ready: boolean }) => {
+  const tooLong = window.hours > PATTERN_MAX_HOURS;
+  const baseDays = Math.round(window.baseHours / 24);
+  const read = scan.kind === "done" && scan.scan ? ` 읽은 양 ${scan.scan.gb.toFixed(1)} GB${scan.scan.capped ? " - 읽기 상한에 걸려 일부만 비교했습니다" : ""}.` : "";
+  const files = messages ? "/var/log/secure·auth.log·messages" : "/var/log/secure·auth.log";
+  return (
+    <div className="security-patterns">
+      <Button size="condensed" disabled={!ready || scan.kind === "running" || tooLong} onClick={onRun}>
+        {scan.kind === "running" ? "패턴 비교 중…" : scan.kind === "done" ? "처음 보는 패턴 다시 찾기" : "처음 보는 패턴 찾기"}
+      </Button>
+      <span className="automation-note">
+        {tooLong ? "기간이 7일 이하일 때만 찾습니다."
+          : scan.kind === "done" ? `처음 보는 패턴 ${found}건을 표에 넣었습니다(시스템 변경). Linux 패턴과 업데이트와 함께 일어난 변경은 '낮음'이라 '낮음 포함'에서 보입니다.${read}`
+          : scan.kind === "error" ? `찾지 못했습니다: ${scan.message}`
+          : `Linux 인증 로그(${files})의 메시지 형태와 Windows 이벤트를 이 기간 앞 ${baseDays}일과 비교해, 없던 것과 5배 이상 늘어난 것을 찾습니다. 이 기간과 앞 ${baseDays}일을 함께 읽습니다.`}
+      </span>
+    </div>
+  );
+};
+
+/** "직전 24시간 12" - the span a finding's "before" count covers: new_patterns' 3 days, windows_auth's 24 hours. */
+const beforeLabel = (finding: SecFinding, window: ResolvedSecurityWindow) => `직전 ${spanLabel(finding.kind === "new_pattern" ? window.baseHours : window.prevHours)}`;
+
+/** What each query read, and a notice when one stopped at the administrator's limit. */
+const ScanLine = ({ scans, limit, sources }: { scans: SecurityScan[]; limit: number; sources: ReturnType<typeof useWebSources> }) => {
+  const capped = scans.filter((scan) => scan.capped);
+  const total = scans.reduce((sum, scan) => sum + scan.gb, 0);
+  const found = sources.sources?.length ?? 0;
+  return (
+    <>
+      {capped.length > 0 && <div className="query-message" role="alert">{capped.map((scan) => SECURITY_QUERY_LABELS[scan.name]).join(", ")}: 쿼리당 읽기 상한({limit} GB)에 걸려 일부만 읽었습니다. 신호가 빠졌을 수 있습니다. 기간을 줄이거나, 관리자가 설정(Settings → Ops Navigator → Security page)에서 상한을 올릴 수 있습니다.</div>}
+      {sources.sources !== null && found === 0 && <div className="query-message" role="status">웹 접근 로그 파일(access log, IIS W3SVC)을 찾지 못해 웹 신호는 읽지 않았습니다.{sources.error ? ` (${sources.error})` : ""}</div>}
+      <div className="security-scan-line automation-note">
+        <span>이번 조회에서 읽은 양 {total.toFixed(1)} GB{scans.length > 0 ? ` (${scans.map((scan) => `${SECURITY_QUERY_LABELS[scan.name]} ${scan.gb.toFixed(1)}`).join(" · ")})` : ""} · 쿼리당 상한 {limit} GB</span>
+        <span>
+          웹 로그 파일 {found}개{sources.updatedAt ? ` (${kst(sources.updatedAt)} 확인)` : ""}
+          {" "}<Button size="condensed" variant="default" disabled={sources.isRefreshing} onClick={sources.refresh}>{sources.isRefreshing ? "파일 찾는 중…" : "파일 다시 찾기"}</Button>
+        </span>
+      </div>
+    </>
+  );
+};
+
 const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pending, historyError }: { finding: SecFinding; owner: string; triage: Triage | null; window: ResolvedSecurityWindow; onSave: (status: TriageStatus, note: string) => void; isSaving: boolean; pending: PendingTriage[]; historyError: string | null }) => {
   const [note, setNote] = useState(triage?.note ?? "");
   const evidence = useMemo(() => evidenceLines(finding, window), [finding, window]);
@@ -270,7 +408,7 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
           <TriageChip triage={triage} finding={finding} />
           {finding.usual && <Chip size="condensed" color="neutral">평소 패턴</Chip>}
         </div>
-        <p className="security-subject">{finding.subject} · {owner} · {fmt(finding.count)}건{finding.before !== null ? ` (이전 기간 ${fmt(finding.before)})` : ""}</p>
+        <p className="security-subject">{finding.subject} · {owner} · {fmt(finding.count)}건{finding.before !== null ? ` (${beforeLabel(finding, window)} ${fmt(finding.before)})` : ""}</p>
       </header>
       <dl className="security-facts">
         <dt>근거</dt><dd>{finding.why}</dd>
@@ -278,9 +416,11 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
         <dt>호스트</dt><dd>{finding.hosts.length > 0 ? finding.hosts.join(", ") : "-"}</dd>
         {finding.ips.length > 0 && <><dt>출발지 IP</dt><dd>{finding.ips.join(", ")}</dd></>}
         {finding.statuses.length > 0 && <><dt>{finding.category === "appsec" ? "위험도·CVE" : "응답 코드"}</dt><dd>{finding.statuses.join(", ")}</dd></>}
+        {finding.sizes.length > 0 && <><dt>2xx 응답 크기</dt><dd>{finding.sizes.join(", ")} 바이트{finding.defaultPage ? " · 없는 경로에도 같은 크기 → 기본 페이지로 보임" : ""}</dd></>}
         <dt>로그</dt><dd>{finding.source || "-"}</dd>
         <dt>처음·마지막</dt><dd>{kst(finding.first)} ~ {kst(finding.last)}</dd>
       </dl>
+      <SecurityAnalyze finding={finding} owner={owner} window={window} />
       {remediation !== null ? <><RemediationUnits evidence={remediation} kubernetes={finding.kind === "appsec_kubernetes"} /><VulnerabilityRows evidence={evidence} /></> : <>
         <EvidenceRows evidence={evidence} />
         <InvestigationQueries finding={finding} queries={queries} />
@@ -307,7 +447,25 @@ export const Security = () => {
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
   const window = useMemo(() => securityWindowOf(resolveTimeframe(timeframe, refreshedAt)), [timeframe, refreshedAt]);
-  const { findings, index, tagOptions, isLoading, errors, truncated, refetch } = useSecuritySignals(window);
+  const windowKey = `${window.from}|${window.to}`;
+  const [scan, setScan] = useState<PatternScan>({ kind: "idle" });
+  const patterns = scan.kind === "done" && scan.key === windowKey ? scan.records : null;
+  const settings = useSecuritySettings();
+  const webSources = useWebSources(settings.scanLimitGB, !settings.isLoading);
+  const queryOptions = useMemo<SecurityQueryOptions | null>(
+    () => (settings.isLoading || webSources.sources === null ? null : { scanLimitGB: settings.scanLimitGB, patternMessages: settings.patternMessages, webSources: webSources.sources }),
+    [settings.isLoading, settings.scanLimitGB, settings.patternMessages, webSources.sources],
+  );
+  const { findings, posture, index, tagOptions, isLoading, errors, truncated, scans, refetch } = useSecuritySignals(window, patterns, queryOptions);
+  const runPatterns = useCallback(() => {
+    if (!queryOptions) return;
+    setScan({ kind: "running" });
+    void runQuery(forSecurityWindow(SECURITY_QUERIES.new_patterns, window, queryOptions), 1000).then(({ records, metadata }) => {
+      setScan({ kind: "done", key: windowKey, records, scan: scanOf("new_patterns", metadata, queryOptions.scanLimitGB) });
+    }, (error: unknown) => setScan({ kind: "error", message: error instanceof Error ? error.message : String(error) }));
+  }, [window, windowKey, queryOptions]);
+  // Another window: the last scan was for the old one.
+  useEffect(() => { setScan((current) => (current.kind === "done" && current.key !== windowKey ? { kind: "idle" } : current)); }, [windowKey]);
   const triage = useSecurityTriage();
   const { prefs, update } = useSecurityPrefs();
   // A relative timeframe re-resolves on a refresh and reruns the queries; an absolute one has to be refetched.
@@ -390,10 +548,13 @@ export const Security = () => {
 
       <div className="security-page">
         {sampled && <div className="query-message" role="status">웹 접근 로그는 {spanLabel(window.hours)} 동안 1/{window.webSampling}만 읽습니다. 건수는 추정이고, 몇 번뿐인 시도는 빠질 수 있습니다. 6시간 이하로 보면 전부 읽습니다.</div>}
+        <ScanLine scans={scans} limit={settings.scanLimitGB} sources={webSources} />
         {errorEntries.length > 0 && <div className="query-message" role="alert">{errorEntries.map(([name, message]) => `${SECURITY_QUERY_LABELS[name]}: ${message}`).join(" · ")}</div>}
         {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
 
+        {posture && <div className="query-message" role="status">Security Posture Management: 실패한 설정 규칙 {posture.rules}개 ({posture.clusters.join(", ") || "-"}, 기간 끝 2시간). 설정 점검은 이 페이지의 신호가 아닙니다. <NewTab href={appLink("dynatrace.security.posturemanagement")}>Security Posture Management에서 보기</NewTab></div>}
+        <PatternScanBar window={window} scan={scan} ready={queryOptions !== null} found={findings.filter((finding) => finding.kind === "new_pattern").length} onRun={runPatterns} messages={settings.patternMessages} />
         <div className="security-tiles">
           {SEC_CATEGORIES.map((item) => {
             const items = inScope.filter((finding) => finding.category === item);

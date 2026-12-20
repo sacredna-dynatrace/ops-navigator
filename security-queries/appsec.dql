@@ -4,15 +4,19 @@
 // minutes, and counting events gave 409,228 "HIGH findings" for a week on the dev tenant. The
 // historical state reports repeat the findings and are left out. Empty where it is off - the page then
 // points to the apps that switch it on.
-fetch security.events, from: "{FROM}", to: "{TO}"
+fetch security.events, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
 | filter event.type != "VULNERABILITY_STATE_REPORT_EVENT"
 | filter event.type == "VULNERABILITY_FINDING" or isNotNull(finding.title)
-| fieldsAdd type = if(event.type == "VULNERABILITY_FINDING", "vulnerability", else: "attack")
+// A finding with a title from someone other than Dynatrace (an integration, a pipeline rule) is not a
+// Runtime Application Protection attack: it is shown as an external finding under its own product name.
+// The vendor is in event.provider or product.vendor depending on the source.
+| fieldsAdd vendor = coalesce(event.provider, product.vendor), product = coalesce(event.provider_product, product.name)
+| fieldsAdd type = if(event.type == "VULNERABILITY_FINDING", "vulnerability", else: if(vendor == "Dynatrace" or isNull(vendor), "attack", else: "external"))
 // One vulnerability can sit in several libraries (DTV-2020-JAVA-0000042 in three jstl artifacts,
 // one Tomcat CVE in tomcat-catalina and tomcat-embed-core): the library is part of the row, or all
 // but one of them disappear (24 findings where the tenant had 27).
 | summarize { count = countDistinct(object.id), hosts = collectDistinct(host.name, maxLength: 10), title = takeMax(coalesce(vulnerability.title, finding.title)),
-    cve = takeMax(arrayFirst(vulnerability.references.cve)), first = min(timestamp), last = max(timestamp) },
+    cve = takeMax(arrayFirst(vulnerability.references.cve)), first = min(timestamp), last = max(timestamp), product = takeMax(product) },
     by: { type, id = coalesce(vulnerability.id, finding.title), risk = coalesce(vulnerability.risk.level, dt.security.risk.level, finding.severity), group = dt.host_group.id, component = component.name }
 // Kubernetes vulnerabilities have no VULNERABILITY_FINDING events: they come only as state reports per
 // node, every few minutes - the window's last hour is the current state (15 MB on the dev tenant).
@@ -27,6 +31,16 @@ fetch security.events, from: "{FROM}", to: "{TO}"
     | summarize { count = countDistinct(affected_entity.id), hosts = collectDistinct(node, maxLength: 10), title = takeMax(vulnerability.title),
         cve = takeMax(arrayFirst(vulnerability.references.cve)), first = toTimestamp(min(vulnerability.parent.first_seen)), last = max(timestamp) },
         by: { type = "kubernetes", id = vulnerability.display_id, risk = vulnerability.risk.level, group = hostGroupName, component = concat("Kubernetes ", arrayElement(splitString(affected_entity.vulnerable_component.name, " "), 1)) }
+  ]
+// Security Posture Management (KSPM) results are not signals here - its own app has them - but the page
+// says they exist: one summary row of the failed rules in the window's last two hours (checks run hourly;
+// 121 failed rules in one cluster, 230 MB on the dev tenant).
+| append [
+    fetch security.events, from: toTimestamp("{TO}") - 2h, to: "{TO}"
+    | filter event.type == "COMPLIANCE_FINDING" and compliance.result.status.level == "FAILED"
+    | summarize { count = countDistinct(compliance.rule.id), hosts = collectDistinct(k8s.cluster.name, maxLength: 10), last = max(timestamp) }
+    | filter count > 0
+    | fieldsAdd type = "posture"
   ]
 | fieldsAdd rank = if(risk == "CRITICAL", 0, else: if(risk == "HIGH", 1, else: if(risk == "MEDIUM", 2, else: 3)))
 | sort rank asc, count desc

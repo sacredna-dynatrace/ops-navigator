@@ -545,6 +545,24 @@
 .security-evidence-lines { max-height: 320px; overflow: auto; margin: 0; padding: 0; list-style: none; border-radius: 5px; background: #f3f5f7; font-size: 11px; }
 .security-evidence-lines li { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--dashboard-line); }
 .security-evidence-meta { color: #5b6470; font-weight: 600; }
+.security-scan-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.security-patterns {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.security-analyze { display: flex; flex-direction: column; gap: 6px; }
+.security-analyze-prompt { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 5px; background: #f3f5f7; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 .security-remediation { margin: 0; padding: 8px 10px 8px 26px; border-radius: 5px; background: #f3f5f7; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
 .security-remediation li span { display: block; }
 .security-evidence-content { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }

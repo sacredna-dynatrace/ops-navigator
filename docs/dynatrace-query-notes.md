@@ -1364,3 +1364,116 @@ The Security page and the Security Briefing workflow read logs for security sign
   host with its short name (`dt.entity.host`, `entity.name` before the first dot); unmonitored nodes
   are "-". Some reports have no `affected_entity.name` (a cluster-level copy) and are skipped.
   The panel lists them with the app id straight from the reports and groups the fix by cluster.
+
+### Default pages and "Assist로 분석" (1.0.104, 2026-12-18)
+
+- **A 2xx is not a file that went out.** Tenant D's gateway answered every unknown path with 200 and
+  1230 bytes - /.env, /config/env.js, /swagger/v1/swagger.json, /.aws/credentials alike. `web_access.dql`
+  now keeps the body size after the status (nginx, Apache; parsed apart from the status, because Apache
+  writes "-" for an empty body and one pattern would lose the status as well) and the number of distinct
+  2xx paths. A record with two or more 2xx paths and one size marks that size as the log file's default
+  page; a probe or injection whose 2xx answers are all default-page sizes goes one level down with the
+  note "default_page" instead of "answered". On tenant D's hour: injection high -> medium, probes medium -> low.
+- **Assist and security evidence.** The panel's "Assist로 분석" runs its evidence queries (summaries
+  first, six raw lines last, never the every-log query), masks every IPv4/IPv6 address to a stable label
+  (source-A for the finding's own, ip-N for others, with public/private in a legend), drops URL query
+  strings and e-mail addresses, and sends at most about 6,000 characters. Times like
+  "18/Dec/2026:08:42:28" look like IPv6 to a naive pattern; only matches with "::", a hex letter or all
+  eight groups, and two colons at least, are addresses. `test:security` checks every synthetic finding's
+  prompt for a leaked address or query value.
+- **A spread brute force (1.0.105).** The SSH evidence searched the text for the finding's IPs only when it
+  had five or fewer, so a finding from ten addresses (my-env's kjw-test) got neither "로그온 성공 여부" nor
+  "시도한 계정" - in Investigations or in the Assist prompt, which then judged success without evidence.
+  Past five it now reads the finding's hosts' auth logs, parses the source after " from ", and marks a
+  logon that succeeded from one of the failing addresses (`fromFailingSource`, a field comparison).
+- **"Connection reset by invalid user x"** is the third follow-up line of an "Invalid user x from" attempt
+  (all 213 of them on my-env shared their sshd pid with one); it is left out with "Connection closed" and
+  "Disconnected from": kjw-test's day went from 858 SSH failures to 645.
+- **The Assist prompt for vulnerabilities (1.0.106).** Three things went wrong on my-env's jackson-databind:
+  the version 2.9.9.3 has an IPv4 shape and was masked to "ip-1" (Assist called it a masking error) -
+  fields named version or component are no longer masked; the 55-vulnerability list did not fit and was
+  dropped whole - a section now keeps the lines that fit, and values every row shares (hosts, last seen)
+  are said once; and the attack questions made Assist answer "not an attack" - vulnerable libraries and
+  Kubernetes versions get questions on priority, exposure, the upgrade per remediation unit and how to
+  confirm the fix.
+- **Questions per signal (1.0.107).** One question set for twenty kinds gave general answers. The prompt now
+  asks, in order: the kind's own questions (`KIND_QUESTIONS` - every kind in `SEC_KINDS` must have them,
+  `test:security` checks), the ones the panel's facts call for (`factQuestions`: only redirects or refusals,
+  default page, a 2xx of another size, an internal source, several sources or hosts, usual or rising), and
+  a fixed closing (what to do, who, what to check next). It opens with "verdict and how sure".
+- **Redirects are not served (1.0.107).** Tenant D's partners site answered a probe of 98 paths from one IP
+  with 302 and 0 bytes each. A probe or injection with no 2xx at all (3xx, 4xx, 5xx) goes one level down;
+  with a 3xx the note is "redirected", and the action no longer talks about 2xx answers (nor for a default
+  page). The access log does not record where a 302 pointed - the Assist question asks, the evidence cannot say.
+
+### What the app does not know (1.0.108, 2026-12-18)
+
+- **Nothing is dropped silently.** A draft whose kind the core does not know used to be filtered out
+  (`.filter((item) => SEC_KINDS[item.kind])`); it is now an "other security signal" (`other_signal`) with
+  its original kind in the subject, so a new pattern shows up instead of reading as "nothing".
+- **Not every titled security event is an attack.** `appsec.dql` called anything with a `finding.title`
+  a Runtime Application Protection attack and linked Threats & Exploits. The vendor is in
+  `event.provider` or `product.vendor` depending on the source (Security Posture Management uses
+  `product.*`); Dynatrace's own (or unnamed) stay `appsec_attack`, any other vendor's become
+  `external_finding`, shown under its product name. The evidence query for both now reads the finding's
+  own title instead of every event of the window.
+- **Security Posture Management** (`COMPLIANCE_FINDING`, 8.4 million a week on my-env) is not a signal
+  here: the query appends one summary row - failed rules in the window's last two hours (checks run
+  hourly; 121 rules in one cluster, 230 MB) - and the page says so with a link to that app.
+- Tenant D has no `security.events` at all (no Application Security): none of this changes its page.
+- Every kind needs its Assist questions (`test:security`); a slip gets generic questions, not another
+  kind's. `security-tests/synthetic/unknown-kinds.json` holds the three cases.
+
+### Patterns not seen before, attack strings in SSH (1.0.109, 2026-12-20)
+
+- **Measured before built** (1 day against the 3 days before): Linux auth programs as templates gave
+  my-env 39 templates, 1 new; tenant D 14, none new. Windows event ids gave tenant D 2 new, 6 at five
+  times their rate - all but two hosts' worth on Windows Update day. Tenant D's Linux auth lines are
+  audit (`USER_*`) and systemd-logind only: no sshd at all.
+- **A random token is a new template every day.** my-env's one "new" template was a Nessus scan sending
+  `${jndi:ldap://log4shell-ssh-<random>...nessus.org` to sshd - every day at 02:40 from another AWS
+  address. Tokens with digits are taken out (`replacePattern(t, "ALPHA* DIGIT ALNUM*", "<x>")`; DPL does
+  not backtrack, so `ALNUM* DIGIT ALNUM*` matches nothing, and an option list takes no quantifier).
+- **`auth_injection`** (linux_auth.dql): Log4Shell and Shellshock strings in auth lines, whatever the
+  logon did - high, medium when a scanner signs it (nessus, qualys, tenable, rapid7, openvas). Such a
+  line has no " from ": the first address in it is the source.
+- **`new_patterns.dql`** reads the window plus `{BASE_FROM}` - 3 days before it, or the window's length
+  when longer; the briefing's week before. /var/log/messages is read whole: 73 GB for a day on tenant D
+  (1.9 GB on my-env). So the page runs it on a click (windows up to 7 days), the briefing once a week -
+  never on load. Lines another query judges are left out (`knownLines`).
+- **Patch day.** On tenant D 30 hosts added and deleted firewall rules (4946/4948) in the minute they
+  installed updates (19/43/44). The query keeps each host's count ("host=count", two summarizes), so a
+  Windows pattern splits into the hosts that installed updates (low, "(업데이트와 함께)") and the rest
+  (medium). The two hosts left were Microsoft Edge adding its mDNS rules, 4-6 times a week - the
+  "호스트별 건수" evidence shows it at once.
+- Linux patterns are low: "Power key pressed" is new as well. `security-tests/synthetic/new-patterns.json`
+  holds the cases.
+
+### What the Security page reads, and who decides (1.0.110, 2026-12-20)
+
+- **Wildcards on log.source read nearly everything.** The same hour of tenant D's access logs was
+  28.5 GB through `matchesValue(log.source, "*access*log*")` and 3.5 GB through `in(log.source, ...)`
+  with the 67 file names - with 60 more requests, not fewer. `web_sources.dql` finds the names with
+  the wildcards sampled (7 days at 1 in 1000: 2.5 GB, 77 files; a day at 1 in 100: 1.6 GB, 64 files);
+  the page keeps them in app state (`security-web-sources`, looked for again weekly, a file kept 30
+  days), the briefing's time_window task finds them for its week. `in(x, "a", "b")` equals
+  `in(x, {"a", "b"})`, so `{WEB_SOURCES}` fills the braces itself and the workflow can put an
+  expression there.
+- **`scanLimitGBytes` stops, it does not fail.** At the limit Grail returns what it read with a
+  warning; `metadata.grail.scannedBytes` equals the limit exactly (1,000,000,000 at 1 GB on my-env).
+  So "capped" is scannedBytes >= limit. The DQL task of a workflow keeps the metadata in its result.
+- **The administrator decides:** app settings `security` (scan limit per query, default 50 GB;
+  /var/log/messages in the patterns, default off) through `settings/security.widget.tsx`; the
+  briefing card asks for its own (default 200 GB, input `scanLimitGB`, `patternMessages`). The page
+  shows what each query read and a notice for one that hit the limit; the report a "읽은 양" row.
+- **Default window 6 hours, every line.** Tenant D: access logs 16.3 GB, Windows 10.9 (with the 24
+  hours before), Linux 3.8 - about 31 GB against about 60 GB for 24 hours at 1 in 10. Windows events
+  are compared per hour with the 24 hours before (or the window's length when longer): against the
+  6 hours just before, the morning's rise would read as new every day.
+- **The patterns search is still costly where the Windows logs are large:** 39.6 GB for 6 hours plus
+  3 days on tenant D without /var/log/messages - the Security and System logs are read whole to find
+  event ids not seen before. The limit applies to it as well.
+- **Logs app Patterns** (`dt.statistics.clustering.LogPatternExtractor`, callable from apps) clusters
+  at most 50,000 records - the newest 15 minutes of tenant D's Linux logs for a 6-hour query - and
+  compares no timeframes, so it cannot find a pattern not seen before. Same input, same patterns;
+  a line seen once stays literal (the Nessus token).

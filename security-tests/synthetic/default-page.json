@@ -1,0 +1,150 @@
+{
+ "about": "Tenant D (2026-12-18): a gateway answers every unknown path with 200 and 1230 bytes - /.env, /config/env.js, /swagger alike. Those 2xx are its default page, not files: one level lower and no 'check what went out'. A different size on the same file stays answered. A probe answered only with redirects is not served either: one level lower.",
+ "window": {
+  "from": "2026-12-17T23:00:00Z",
+  "to": "2026-12-18T00:00:00Z",
+  "label": "hour",
+  "webSampling": 1
+ },
+ "input": {
+  "web": [
+   {
+    "kind": "probe_path",
+    "ip": "91.92.47.63",
+    "group": "SCREEN",
+    "source": "/var/log/nginx/www-gw.access.log",
+    "count": "15",
+    "hosts": [
+     "sc-web-01"
+    ],
+    "status": [
+     "200",
+     "404"
+    ],
+    "okPaths": "15",
+    "okSizes": [
+     "1230",
+     null
+    ],
+    "sample": "GET /x",
+    "first": "2026-12-17T23:42:00Z",
+    "last": "2026-12-17T23:42:29Z",
+    "sampling": 1
+   },
+   {
+    "kind": "injection",
+    "ip": "91.92.47.62",
+    "group": "SCREEN",
+    "source": "/var/log/nginx/www-gw.access.log",
+    "count": "1",
+    "hosts": [
+     "sc-web-01"
+    ],
+    "status": [
+     "200"
+    ],
+    "okPaths": "1",
+    "okSizes": [
+     "1230"
+    ],
+    "sample": "GET /x",
+    "first": "2026-12-17T23:42:00Z",
+    "last": "2026-12-17T23:42:29Z",
+    "sampling": 1
+   },
+   {
+    "kind": "injection",
+    "ip": "203.0.113.7",
+    "group": "SCREEN",
+    "source": "/var/log/nginx/www-gw.access.log",
+    "count": "1",
+    "hosts": [
+     "sc-web-01"
+    ],
+    "status": [
+     "200"
+    ],
+    "okPaths": "1",
+    "okSizes": [
+     "48211"
+    ],
+    "sample": "GET /x",
+    "first": "2026-12-17T23:42:00Z",
+    "last": "2026-12-17T23:42:29Z",
+    "sampling": 1
+   },
+   {
+    "kind": "probe_path",
+    "ip": "198.51.100.9",
+    "group": "SCREEN",
+    "source": "/var/log/nginx/other.access.log",
+    "count": "1",
+    "hosts": [
+     "sc-web-01"
+    ],
+    "status": [
+     "200"
+    ],
+    "okPaths": "1",
+    "okSizes": [
+     "512"
+    ],
+    "sample": "GET /x",
+    "first": "2026-12-17T23:42:00Z",
+    "last": "2026-12-17T23:42:29Z",
+    "sampling": 1
+   },
+   {
+    "kind": "probe_path",
+    "ip": "198.51.100.20",
+    "group": "BK",
+    "source": "/var/log/nginx/partners.access.log",
+    "count": "130",
+    "hosts": [
+     "book-1",
+     "book-2"
+    ],
+    "status": [
+     "302"
+    ],
+    "okPaths": "0",
+    "okSizes": [
+     null
+    ],
+    "sample": "GET /.env",
+    "first": "2026-12-17T19:18:00Z",
+    "last": "2026-12-17T19:18:50Z",
+    "sampling": 1
+   }
+  ],
+  "windows": [],
+  "linux": [],
+  "appsec": []
+ },
+ "expect": [
+  {
+   "kind": "injection",
+   "subject": "91.92.47.62",
+   "severity": "medium",
+   "why": "one path, but its size is the default page size the same file showed for 15 paths"
+  },
+  {
+   "kind": "injection",
+   "subject": "203.0.113.7",
+   "severity": "high",
+   "why": "another size: a real answer, stays high"
+  },
+  {
+   "kind": "probe_path",
+   "subject": "198.51.100.9",
+   "severity": "medium",
+   "why": "no default size known for that file: stays as it was"
+  },
+  {
+   "kind": "probe_path",
+   "subject": "198.51.100.20",
+   "severity": "low",
+   "why": "only 302 (tenant D's partners site redirects every probe): nothing went out"
+  }
+ ]
+}

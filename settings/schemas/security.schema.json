@@ -1,0 +1,26 @@
+{
+  "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
+  "dynatrace": "1",
+  "schemaId": "security",
+  "version": "1.0.0",
+  "displayName": "Security page",
+  "description": "How much log data the Security page may read per query in this environment. Only users allowed to write app settings can change it.",
+  "multiObject": false,
+  "properties": {
+    "scanLimitGB": {
+      "displayName": "Scan limit per query (GB)",
+      "description": "Each Security page query stops after reading this much and shows what it read so far, with a notice. A day of every check read about 30 GB on a large environment with a 6-hour window.",
+      "type": "integer",
+      "nullable": false,
+      "default": 50,
+      "constraints": [{ "type": "RANGE", "minimum": 1, "maximum": 5000 }]
+    },
+    "patternMessages": {
+      "displayName": "Include /var/log/messages in 'patterns not seen before'",
+      "description": "Some Linux distributions write sshd, sudo and audit lines only to /var/log/messages. It is read whole, so it can add tens of GB per search on a large environment. Off: only /var/log/secure and /var/log/auth.log.",
+      "type": "boolean",
+      "nullable": false,
+      "default": false
+    }
+  }
+}

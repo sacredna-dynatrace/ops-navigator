@@ -1,0 +1,94 @@
+{
+ "about": "What the app does not know (2026-12-18): a finding another product sent to security.events is an external finding under that product's name, not a Runtime Application Protection attack; Dynatrace's own stays an attack; the Security Posture Management summary row is no finding; a kind the core does not know is kept as 'other security signal' with its name, not dropped.",
+ "window": {
+  "from": "2026-12-17T08:00:00Z",
+  "to": "2026-12-18T08:00:00Z",
+  "label": "day",
+  "webSampling": 10
+ },
+ "input": {
+  "web": [
+   {
+    "kind": "graphql_introspection",
+    "ip": "203.0.113.50",
+    "group": "shop",
+    "source": "/var/log/nginx/access.log",
+    "count": "40",
+    "hosts": [
+     "web-1"
+    ],
+    "status": [
+     "200"
+    ],
+    "okPaths": "1",
+    "okSizes": [
+     "900"
+    ],
+    "sample": "POST /graphql",
+    "first": "2026-12-17T09:00:00Z",
+    "last": "2026-12-17T09:05:00Z",
+    "sampling": 10
+   }
+  ],
+  "windows": [],
+  "linux": [],
+  "appsec": [
+   {
+    "type": "external",
+    "id": "Unusual API call",
+    "title": "Unusual API call",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": null,
+    "product": "AWS GuardDuty",
+    "count": "1",
+    "hosts": [
+     "web-1"
+    ],
+    "first": "2026-12-17T10:00:00Z",
+    "last": "2026-12-17T10:00:00Z"
+   },
+   {
+    "type": "attack",
+    "id": "SQL injection",
+    "title": "SQL injection",
+    "risk": "CRITICAL",
+    "group": "shop",
+    "component": null,
+    "product": "Runtime Application Protection",
+    "count": "2",
+    "hosts": [
+     "web-1"
+    ],
+    "first": "2026-12-17T10:00:00Z",
+    "last": "2026-12-17T10:01:00Z"
+   },
+   {
+    "type": "posture",
+    "count": "121",
+    "hosts": [
+     "cluster-a"
+    ],
+    "last": "2026-12-18T07:23:00Z"
+   }
+  ]
+ },
+ "expect": [
+  {
+   "kind": "external_finding",
+   "subject": "Unusual API call",
+   "why": "another product's finding keeps its own kind"
+  },
+  {
+   "kind": "appsec_attack",
+   "subject": "SQL injection",
+   "severity": "high"
+  },
+  {
+   "kind": "other_signal",
+   "subject": "graphql_introspection: 203.0.113.50",
+   "why": "an unknown kind is shown with its name, not dropped"
+  }
+ ],
+ "count": 3
+}

@@ -12,7 +12,7 @@ import { SECURITY_CORE_JS, SECURITY_QUERIES, type SecurityQueryName } from "./se
  *
  * No SDK imports: the page and a plain Node script both build it.
  */
-export const SB_TEMPLATE_VERSION = 1;
+export const SB_TEMPLATE_VERSION = 3;
 export const SB_WORKFLOW_TITLE = "[Ops Navigator] Security Briefing";
 export const SB_WORKFLOW_SEARCH = "Security Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -37,10 +37,15 @@ export type SbInput = {
   groupBy: string;
   /** A KST day (YYYY-MM-DD): the week that ends at its midnight. Empty: the run's day. */
   weekEnding: string;
+  /** Each query stops after reading this many GB (scanLimitGBytes); the report says which did. */
+  scanLimitGB: number;
+  /** Whether "patterns not seen before" reads /var/log/messages too (read whole: 15 GB a day on tenant D). */
+  patternMessages: boolean;
 };
 
 export const SB_WEB_SAMPLINGS = [10, 100] as const;
-export const DEFAULT_SB_INPUT: SbInput = { delivery: "both", language: "Korean", emails: { to: [], cc: [], bcc: [] }, webSampling: 10, groupBy: "", weekEnding: "" };
+export const DEFAULT_SB_INPUT: SbInput = { delivery: "both", language: "Korean", emails: { to: [], cc: [], bcc: [] }, webSampling: 10, groupBy: "", weekEnding: "", scanLimitGB: 200, patternMessages: false };
+export const SB_SCAN_LIMITS = [100, 200, 500] as const;
 export const SB_DAYS = [
   { value: "1", label: "월" }, { value: "2", label: "화" }, { value: "3", label: "수" }, { value: "4", label: "목" }, { value: "5", label: "금" },
 ] as const;
@@ -48,7 +53,7 @@ export const DEFAULT_SB_DAY = "1";
 export const DEFAULT_SB_TIME = "09:00";
 
 /** The queries the workflow runs as tasks. hosts runs inside the report scripts, only when grouping by a tag. */
-const TASK_QUERIES: SecurityQueryName[] = ["web_access", "windows_auth", "linux_auth", "appsec"];
+const TASK_QUERIES: SecurityQueryName[] = ["web_access", "windows_auth", "linux_auth", "appsec", "new_patterns"];
 
 const QUERY_TITLES: Record<SecurityQueryName, Record<SbLanguage, string>> = {
   web_access: { Korean: "웹 접근 로그: 공격 도구, 인젝션, 민감 파일 탐색, 401/403 반복 (IP별)", English: "Web access logs: attack tools, injection, file probes, repeated 401/403 (by IP)" },
@@ -56,13 +61,16 @@ const QUERY_TITLES: Record<SecurityQueryName, Record<SbLanguage, string>> = {
   linux_auth: { Korean: "Linux 인증 로그: SSH 실패, root 로그온, sudo 거부, 계정 변경", English: "Linux auth logs: SSH failures, root logons, sudo refusals, account changes" },
   appsec: { Korean: "Dynatrace Application Security: 공격·취약점", English: "Dynatrace Application Security: attacks and vulnerabilities" },
   hosts: { Korean: "호스트와 태그", English: "Hosts and tags" },
+  new_patterns: { Korean: "처음 보는 로그 패턴: 인증 로그 템플릿·Windows 이벤트 (이전 주와 비교)", English: "Log patterns not seen before: auth log templates and Windows events (against the week before)" },
+  web_sources: { Korean: "웹 로그 파일 목록: 이번 주의 access log 파일 (1/1000 샘플)", English: "Web log files: this week's access log files (1 in 1000 sample)" },
 };
 
 const QUERIES_JS = `const SECURITY_QUERIES = ${JSON.stringify(SECURITY_QUERIES)};
 const QUERY_TITLES = ${JSON.stringify(QUERY_TITLES)};
 const TASK_QUERIES = ${JSON.stringify(TASK_QUERIES)};
 const forWindow = (query, window) => {
-  const values = { FROM: window.from, TO: window.to, PREV_FROM: window.prevFrom, WEB_SAMPLING: window.webSampling };
+  const values = { FROM: window.from, TO: window.to, PREV_FROM: window.prevFrom, BASE_FROM: window.prevFrom, WEB_SAMPLING: window.webSampling,
+    SCAN_LIMIT: window.scanLimitGB ?? 200, SOURCE_SAMPLING: 1000, WEB_SOURCES: window.webSources ?? '""', PATTERN_MESSAGES: window.patternMessagesDql ?? "" };
   return query.replace(/\\{([A-Z_]+)\\}/g, (match, key) => key in values ? String(values[key]) : match);
 };
 `;
@@ -82,15 +90,27 @@ async function collect(execution_id) {
   const window = windowTask.result ?? {};
   const language = window.language === "English" ? "English" : "Korean";
   const records = {};
+  // What each query read (the DQL task's metadata), so the report can say which stopped at the limit.
+  const limit = Number(window.scanLimitGB) || 200;
+  const shortTitle = (name) => QUERY_TITLES[name][language].split(":")[0];
+  const scans = [];
+  if (window.webSourcesScan) scans.push({ name: shortTitle("web_sources"), gb: Number(window.webSourcesScan) / 1e9, capped: Number(window.webSourcesScan) >= limit * 1e9 * 0.999 });
   for (const name of TASK_QUERIES) {
     try {
       const task = await executionsClient.getTaskExecution({ executionId: execution_id, id: name });
       records[name] = Array.isArray(task.result?.records) ? task.result.records : null;
+      const bytes = Number(task.result?.metadata?.grail?.scannedBytes);
+      if (Number.isFinite(bytes)) scans.push({ name: shortTitle(name), gb: bytes / 1e9, capped: bytes >= limit * 1e9 * 0.999 });
     } catch (error) {
       records[name] = null;
     }
   }
-  const { findings, failed } = buildSecurityFindings({ web: records.web_access, windows: records.windows_auth, linux: records.linux_auth, appsec: records.appsec, hours: (Date.parse(window.to) - Date.parse(window.from)) / 3600000 || 1 }, language);
+  // No access log file this week: the access-log query read nothing on purpose, not a failure.
+  if (Number(window.webSourceCount) === 0 && records.web_access === null) records.web_access = [];
+  window.scanLimitGB = limit;
+  window.scans = scans;
+  const span = (Date.parse(window.from) - Date.parse(window.prevFrom)) / 3600000 || 168;
+  const { findings, failed } = buildSecurityFindings({ web: records.web_access, windows: records.windows_auth, linux: records.linux_auth, appsec: records.appsec, patterns: records.new_patterns, hours: (Date.parse(window.to) - Date.parse(window.from)) / 3600000 || 1, baseHours: span, prevHours: span }, language);
   let index = new Map();
   let groupBy = String(window.groupBy || "");
   if (groupBy) {
@@ -123,9 +143,16 @@ const CLIENT_IMPORTS = [
   'import { queryExecutionClient } from "@dynatrace-sdk/client-query";',
 ];
 
-/** The week: the 7 KST days before the run's day (or before `weekEnding`), and the week before that. */
+/**
+ * The week: the 7 KST days before the run's day (or before `weekEnding`), and the week before that.
+ * It also finds the week's access log files (web_sources.dql, 1 record in 1000) for web_access.dql's
+ * exact file list - exact names let Grail read only those files.
+ */
 const windowScript = () => `// ${MARKER}
 import { executionsClient } from "@dynatrace-sdk/client-automation";
+import { queryExecutionClient } from "@dynatrace-sdk/client-query";
+
+const WEB_SOURCES_QUERY = ${JSON.stringify(SECURITY_QUERIES.web_sources)};
 
 const SAMPLINGS = [1, 10, 100, 1000];
 const iso = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
@@ -155,7 +182,30 @@ export default async function ({ execution_id }) {
   const delivery = ["email", "notebook", "both"].includes(String(pick("delivery"))) ? String(pick("delivery")) : "both";
   const language = String(pick("language")) === "English" ? "English" : "Korean";
   const groupBy = String(pick("groupBy") ?? "").trim();
-  return { from: iso(start), to: iso(end), prevFrom: iso(start - 7 * DAY), label: day(start) + " ~ " + day(end - DAY), webSampling, delivery, language, groupBy };
+  const limit = Math.round(Number(pick("scanLimitGB")));
+  const scanLimitGB = Number.isFinite(limit) && limit >= 1 && limit <= 5000 ? limit : 200;
+  const patternMessages = pick("patternMessages") === true || String(pick("patternMessages")) === "true";
+  const query = WEB_SOURCES_QUERY.replace("{FROM}", iso(start)).replace("{TO}", iso(end)).replace("{SOURCE_SAMPLING}", "1000").replace("{SCAN_LIMIT}", String(scanLimitGB));
+  let sources = [];
+  let webSourcesScan = 0;
+  let webSourcesError = "";
+  try {
+    let response = await queryExecutionClient.queryExecute({ body: { query, requestTimeoutMilliseconds: 60000, maxResultRecords: 1000 } });
+    while (response.state === "RUNNING" && response.requestToken) {
+      response = await queryExecutionClient.queryPoll({ requestToken: response.requestToken, requestTimeoutMilliseconds: 10000 });
+    }
+    sources = (response.result?.records ?? []).map((record) => record?.["log.source"]).filter((source) => typeof source === "string" && source !== "");
+    webSourcesScan = Number(response.result?.metadata?.grail?.scannedBytes ?? 0);
+  } catch (error) {
+    webSourcesError = String(error?.message ?? error);
+  }
+  // DQL strings for web_access.dql's in(log.source, {...}); none matches nothing.
+  const webSources = sources.length > 0 ? sources.map((source) => JSON.stringify(source)).join(", ") : '""';
+  return {
+    from: iso(start), to: iso(end), prevFrom: iso(start - 7 * DAY), label: day(start) + " ~ " + day(end - DAY), webSampling, delivery, language, groupBy,
+    scanLimitGB, patternMessages, patternMessagesDql: patternMessages ? ', "/var/log/messages"' : "",
+    webSources, webSourceCount: webSourcesError ? -1 : sources.length, webSourcesScan, webSourcesError,
+  };
 }
 `;
 
@@ -253,7 +303,10 @@ type TaskDefinition = {
 /** A query fixed to the week time_window worked out. */
 const query = (name: SecurityQueryName, x: number): TaskDefinition => {
   const window = (key: string) => `{{ result("${SB_WINDOW_TASK}")["${key}"] }}`;
-  const values: Record<string, string> = { FROM: window("from"), TO: window("to"), PREV_FROM: window("prevFrom"), WEB_SAMPLING: window("webSampling") };
+  const values: Record<string, string> = {
+    FROM: window("from"), TO: window("to"), PREV_FROM: window("prevFrom"), BASE_FROM: window("prevFrom"), WEB_SAMPLING: window("webSampling"),
+    SCAN_LIMIT: window("scanLimitGB"), SOURCE_SAMPLING: "1000", WEB_SOURCES: window("webSources"), PATTERN_MESSAGES: window("patternMessagesDql"),
+  };
   return {
     action: "dynatrace.automations:execute-dql-query",
     description: QUERY_TITLES[name].English,
@@ -275,7 +328,7 @@ const taskDefinitions = (): Record<string, TaskDefinition> => ({
   },
   [SB_WINDOW_TASK]: {
     action: "dynatrace.automations:run-javascript",
-    description: "Works out the week (the 7 KST days before the run's day, or before weekEnding) as absolute UTC times",
+    description: "Works out the week (the 7 KST days before the run's day, or before weekEnding) as absolute UTC times, and finds the week's access log files",
     input: { script: windowScript() },
     position: { x: 0, y: 1 },
     predecessors: [],
@@ -356,12 +409,12 @@ const DAY_NAMES: Record<string, string> = { "0": "일", "1": "월", "2": "화", 
 /** A saved workflow's settings in one line for the Automation page, or null when not this template's shape. */
 export const summarizeSecurityWorkflow = (input: unknown, trigger: unknown): string | null => {
   if (typeof input !== "object" || input === null) return null;
-  const { delivery, language, emails, webSampling, groupBy, weekEnding } = input as Partial<SbInput>;
+  const { delivery, language, emails, webSampling, groupBy, weekEnding, scanLimitGB, patternMessages } = input as Partial<SbInput>;
   if (delivery !== "email" && delivery !== "notebook" && delivery !== "both") return null;
   const cron = (trigger as { schedule?: { trigger?: { cron?: unknown } } } | undefined)?.schedule?.trigger?.cron;
   const parts = typeof cron === "string" ? cron.split(" ") : [];
   const when = parts.length === 5 ? `매주 ${DAY_NAMES[parts[4]] ?? parts[4]}요일 ${parts[1].padStart(2, "0")}:${parts[0].padStart(2, "0")} KST` : "스케줄 없음";
   const recipients = emails?.to?.length ? ` (${emails.to.join(", ")})` : "";
   const how = delivery === "notebook" ? "노트북" : delivery === "both" ? `이메일${recipients} + 노트북` : `이메일${recipients}`;
-  return [when, how, language === "English" ? "English" : "한국어", `웹 로그 1/${webSampling ?? 10}`, groupBy ? `담당: 태그 ${groupBy}` : "담당: 호스트 그룹", weekEnding ? `기준 주 고정 ${weekEnding}` : ""].filter(Boolean).join(" / ");
+  return [when, how, language === "English" ? "English" : "한국어", `웹 로그 1/${webSampling ?? 10}`, `쿼리당 상한 ${scanLimitGB ?? 200} GB`, patternMessages ? "패턴에 messages 포함" : "", groupBy ? `담당: 태그 ${groupBy}` : "담당: 호스트 그룹", weekEnding ? `기준 주 고정 ${weekEnding}` : ""].filter(Boolean).join(" / ");
 };

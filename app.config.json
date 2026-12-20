@@ -3,7 +3,7 @@
   "environmentUrl": "https://diw85600.apps.dynatrace.com/",
   "app": {
     "name": "Ops Navigator",
-    "version": "1.0.103",
+    "version": "1.0.110",
     "description": "See how your system connects, where problems spread, and let AI explain why",
     "id": "my.ops.navigator",
     "scopes": [
@@ -29,7 +29,8 @@
       { "name": "app-settings:objects:write", "comment": "Save the page switches from the Pages settings widget in the Settings app (settings/pages.widget.tsx); the user's own permission still decides who may" }
     ],
     "settings": {
-      "pages": { "name": "Pages", "description": "Which Ops Navigator pages appear for everyone in this environment, e.g. hiding Starfield", "schemaIds": ["pages"] }
+      "pages": { "name": "Pages", "description": "Which Ops Navigator pages appear for everyone in this environment, e.g. hiding Starfield", "schemaIds": ["pages"] },
+      "security": { "name": "Security page", "description": "How much log data each Security page query may read, and whether 'patterns not seen before' reads /var/log/messages", "schemaIds": ["security"] }
     },
     "actions": [
       { "name": "build-analysis-prompt", "title": "Build problem analysis prompt", "description": "Builds the Blast radius page's Analyze problem prompt for a Davis problem, for an AI task in a workflow" }

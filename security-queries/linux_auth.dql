@@ -2,18 +2,24 @@
 // refusals - by kind, host and source IP. log.source is matched exactly: Grail then reads only those
 // files (a wildcard on log.source read 113 GB a day on tenant D, the exact list 15 GB). The window
 // only, no window before: /var/log/messages is the large one.
-fetch logs, from: "{FROM}", to: "{TO}"
+fetch logs, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
 | filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "/var/log/messages"})
 | filter contains(content, "sshd") or contains(content, "sudo") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed")
-// "Connection closed by invalid user x" and "Disconnected from invalid user x" follow the attempt's own
+// "Connection closed by invalid user x", "Connection reset by invalid user x" and "Disconnected from invalid user x" follow the attempt's own
 // "Invalid user x from" line: counting them counted every attempt on an unknown user twice.
-| fieldsAdd kind = if((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from"), "ssh_fail",
+// Log4Shell and Shellshock strings in an SSH banner, user name or request: a scanner or an exploit,
+// whatever the logon did (my-env: a Nessus scan's "${jndi:ldap://...nessus.org" every day at 02:40).
+| fieldsAdd kind = if(contains(content, "${jndi:") or contains(content, "${lower:") or contains(content, "${upper:") or contains(content, "${env:") or contains(content, "${::-") or contains(content, "() { :;"), "auth_injection",
+    else: if((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from") and not matchesPhrase(content, "Connection reset"), "ssh_fail",
     else: if(matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root"), "root_login",
     else: if(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers")), "sudo_fail",
     else: if(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed"), "account_change",
-    else: null))))
+    else: null)))))
 | filter isNotNull(kind)
 | parse content, "LD ' from ' IPADDR:ip"
+// "Disconnecting 13.59.252.124 port 51760: bad service request ${jndi:..." has no " from ": its first address.
+| parse content, "LD IPADDR:anyIp"
+| fieldsAdd ip = if(kind == "auth_injection", coalesce(ip, anyIp), else: ip)
 | parse content, "LD (' for invalid user ' | ' for ' | 'acct=' | 'name=' | 'user=') NSPACE:account"
 | fieldsAdd account = if(replaceString(account, "\"", "") != "?", replaceString(account, "\"", ""))
 | summarize { count = count(), ips = collectDistinct(ip, maxLength: 10), accounts = collectDistinct(account, maxLength: 10),

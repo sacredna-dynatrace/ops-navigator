@@ -58,12 +58,14 @@ const accountMatch = (accounts: string[]) => `(${accounts.flatMap((account) => [
 /** What ties log lines to the finding: its IPs (up to 5), else its accounts. */
 const linuxNeedles = (finding: SecFinding): { ips: string[]; accounts: string[] } => {
   const ips = finding.ips.filter(isIp);
-  const accounts = finding.subject !== "-" && !isIp(finding.subject) ? finding.subject.split(", ").filter(Boolean) : [];
+  // An attack string's subject is its source ("13.59.252.124 (7 IP)"), never an account.
+  const accounts = finding.kind !== "auth_injection" && finding.subject !== "-" && !isIp(finding.subject) ? finding.subject.split(", ").filter(Boolean) : [];
   return { ips: ips.length > 0 && ips.length <= 5 ? ips : [], accounts };
 };
 
 const LINUX_KIND_FILTERS: Record<string, string> = {
-  ssh_fail: `((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from"))`,
+  auth_injection: `(contains(content, "\${jndi:") or contains(content, "\${lower:") or contains(content, "\${upper:") or contains(content, "\${env:") or contains(content, "\${::-") or contains(content, "() { :;"))`,
+  ssh_fail: `((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from") and not matchesPhrase(content, "Connection reset"))`,
   root_login: `(matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root"))`,
   sudo_fail: `(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers")))`,
   account_change: `(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed"))`,
@@ -78,6 +80,22 @@ const linuxLines = (finding: SecFinding, window: EvidenceWindow) => {
   const { ips, accounts } = linuxNeedles(finding);
   const match = ips.length > 0 ? `\n| filter ${anyContains(ips)}` : `\n| filter ${LINUX_KIND_FILTERS[finding.kind] ?? "true"}${accounts.length > 0 ? ` and ${accountMatch(accounts)}` : ""}`;
   return `${fetchLogs(window)}\n| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}${match}`;
+};
+
+/**
+ * A new pattern's lines: a Windows event by its id (the subject starts with it); a Linux template by
+ * its program and its longest fixed piece - the template took addresses, numbers and accounts out.
+ */
+const PLACEHOLDERS = /<ip>|<x>|<u>|<k>/;
+const patternLines = (finding: SecFinding, window: EvidenceWindow) => {
+  if (finding.source.startsWith("Windows")) {
+    return `${fetchLogs(window)}\n| filter log.source == ${q(finding.source)} and winlog.eventid == ${q(finding.subject.split(" ")[0])}${hostFilter(finding)}`;
+  }
+  const at = finding.subject.indexOf(": ");
+  const program = at > 0 ? finding.subject.slice(0, at) : "";
+  const template = at > 0 ? finding.subject.slice(at + 2) : finding.subject;
+  const piece = template.split(PLACEHOLDERS).map((part) => part.trim()).sort((a, b) => b.length - a.length)[0] ?? "";
+  return `${fetchLogs(window)}\n| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}${program ? `\n| filter contains(content, ${q(program)})` : ""}${piece ? `\n| filter contains(content, ${q(piece)})` : ""}`;
 };
 
 const windowsIds = (finding: SecFinding) => Object.keys(WINDOWS_KINDS).filter((id) => WINDOWS_KINDS[id] === finding.kind);
@@ -140,8 +158,10 @@ ${RANK}
 | sort rank asc, processes desc
 | fieldsRemove rank`;
   }
+  // An attack or an external finding: its own title (the finding's subject), not every event of the window.
+  const own = finding.subject !== "-" ? `\n| filter finding.title == ${q(finding.subject)}` : "";
   return `${fetchEvents(window)}
-| filter event.type != "VULNERABILITY_STATE_REPORT_EVENT" and event.type != "VULNERABILITY_FINDING"
+| filter event.type != "VULNERABILITY_STATE_REPORT_EVENT" and event.type != "VULNERABILITY_FINDING" and event.type != "COMPLIANCE_FINDING"${own}
 | sort timestamp desc
 | limit 200`;
 };
@@ -188,6 +208,7 @@ export function evidenceLines(finding: SecFinding, window: EvidenceWindow): Evid
   if (finding.kind === "appsec_vulnerability") return { ...base, name: "취약점", note: "선택한 기간, 위험도순", from: window.from, to: window.to, query: appsecQuery(finding, window) };
   if (finding.kind === "appsec_kubernetes") return { ...base, name: "취약점", note: "기간 끝 1시간의 상태, 위험도순", ...lastHour(window), query: appsecQuery(finding, window) };
   if (finding.category === "appsec") return { ...base, note: "선택한 기간", from: window.from, to: window.to, query: appsecQuery(finding, window) };
+  if (finding.kind === "new_pattern") return { ...base, query: `${patternLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 100` };
   const lines = finding.source === "Windows Security" ? windowsLines(finding, span) : finding.category === "web" || finding.category === "denied" ? webLines(finding, span) : linuxLines(finding, span);
   return { ...base, query: `${lines}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 100` };
 }
@@ -222,6 +243,28 @@ ${LINUX_OUTCOME}
 | sort attempts desc
 | limit 200`));
     queries.push(everyLog(ips[0], day, "every"));
+  } else if (finding.ips.length > 5 && finding.hosts.length > 0) {
+    // Too many sources to search the text for (a spread brute force: ten addresses on one host). Its
+    // hosts instead - their auth log is small - with the sources parsed out, so a logon that succeeded
+    // is marked when it came from one of the failing addresses (a field comparison, not a text search).
+    const sources = set(finding.ips.filter(isIp).slice(0, 100));
+    queries.push(query("hostOutcome", "로그온 성공 여부 (신호의 호스트)", "logon succeeded 줄이 없으면 이 기간 성공한 로그온 없음. 실패 출발지(fromFailingSource=true)에서 온 성공이 있으면 침입 가능성", span, `${fetchLogs(span)}
+| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
+${LINUX_OUTCOME}
+| filter outcome == "logon succeeded" or outcome == "logon failed"
+| parse content, "LD ' from ' IPADDR:src"
+| fieldsAdd fromFailingSource = in(toString(src), ${sources})
+| summarize { lines = count(), sources = countDistinct(src), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, outcome, fromFailingSource }
+| sort outcome desc, lines desc`));
+    queries.push(query("hostAccounts", "시도한 계정 (신호의 호스트)", "없는 계정이 많으면 무작위 대입, 실제 계정이면 표적 공격", span, `${fetchLogs(span)}
+| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
+| filter ${LINUX_KIND_FILTERS.ssh_fail}
+| parse content, "LD ('Invalid user ' | ' for invalid user ' | ' for ' | ' user=') NSPACE:account"
+| parse content, "LD ' from ' IPADDR:src"
+| fieldsAdd account = coalesce(account, "(빈 계정·해석 불가)")
+| summarize { attempts = count(), sources = countDistinct(src), last = max(timestamp) }, by: { account }
+| sort attempts desc
+| limit 200`));
   } else if (accounts.length > 0) {
     queries.push(query("account", "이 계정의 활동 (7일, 모든 Linux 호스트)", "로그온·sudo·계정 변경이 어느 호스트에서 있었는지", week, `${fetchLogs(week)}
 | filter in(log.source, ${LINUX_SOURCES})
@@ -265,6 +308,27 @@ const windowsInvestigation = (finding: SecFinding, window: EvidenceWindow): Evid
   return queries;
 };
 
+/** A new pattern: its lines, where it appeared (each host against the week before), and - for Windows - the hosts' updates. */
+const patternInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
+  const span = ownSpan(finding, window, 7 * DAY);
+  const wide = { from: iso(ms(span.from, Date.now()) - 7 * DAY), to: span.to };
+  const queries = [
+    query("raw", "원본 로그", "신호가 잡힌 기간", span, `${patternLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
+    query("hosts", "호스트별 건수 (이전 7일과 비교)", "before가 0인 호스트에서 새로 생긴 것", wide, `${patternLines(finding, wide)}
+| fieldsAdd now = timestamp >= toTimestamp(${q(span.from)})
+| summarize { now = countIf(now), before = countIf(not now), first = min(timestamp), last = max(timestamp) }, by: { host.name }
+| sort now desc
+| limit 200`),
+  ];
+  if (finding.source.startsWith("Windows")) {
+    queries.push(query("updates", "같은 호스트의 Windows Update", "19 설치, 20 설치 실패, 43 시작, 44 다운로드 - 같은 시각이면 업데이트의 변경", span, `${fetchLogs(span)}
+| filter log.source == "Windows System Log" and in(winlog.eventid, {"19", "20", "43", "44"})${hostFilter(finding)}
+| summarize { events = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, winlog.eventid }
+| sort host.name asc, first asc`));
+  }
+  return queries;
+};
+
 const webInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
   const span = ownSpan(finding, window, DAY);
   const day = before(finding, window, DAY, false);
@@ -275,7 +339,10 @@ const webInvestigation = (finding: SecFinding, window: EvidenceWindow): Evidence
 | parse content, "LD ('\\"GET ' | '\\"POST ' | '\\"HEAD ' | '\\"PUT ' | '\\"DELETE ' | '\\"OPTIONS ' | ' GET ' | ' POST ' | ' HEAD ') NSPACE:path"
 | fieldsAdd path = arrayFirst(splitString(path, "?"))
 ${WEB_STATUS}
-| summarize { requests = count(), last = max(timestamp) }, by: { status, path }
+| parse content, "LD ']' SPACE? INT SPACE INT:b1"
+| parse content, "LD 'HTTP/' LD '\\" ' INT SPACE INT:b2"
+| fieldsAdd size = if(s1 >= 100 and s1 < 600, b1, else: if(s2 >= 100 and s2 < 600, b2))
+| summarize { requests = count(), sizes = collectDistinct(size, maxLength: 3), last = max(timestamp) }, by: { status, path }
 | sort requests desc
 | limit 200`),
   ];
@@ -295,6 +362,7 @@ ${WEB_STATUS}
 export function investigationQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
   if (finding.kind === "appsec_kubernetes") return [query("raw", "Kubernetes 취약점·노드", "기간 끝 1시간의 상태", lastHour(window), appsecQuery(finding, window))];
   if (finding.category === "appsec") return [query("raw", finding.kind === "appsec_vulnerability" ? "취약점·영향 호스트" : "공격 이벤트", "선택한 기간", window, appsecQuery(finding, window))];
+  if (finding.kind === "new_pattern") return patternInvestigation(finding, window);
   if (finding.source === "Windows Security") return windowsInvestigation(finding, window);
   if (finding.category === "web" || finding.category === "denied") return webInvestigation(finding, window);
   return linuxInvestigation(finding, window);

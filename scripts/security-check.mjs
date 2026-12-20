@@ -36,7 +36,7 @@ const argument = (name) => {
   const index = process.argv.indexOf(name);
   return index > 0 ? process.argv[index + 1] : undefined;
 };
-const INPUTS = { web: "web_access", windows: "windows_auth", linux: "linux_auth", appsec: "appsec" };
+const INPUTS = { web: "web_access", windows: "windows_auth", linux: "linux_auth", appsec: "appsec", patterns: "new_patterns" };
 
 // 0. --live: run the queries for the last hours and save the results. One dtctl call at a time:
 // parallel calls race the token refresh and log the user out.
@@ -48,15 +48,21 @@ if (context) {
   const set = argument("--name") ?? environment.replace(/^https?:\/\//, "").split(".")[0];
   const hours = Number(argument("--hours") ?? 24);
   const sampling = Number(argument("--sampling") ?? (hours > 6 ? 10 : 1));
+  const scanLimit = Number(argument("--scan-limit") ?? 50);
+  const patternMessages = process.argv.includes("--messages");
   const to = new Date(Math.floor(Date.now() / 60000) * 60000).toISOString();
   const from = new Date(Date.parse(to) - hours * 3600000).toISOString();
-  console.log(`Running the queries for ${from} ~ ${to} on ${environment} (dtctl --context ${context}), web sampling ${sampling}`);
+  console.log(`Running the queries for ${from} ~ ${to} on ${environment} (dtctl --context ${context}), web sampling ${sampling}, scan limit ${scanLimit} GB${patternMessages ? ", /var/log/messages in the patterns" : ""}`);
   const target = join(fixtures, set);
   mkdirSync(target, { recursive: true });
-  writeFileSync(join(target, "window.json"), JSON.stringify({ from, to, label: `${hours}h`, webSampling: sampling }, null, 1));
-  for (const name of QUERY_NAMES) {
+  writeFileSync(join(target, "window.json"), JSON.stringify({ from, to, label: `${hours}h`, webSampling: sampling, prevHours: Math.max(24, hours) }, null, 1));
+  // web_sources first: web_access reads the files it found, as the page and the briefing do.
+  let webSources = [];
+  for (const name of ["web_sources", ...QUERY_NAMES.filter((item) => item !== "web_sources")]) {
     const file = join(work, `${name}.dql`);
-    writeFileSync(file, forWindow(readQuery(name), from, to, sampling));
+    // The file list looks over the 7 days up to the window's end, like the page and the briefing.
+    const start = name === "web_sources" ? new Date(Date.parse(to) - 7 * 86400000).toISOString() : from;
+    writeFileSync(file, forWindow(readQuery(name), start, to, sampling, { scanLimit, webSources, patternMessages }));
     try {
       const output = execFileSync("dtctl", ["--context", context, "query", "-f", file, "-o", "json", "-A", "--max-result-records", "25000"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
       const parsed = JSON.parse(output.slice(output.indexOf("{")));
@@ -64,6 +70,7 @@ if (context) {
       const records = parsed.result?.records ?? parsed.records ?? [];
       const scanned = /"scannedBytes":\s*"?(\d+)/.exec(output);
       writeFileSync(join(target, `${name}.json`), JSON.stringify(records, null, 1));
+      if (name === "web_sources") webSources = records.map((record) => record["log.source"]).filter((source) => typeof source === "string");
       ok(`${name}: ${records.length} records${scanned ? `, ${(Number(scanned[1]) / 1e9).toFixed(2)} GB scanned` : ""}`);
     } catch (error) {
       console.log(`  --   ${name}: failed (${String(error.stderr ?? error.message).split("\n")[0].slice(0, 160)})`);
@@ -110,6 +117,73 @@ const core = await import(pathToFileURL(coreBundle).href + "?" + Date.now());
 const evidenceBundle = join(work, "evidence.mjs");
 await build({ entryPoints: [join(root, "ui", "app", "securityEvidence.ts")], bundle: true, format: "esm", platform: "node", outfile: evidenceBundle, logLevel: "error" });
 const evidence = await import(pathToFileURL(evidenceBundle).href + "?" + Date.now());
+const analysisBundle = join(work, "analysis.mjs");
+await build({ entryPoints: [join(root, "ui", "app", "securityAnalysis.ts")], bundle: true, format: "esm", platform: "node", outfile: analysisBundle, logLevel: "error" });
+const analysis = await import(pathToFileURL(analysisBundle).href + "?" + Date.now());
+
+// The Assist prompt: Assist refuses a whole prompt over one address or URL query value, so none may
+// reach it - checked on fixed cases and on every finding's prompt, its sample standing in for the rows.
+const LEAK = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|[0-9a-f]*::[0-9a-f]+|\?[a-z_]+=|@[a-z0-9-]+\.[a-z]/i;
+{
+  const mask = new analysis.Masker(["203.0.113.7"]);
+  const cases = [
+    ["203.0.113.7, 10.0.0.5 - - [18/Dec/2026:08:42:28 +0900] \"GET /a?token=abc HTTP/1.1\" 200 1230", "source-A, ip-1 - - [18/Dec/2026:08:42:28 +0900] \"GET /a?… HTTP/1.1\" 200 1230"],
+    ["Netty on 0:0:0:0:0:0:0:0:8080 and 2001:db8::1 and fe80::1%eth0", null],
+    ["user kim@example.com from 203.0.113.0/24", null],
+  ];
+  for (const [input, expected] of cases) {
+    const out = mask.text(input);
+    if (LEAK.test(out)) fail(`Assist prompt mask leaks: "${out}"`);
+    else if (expected !== null && out !== expected) fail(`Assist prompt mask: "${out}", expected "${expected}"`);
+    else ok(`Assist prompt mask: ${out}`);
+  }
+}
+{
+  // A version keeps its dots; an address in another field is masked; a long list is cut, not dropped.
+  const mask = new analysis.Masker([]);
+  const item = { id: "x", name: "x", note: "x", query: "fetch x", from: "2026-12-17T00:00:00Z", to: "2026-12-18T00:00:00Z" };
+  const section = analysis.sectionOf(item, [{ version: "2.9.9.3", "component.name": "lib:1.2.3.4", ip: "203.0.113.9" }], null, mask);
+  if (!section.lines[0].includes("version=2.9.9.3") || !section.lines[0].includes("component.name=lib:1.2.3.4") || section.lines[0].includes("203.0.113.9")) fail(`Assist prompt: versions kept, addresses masked - got "${section.lines[0]}"`);
+  else ok(`Assist prompt: ${section.lines[0]}`);
+  const long = { title: "list", lines: Array.from({ length: 80 }, (_, index) => `row ${index} ${"x".repeat(200)}`) };
+  const prompt = analysis.securityPrompt([{ title: "first", lines: Array.from({ length: 10 }, () => "y".repeat(200)) }, long], [], "Korean", null, ["q"]);
+  if (!/row 0 /.test(prompt) || !/more lines left out/.test(prompt) || prompt.length > 6500) fail("Assist prompt: a long section must be cut, not dropped, and the prompt stay near 6,000 characters");
+  else ok(`Assist prompt: long section cut to fit (${prompt.length} characters)`);
+}
+{
+  // Every kind has its own questions, and the facts add the right ones.
+  for (const kind of Object.keys(core.SEC_KINDS)) {
+    if (!analysis.KIND_QUESTIONS[kind]?.length) fail(`Assist questions: kind ${kind} has none - add them to KIND_QUESTIONS`);
+  }
+  ok(`Assist questions: all ${Object.keys(core.SEC_KINDS).length} kinds have their own`);
+  const base = { kind: "probe_path", category: "web", severity: "low", subject: "x", group: "-", hosts: ["h"], source: "s", count: 10, before: null, usual: false, external: true, ips: ["203.0.113.7"], statuses: [], sizes: [], defaultPage: false, first: "", last: "", sample: "", key: "k", title: "t", why: "w", action: "a" };
+  const cases = [
+    [{ statuses: ["302"] }, /only with redirects/],
+    [{ statuses: ["403", "404"] }, /refused \(4xx\/5xx\) every time/],
+    [{ statuses: ["200"], sizes: ["1230"], defaultPage: true }, /default page/],
+    [{ statuses: ["200"], sizes: ["48211"] }, /not the default page/],
+    [{ statuses: ["404"], external: false }, /private \(internal\)/],
+    [{ statuses: ["404"], hosts: ["a", "b", "c"] }, /reached 3 hosts/],
+    [{ statuses: ["404"], usual: true }, /background noise/],
+  ];
+  for (const [patch, expected] of cases) {
+    const questions = analysis.questionsFor({ ...base, ...patch }).join("\n");
+    if (!expected.test(questions)) fail(`Assist questions for ${JSON.stringify(patch)} miss ${expected}`);
+    else ok(`Assist questions for ${JSON.stringify(patch)}`);
+  }
+  if (/only with redirects|default page/.test(analysis.questionsFor({ ...base, kind: "ssh_fail", statuses: ["302"] }).join("\n"))) fail("Assist questions: web answer questions asked of an SSH finding");
+}
+const checkPrompts = (name, findings, window) => {
+  for (const finding of findings) {
+    const mask = new analysis.Masker(finding.ips);
+    const queries = analysis.analysisQueries(finding, window);
+    if (queries.some((item) => item.id === "every")) fail(`${name}: ${finding.kind} Assist analysis runs the query over every log`);
+    const sections = [analysis.findingSection(finding, "owner", mask), ...queries.map((item) => analysis.sectionOf(item, [{ timestamp: finding.last, content: finding.sample, ip: finding.ips[0] ?? "" }], null, mask))];
+    const prompt = analysis.securityPrompt(sections, mask.legend, "Korean", "Asia/Seoul", analysis.questionsFor(finding));
+    const leak = LEAK.exec(prompt);
+    if (leak) fail(`${name}: ${finding.kind} ${finding.subject} Assist prompt holds "${leak[0]}"`);
+  }
+};
 
 /** Every finding's page lines and investigation: built, filled in, ids unique - the page hands them over unchecked. */
 const checkEvidence = (name, findings, window) => {
@@ -122,7 +196,8 @@ const checkEvidence = (name, findings, window) => {
     if ((remediation !== null) !== (finding.kind === "appsec_vulnerability" || finding.kind === "appsec_kubernetes")) fail(`${name}: ${finding.kind} remediation units only for vulnerable libraries and Kubernetes`);
     for (const item of [lines, ...queries, ...(remediation ? [remediation] : [])]) {
       count++;
-      const bad = /undefined|NaN|\[object Object\]|\$\{/.exec(item.query);
+      // "${jndi:" and its kin are the attack strings auth_injection looks for, not a template left unfilled.
+      const bad = /undefined|NaN|\[object Object\]|\$\{(?!jndi:|lower:|upper:|env:|::-)/.exec(item.query);
       if (bad) fail(`${name}: ${finding.kind} query "${item.id}" holds "${bad[0]}"`);
       if (!/^fetch /.test(item.query)) fail(`${name}: ${finding.kind} query "${item.id}" does not start with fetch`);
       if (!(Date.parse(item.from) < Date.parse(item.to))) fail(`${name}: ${finding.kind} query "${item.id}" has an empty window`);
@@ -141,7 +216,9 @@ const hoursOf = (window) => {
   return Number.isFinite(ms) && ms > 0 ? ms / 3600000 : 1;
 };
 const render = (name, input, window, hosts) => {
-  input = { ...input, hours: hoursOf(window) };
+  // new_patterns.dql's comparison span: 3 days, or the window's length when longer (BASE_FROM).
+  // windows_auth.dql's span before: 24 hours or the window's length (prevHours); sets saved before 1.0.110 compared equal spans.
+  input = { ...input, hours: hoursOf(window), baseHours: Math.max(72, hoursOf(window)), prevHours: window.prevHours ?? hoursOf(window) };
   for (const language of ["Korean", "English"]) {
     const { findings, failed } = core.buildSecurityFindings(input, language);
     const index = core.hostIndex(hosts ?? []);
@@ -156,6 +233,7 @@ const render = (name, input, window, hosts) => {
     if (new Set(findings.map((finding) => finding.key)).size !== findings.length) fail(`${name} (${language}): two findings share a key`);
     if (language === "Korean") {
       const evidenceQueries = checkEvidence(name, findings, window);
+      checkPrompts(name, findings, window);
       if (evidenceQueries === 0 && findings.length > 0) fail(`${name}: no evidence queries`);
       const levels = { high: 0, medium: 0, low: 0 };
       for (const finding of findings) levels[finding.severity]++;
@@ -187,6 +265,8 @@ for (const set of existsSync(fixtures) ? readdirSync(fixtures) : []) {
   const dir = join(fixtures, set);
   const read = (name) => (existsSync(join(dir, `${name}.json`)) ? JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8")) : null);
   const input = Object.fromEntries(Object.entries(INPUTS).map(([key, name]) => [key, read(name)]));
+  // Sets saved before new_patterns.dql have no patterns - not a failed query.
+  if (input.patterns === null) delete input.patterns;
   const window = read("window") ?? { from: "", to: "", label: set, webSampling: 1 };
   render(set, input, window, read("hosts"));
 }

@@ -5,8 +5,12 @@
 // of three places that holds one, and the client the first IP of the line (X-Forwarded-For first)
 // or, for IIS, the forwarded IP or c-ip. DPL does not backtrack: "LD ' '" stops at the first space.
 // Query strings are often masked (<masked-value-log>), so payloads in them may not show.
-fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}
-| filter matchesValue(log.source, "*access*log*") or matchesValue(log.source, "*\\W3SVC*") or matchesValue(log.source, "*u_ex*.log")
+// The source list is the environment's access log files by exact name (web_sources.dql found them): an
+// exact log.source lets Grail read only those files - the same hour on tenant D was 3.5 GB against
+// 28.5 GB for the wildcards it replaced, with the same requests. The names come as in()'s further
+// arguments (in(x, "a", "b") is in(x, {"a", "b"})). scanLimitGBytes is the administrator's cap.
+fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}, scanLimitGBytes: {SCAN_LIMIT}
+| filter in(log.source, {WEB_SOURCES})
 | fields timestamp, log.source, host.name, dt.host_group.id, line = splitString(replacePattern(content, "LF SPACE+", " "), "\n")
 | expand line
 | fieldsAdd l = lower(line)
@@ -21,11 +25,21 @@ fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}
 | fieldsAdd status = coalesce(if(s1 >= 100 and s1 < 600, s1), if(s2 >= 100 and s2 < 600, s2), if(s3 >= 100 and s3 < 600, s3))
 | fieldsAdd kind = coalesce(kind, if(status == 401 or status == 403, "auth_denied"))
 | filter isNotNull(kind)
+// The body size after the status (nginx, Apache) and the path: a site that answers every unknown
+// path with its SPA page or a WAF page answers 200 with one size - on tenant D 1230 bytes for /.env,
+// /config/env.js and /swagger alike. The page tells that from a file that really went out.
+// Parsed apart from the status: Apache writes "-" for an empty body, and one pattern would lose the status too.
+| parse line, "LD ']' SPACE? INT SPACE INT:b1"
+| parse line, "LD 'HTTP/' LD '\" ' INT SPACE INT:b2"
+| fieldsAdd bytes = if(s1 >= 100 and s1 < 600, b1, else: if(s2 >= 100 and s2 < 600, b2))
+| parse line, "LD ('\"GET ' | '\"POST ' | '\"HEAD ' | '\"PUT ' | '\"DELETE ' | '\"OPTIONS ' | ' GET ' | ' POST ' | ' HEAD ') NSPACE:path"
+| fieldsAdd ok = status >= 200 and status < 300
 | parse line, "IPADDR:ip1"
 | parse line, "'-' SPACE IPADDR:ip2"
 | parse line, "LD:beforeXff ',+'"
 | fieldsAdd ip = toString(coalesce(ip1, if(isNotNull(beforeXff), toIp(arrayLast(splitString(beforeXff, " ")))), cip, ip2))
-| summarize { count = count(), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)), first = min(timestamp), last = max(timestamp) },
+| summarize { count = count(), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)),
+    okPaths = countDistinct(if(ok, arrayFirst(splitString(path, "?")))), okSizes = collectDistinct(if(ok, bytes), maxLength: 5), first = min(timestamp), last = max(timestamp) },
     by: { kind, ip, group = dt.host_group.id, source = log.source }
 // Single 401/403s are users mistyping or tokens expiring; 50 an IP in the window is a pattern.
 | filter kind != "auth_denied" or count * {WEB_SAMPLING} >= 50

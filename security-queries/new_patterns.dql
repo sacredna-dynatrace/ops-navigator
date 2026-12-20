@@ -1,0 +1,37 @@
+// Patterns the comparison span did not have: Linux auth lines as templates (addresses, numbers, tokens
+// with digits and account names taken out) and Windows events by id, per host group - new ones, and
+// ones at five times their usual daily rate (decided in securitySignals.ts). Lines the other queries
+// already judge (known) are left out. Windows Update's own events (19/43/44) come back as well: a change
+// on a host that installed updates in the window is most likely the update's (tenant D's patch day:
+// firewall rules added on 30 hosts in the minute of the update).
+// Costly - the window plus {BASE_FROM} before it: the page runs it on a click, the weekly briefing once
+// a week. /var/log/messages only when the administrator switched it on: it is read
+// whole, 15 GB a day on tenant D, where its auth lines showed nothing new. "ALPHA* DIGIT ALNUM*": a Nessus scan's
+// random token changed every day's template until tokens with digits were taken out.
+fetch logs, from: "{BASE_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
+| filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "Windows Security Log", "Windows System Log"{PATTERN_MESSAGES}})
+| fieldsAdd windows = startsWith(log.source, "Windows")
+| filter windows or contains(content, "sshd") or contains(content, "sudo") or contains(content, " su") or contains(content, "login") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "passwd") or contains(content, "audit")
+| parse content, "WORD SPACE INT SPACE INT ':' INT ':' INT SPACE NSPACE SPACE LD:prog ': ' LD:msg"
+| fieldsAdd prog = if(windows, log.source, else: replacePattern(prog, "'[' INT ']'", ""))
+| filter windows or in(prog, {"sshd", "sshd-session", "sudo", "su", "login", "systemd-logind", "useradd", "userdel", "usermod", "groupadd", "groupdel", "passwd", "chpasswd", "chage", "gpasswd", "audit", "polkitd"})
+| fieldsAdd t = if(windows, winlog.eventid, else: if(prog == "audit", arrayFirst(splitString(msg, " ")), else: msg))
+| filter isNotNull(t)
+| filter windows or prog != "audit" or startsWith(t, "USER_") or startsWith(t, "ADD_") or startsWith(t, "DEL_") or in(t, {"CRED_ACQ", "CRED_REFR", "ANOM_LOGIN_FAILURES", "ANOM_ROOT_TRANS", "GRP_MGMT", "ACCT_LOCK", "ACCT_UNLOCK"})
+| fieldsAdd t = if(windows, t, else: replacePattern(replacePattern(replacePattern(replacePattern(replacePattern(t, "IPADDR", "<ip>"), "'user ' NSPACE", "user <u>"), "'for ' NSPACE ' from'", "for <u> from"), "('USER=' | 'user=' | 'acct=' | 'name=') NSPACE", "<k>=<u>"), "ALPHA* DIGIT ALNUM*", "<x>"))
+| fieldsAdd t = substring(t, from: 0, to: 200)
+// What linux_auth.dql and windows_auth.dql already judge.
+| fieldsAdd known = if(windows, in(winlog.eventid, {"4625", "4720", "4722", "4724", "4728", "4732", "4756", "4740", "1102", "4697", "7045", "4698"}),
+    else: matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure")) or (matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed") or contains(content, "${jndi:") or contains(content, "${lower:") or contains(content, "() { :;"))
+| fieldsAdd now = timestamp >= toTimestamp("{FROM}")
+// Per host first: a change is the update's only on the hosts that installed one, so the split needs
+// each host's count ("host=count", at most 100 hosts a pattern).
+| summarize { now = countIf(now), before = countIf(not now), knownLines = countIf(known),
+    sample = takeMax(if(now, substring(content, from: 0, to: 300))), first = min(if(now, timestamp)), last = max(if(now, timestamp)) },
+    by: { prog, t, group = dt.host_group.id, host = host.name }
+| summarize { now = sum(now), before = sum(before), knownLines = sum(knownLines), hosts = collectDistinct(if(now > 0, concat(host, "=", toString(now))), maxLength: 100),
+    sample = takeMax(sample), first = min(first), last = max(last) },
+    by: { prog, t, group }
+| filter now > 0 and ((knownLines == 0 and (before == 0 or now >= 20)) or (prog == "Windows System Log" and in(t, {"19", "43", "44"})))
+| sort now desc
+| limit 1000

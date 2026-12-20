@@ -10,6 +10,7 @@ import {
   DEFAULT_SB_INPUT,
   DEFAULT_SB_TIME,
   SB_DAYS,
+  SB_SCAN_LIMITS,
   SB_TEMPLATE_VERSION,
   SB_WEB_SAMPLINGS,
   SB_WORKFLOW_PERMISSIONS,
@@ -505,6 +506,8 @@ const SecurityBriefingCard = () => {
   const delivery: SbDelivery | null = byEmail && byNotebook ? "both" : byEmail ? "email" : byNotebook ? "notebook" : null;
   const [language, setLanguage] = useState<SbLanguage>(DEFAULT_SB_INPUT.language);
   const [sampling, setSampling] = useState<number>(DEFAULT_SB_INPUT.webSampling);
+  const [scanLimit, setScanLimit] = useState<number>(DEFAULT_SB_INPUT.scanLimitGB);
+  const [patternMessages, setPatternMessages] = useState(DEFAULT_SB_INPUT.patternMessages);
   const [groupBy, setGroupBy] = useState("");
   const [to, setTo] = useState("");
   const [cc, setCc] = useState("");
@@ -523,11 +526,11 @@ const SecurityBriefingCard = () => {
 
   const createLink = useMemo(
     () => createSecurityWorkflowLink(
-      { delivery: delivery ?? "notebook", language, emails: byEmail ? recipients : { to: [], cc: [], bcc: [] }, webSampling: sampling, groupBy: groupBy.trim(), weekEnding: "" },
+      { delivery: delivery ?? "notebook", language, emails: byEmail ? recipients : { to: [], cc: [], bcc: [] }, webSampling: sampling, groupBy: groupBy.trim(), weekEnding: "", scanLimitGB: scanLimit, patternMessages },
       day,
       TIME_PATTERN.test(time.trim()) ? time.trim() : DEFAULT_SB_TIME,
     ),
-    [delivery, language, byEmail, recipients, sampling, groupBy, day, time],
+    [delivery, language, byEmail, recipients, sampling, scanLimit, patternMessages, groupBy, day, time],
   );
 
   const form = (
@@ -589,8 +592,22 @@ const SecurityBriefingCard = () => {
           </ToggleButtonGroup>
         </FormField>
         <p className="automation-note">
-          웹 접근 로그는 양이 많습니다. 한 환경은 하루 접근 로그를 다 읽는 데 113GB였고, 1/10이면 한 주에 약 105GB입니다. 1/100이면 몇 번뿐인 시도가 빠질 수 있습니다.
+          웹 접근 로그는 먼저 그 주의 access log 파일 이름을 1/1000 표본으로 찾고, 그 파일만 읽습니다(와일드카드보다 약 1/8). 한 큰 환경에서 접근 로그는 하루 약 63GB라, 1/10이면 한 주에 약 45GB입니다. 1/100이면 몇 번뿐인 시도가 빠질 수 있습니다.
           Windows 보안 로그와 Linux 인증 로그는 필드로 걸러 전부 읽습니다(같은 환경에서 한 주 각각 약 100GB).
+        </p>
+
+        <FormField>
+          <Label>쿼리당 읽기 상한</Label>
+          <ToggleButtonGroup value={String(scanLimit)} onChange={(value: string) => setScanLimit(Number(value) || DEFAULT_SB_INPUT.scanLimitGB)}>
+            {SB_SCAN_LIMITS.map((value) => <ToggleButtonGroup.Item key={value} value={String(value)}>{value} GB</ToggleButtonGroup.Item>)}
+          </ToggleButtonGroup>
+        </FormField>
+        <p className="automation-note">
+          쿼리마다 이만큼 읽으면 멈추고, 그때까지 읽은 것으로 리포트를 씁니다. 리포트에 읽은 양과 상한에 걸린 쿼리를 적습니다. 상한에 자주 걸리면 workflow Input의 <code>scanLimitGB</code>를 올리세요.
+        </p>
+        <Checkbox name="sb-pattern-messages" value={patternMessages} onChange={setPatternMessages}>처음 보는 패턴에 /var/log/messages 포함</Checkbox>
+        <p className="automation-note">
+          sshd·sudo·audit 줄을 /var/log/messages에만 쓰는 배포판이 있습니다. 이 파일은 통째로 읽어야 해서 큰 환경에서 하루 약 15GB, 이번 주와 이전 주를 합쳐 약 200GB가 늘 수 있습니다. 끄면 /var/log/secure·auth.log만 비교합니다. 다른 Linux 신호는 어느 쪽이든 messages를 읽습니다.
         </p>
 
         <FormField>
@@ -652,7 +669,7 @@ const SecurityBriefingCard = () => {
           <li><b>심각도</b>: 공격 도구(sqlmap, nikto, nuclei 등), 2xx로 응답한 인젝션 시도, 외부 IP의 시간당 300회 이상 401/403, 계정 생성, 관리자 그룹 추가, 감사 로그 삭제, root 직접 로그온, 외부에서 온 로그온 실패는 <b>높음</b>입니다. 시간당 50회 이상 401/403, 민감 파일 탐색, 서비스·예약 작업 생성, 암호 재설정, 계정 변경은 <b>중간</b>입니다.</li>
           <li><b>낮춤</b>: 내부 IP의 401/403(git 클라이언트, 내부 도구), 모두 4xx로 거부된 탐색, zgrab·masscan 같은 인터넷 전체 스캐너, 이전 주에도 비슷하게 있던 Windows 이벤트(평소 패턴)는 한 단계 낮춥니다. 같은 /24 대역에서 함께 온 웹 시도와, 여러 호스트에 같은 계정·서비스로 퍼진 변경은 하나로 묶습니다.</li>
           <li>한 주 동안 처리 상태(확인·조치 중·조치 완료·정상)는 앱의 <b>Security</b> 페이지에 남기세요. 리포트는 신호를 보여 주고, 처리 기록은 페이지에 쌓입니다.</li>
-          <li>전달 방식·언어·수신자·샘플링·담당 그룹 기준은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>webSampling</code>, <code>groupBy</code>)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
+          <li>전달 방식·언어·수신자·샘플링·담당 그룹 기준은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>webSampling</code>, <code>scanLimitGB</code>, <code>patternMessages</code>, <code>groupBy</code>)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
           <li>Authorization settings를 맞춤 선택으로 제한했다면 다음 권한을 허용하세요: <code>{SB_WORKFLOW_PERMISSIONS.join(", ")}</code>.</li>
         </ol>
       </details>

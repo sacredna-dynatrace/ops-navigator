@@ -14,7 +14,9 @@
  * - scanners come as a /24 - four IPs of one subnet probed .env files together - so web findings of
  *   one subnet fold into one;
  * - Windows installs per-user services at every logon and SSM resets ssm-user's password - a change
- *   seen in the window before as well is marked usual and goes down a level, not dropped.
+ *   seen in the span before as well is marked usual and goes down a level, not dropped. The span is 24
+ *   hours or the window's length, compared per hour: a 6-hour window against the 6 hours before it
+ *   would call the morning's rise new every day.
  */
 
 export type SecLanguage = "Korean" | "English";
@@ -46,6 +48,10 @@ export type SecFinding = {
   external: boolean | null;
   ips: string[];
   statuses: string[];
+  /** Web: the body sizes of its 2xx answers (at most five); empty where the log has none. */
+  sizes: string[];
+  /** Web: its 2xx answers were all the size the site gives any unknown path - a default page, not a file. */
+  defaultPage: boolean;
   first: string;
   last: string;
   sample: string;
@@ -60,6 +66,12 @@ export type SecInput = {
   appsec: SecRecord[] | null;
   /** The window's length: repeated denials are judged per hour, so a week and an hour read alike. */
   hours?: number;
+  /** new_patterns.dql's records, when it ran (a click on the page, the weekly briefing). */
+  patterns?: SecRecord[] | null;
+  /** The comparison span before the window that new_patterns.dql read, in hours. */
+  baseHours?: number;
+  /** The span before the window that windows_auth.dql read, in hours; the window's length when absent. */
+  prevHours?: number;
 };
 
 export const SEC_SEVERITY_ORDER: Record<SecSeverity, number> = { high: 0, medium: 1, low: 2 };
@@ -154,10 +166,30 @@ export const SEC_KINDS: Record<string, Kind> = {
     Korean: { title: "Linux 계정·그룹 변경", why: "useradd, usermod, groupadd 같은 계정·그룹 변경이 있었습니다.", action: "배포·구성 관리 도구가 한 작업인지 확인하세요. 여러 호스트에서 같은 시각이면 대개 자동화입니다." },
     English: { title: "Linux account or group change", why: "Accounts or groups changed (useradd, usermod, groupadd).", action: "Check a deployment or configuration tool did it; the same minute on several hosts is usually automation." },
   },
+  auth_injection: {
+    category: "logon", severity: "high",
+    Korean: { title: "SSH·인증 로그의 공격 문자열", why: "SSH 접속 요청이나 사용자 이름에 Log4Shell(${jndi:)·Shellshock(() { :;) 같은 공격 문자열이 들어 있습니다. 로그온 성공 여부와 상관없이 이 서버를 노린 탐색입니다.", action: "출발지가 회사가 승인한 취약점 점검인지 확인하세요. 아니면 보안 그룹에서 SSH(22)를 외부에 열어 둔 이유를 점검하고 출발지를 차단하세요. 같은 서버의 Java 애플리케이션 Log4j 버전도 확인하세요." },
+    English: { title: "Attack string in SSH or auth logs", why: "An SSH request or user name carried an attack string such as Log4Shell (${jndi:) or Shellshock (() { :;) - a probe aimed at this server, whatever the logon did.", action: "Check whether the source is an approved vulnerability scan. If not, review why SSH (22) is open to the internet and block the source; check the Log4j version of the Java applications on the server as well." },
+  },
+  new_pattern: {
+    category: "system", severity: "low",
+    Korean: { title: "처음 보는 로그 패턴", why: "다른 신호 종류에 해당하지 않는 인증·보안 로그 가운데, 비교 기간에 없던 형태이거나 평소보다 크게 늘어난 것입니다.", action: "예시 줄을 읽고 배포·패치·설정 변경 같은 알려진 작업인지 확인하세요. 모르는 변경이면 같은 시각의 로그온과 변경을 확인하고, 반복되면 정식 신호 종류로 추가하도록 요청하세요." },
+    English: { title: "Log pattern not seen before", why: "Auth and security log lines no other signal covers, in a form the comparison span did not have or far above their usual rate.", action: "Read the example and check it was known work (a deployment, a patch, a configuration change). For an unknown change, check the logons and changes around it; if it recurs, ask for a signal kind of its own." },
+  },
   appsec_attack: {
     category: "appsec", severity: "high",
     Korean: { title: "애플리케이션 공격 탐지", why: "Dynatrace Runtime Application Protection이 공격을 탐지했습니다.", action: "Threats & Exploits 앱에서 공격 경로와 차단 여부를 확인하세요." },
     English: { title: "Application attack", why: "Dynatrace Runtime Application Protection detected an attack.", action: "Open it in Threats & Exploits to see the path and whether it was blocked." },
+  },
+  external_finding: {
+    category: "appsec", severity: "medium",
+    Korean: { title: "외부 탐지", why: "Dynatrace 밖의 보안 제품이나 수집 규칙이 security.events에 보낸 탐지입니다. 제품 이름은 로그 항목에 있습니다.", action: "보낸 제품의 화면에서 탐지 내용과 처리 여부를 확인하세요. 반복되면 그 제품의 담당자와 기준을 맞추세요." },
+    English: { title: "External finding", why: "A finding another security product or an ingest rule sent to security.events; the product is under log.", action: "Check the finding and whether it was handled in the product that sent it; if it repeats, agree the rule with its owner." },
+  },
+  other_signal: {
+    category: "system", severity: "medium",
+    Korean: { title: "기타 보안 신호", why: "이 앱이 아직 종류를 모르는 신호입니다. 버리지 않고 원래 이름 그대로 보여 줍니다.", action: "원본 로그를 확인하고, 반복되면 정식 종류로 추가하도록 요청하세요." },
+    English: { title: "Other security signal", why: "A signal of a kind this app does not know yet, shown as it came rather than dropped.", action: "Read the raw lines; if it repeats, ask for it to become a kind of its own." },
   },
   appsec_kubernetes: {
     category: "appsec", severity: "medium",
@@ -210,7 +242,7 @@ type Draft = Omit<SecFinding, "title" | "why" | "action"> & { notes: string[] };
 
 const draft = (kind: string, fields: Partial<Draft>): Draft => ({
   key: "", kind, category: SEC_KINDS[kind]?.category ?? "system", severity: SEC_KINDS[kind]?.severity ?? "medium",
-  subject: "-", group: "-", hosts: [], source: "", count: 0, before: null, usual: false, external: null, ips: [], statuses: [],
+  subject: "-", group: "-", hosts: [], source: "", count: 0, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false,
   first: "", last: "", sample: "", notes: [], ...fields,
 });
 
@@ -230,6 +262,7 @@ const fold = (drafts: Draft[], identity: (item: Draft) => string, subject?: (ite
       hosts: unique(items.flatMap((item) => item.hosts)),
       ips: unique(items.flatMap((item) => item.ips)),
       statuses: unique(items.flatMap((item) => item.statuses)),
+      sizes: unique(items.flatMap((item) => item.sizes)).slice(0, 5),
       count: items.reduce((sum, item) => sum + item.count, 0),
       before: items.some((item) => item.before !== null) ? items.reduce((sum, item) => sum + (item.before ?? 0), 0) : null,
       first: items.reduce((value, item) => minIso(value, item.first), ""),
@@ -245,10 +278,30 @@ const fold = (drafts: Draft[], identity: (item: Draft) => string, subject?: (ite
  */
 const DENIED_HIGH_PER_HOUR = 300;
 const DENIED_MEDIUM_PER_HOUR = 50;
+/** Vulnerability scanners that sign their probes (Nessus calls back to *.nessus.org): an audit, perhaps the company's own. */
+const VULNERABILITY_SCANNERS = /nessus|tenable|qualys|rapid7|openvas/i;
 /** Internet-wide survey scanners: every public server sees them. Attack tools (sqlmap, nikto, nuclei) stay high. */
 const SURVEY_SCANNERS = /zgrab|masscan/i;
 
+/**
+ * The sizes a log file answers unknown paths with: a record whose 2xx answers went to two or more
+ * different probe or injection paths, all of one size. Real files differ in size; a SPA fallback,
+ * a login redirect page or a WAF block page with 200 do not. Per log file - sites differ.
+ */
+const defaultSizes = (records: SecRecord[]) => {
+  const sizes = new Map<string, Set<string>>();
+  for (const record of records) {
+    const okSizes = list(record.okSizes).filter((size) => size !== "");
+    if (num(record.okPaths) >= 2 && okSizes.length === 1) {
+      const source = str(record.source);
+      sizes.set(source, (sizes.get(source) ?? new Set<string>()).add(okSizes[0]));
+    }
+  }
+  return sizes;
+};
+
 const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
+  const catchAll = defaultSizes(records);
   const drafts = records.map((record) => {
     const ip = str(record.ip);
     const sampling = Math.max(1, num(record.sampling));
@@ -260,6 +313,7 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
       source: str(record.source),
       hosts: list(record.hosts),
       statuses: list(record.status),
+      sizes: list(record.okSizes).filter((size) => size !== ""),
       count: num(record.count) * sampling,
       first: str(record.first),
       last: str(record.last),
@@ -277,7 +331,10 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
   });
   return bySubnet.map((item) => {
     const answered = item.statuses.some((status) => /^2\d\d$/.test(status));
-    const refused = item.statuses.length > 0 && item.statuses.every((status) => /^[45]\d\d$/.test(status));
+    // Not served: no 2xx at all. A 3xx is a redirect (a login page, HTTPS) with no content of the path -
+    // tenant D's partners site answered every probe with 302 and 0 bytes.
+    const notServed = item.statuses.length > 0 && item.statuses.every((status) => /^[345]\d\d$/.test(status));
+    const redirected = notServed && item.statuses.some((status) => /^3\d\d$/.test(status));
     let severity = item.severity;
     const notes: string[] = [];
     if (item.kind === "auth_denied") {
@@ -289,16 +346,22 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
       severity = "medium";
       notes.push("survey");
     }
-    if ((item.kind === "probe_path" || item.kind === "injection") && refused) {
+    if ((item.kind === "probe_path" || item.kind === "injection") && notServed) {
       severity = lower(severity);
-      notes.push("refused");
+      notes.push(redirected ? "redirected" : "refused");
     }
-    if ((item.kind === "probe_path" || item.kind === "injection") && answered) notes.push("answered");
-    return { ...item, severity, notes, key: [item.kind, item.group, item.subject.split(" (")[0], item.source].join("|") };
+    const probe = item.kind === "probe_path" || item.kind === "injection";
+    const known = catchAll.get(item.source);
+    const defaultPage = probe && answered && item.sizes.length > 0 && known !== undefined && item.sizes.every((size) => known.has(size));
+    if (defaultPage) {
+      severity = lower(severity);
+      notes.push("default_page");
+    } else if (probe && answered) notes.push("answered");
+    return { ...item, severity, notes, defaultPage, key: [item.kind, item.group, item.subject.split(" (")[0], item.source].join("|") };
   });
 };
 
-const windowsDrafts = (records: SecRecord[]): Draft[] => {
+const windowsDrafts = (records: SecRecord[], hours: number, prevHours: number): Draft[] => {
   const drafts = records.flatMap((record) => {
     const kind = WINDOWS_KINDS[str(record.event)];
     if (!kind) return [];
@@ -322,7 +385,8 @@ const windowsDrafts = (records: SecRecord[]): Draft[] => {
     if (item.count === 0) return [];
     const notes: string[] = [];
     let severity = item.severity;
-    const usual = item.before !== null && item.before > 0 && item.count <= item.before * 3;
+    // Per hour: the span before may be longer than the window (24 hours against 6).
+    const usual = item.before !== null && item.before > 0 && item.count / Math.max(1e-6, hours) <= (item.before * 3) / Math.max(1e-6, prevHours);
     if (usual) {
       severity = lower(severity);
       notes.push("usual");
@@ -337,8 +401,9 @@ const linuxDrafts = (records: SecRecord[]): Draft[] => {
   const drafts = records.map((record) => {
     const ips = list(record.ips);
     const accounts = list(record.accounts);
-    return draft(str(record.kind), {
-      subject: accounts.length > 0 ? accounts.slice(0, 3).join(", ") : ips[0] ?? "-",
+    const kind = str(record.kind);
+    return draft(kind, {
+      subject: accounts.length > 0 && kind !== "auth_injection" ? accounts.slice(0, 3).join(", ") : ips[0] ?? "-",
       group: str(record.group) || "-",
       source: str(record.source),
       hosts: list(record.host),
@@ -352,9 +417,80 @@ const linuxDrafts = (records: SecRecord[]): Draft[] => {
   });
   return fold(drafts, (item) => [item.kind, item.group, item.subject].join("|")).map((item) => {
     let severity = item.severity;
+    const notes: string[] = [];
     if (item.kind === "ssh_fail") severity = item.external === true || item.count >= 100 ? "high" : item.count < 5 ? "low" : "medium";
-    return { ...item, severity, key: [item.kind, item.group, item.subject, "linux"].join("|") };
+    if (item.kind === "auth_injection" && VULNERABILITY_SCANNERS.test(item.sample)) {
+      severity = "medium";
+      notes.push("vuln_scanner");
+    }
+    // One scanner rotates its source address every day: the host and group, not the address, identify it.
+    const subject = item.kind === "auth_injection" && item.ips.length > 1 ? item.ips[0] + " (" + String(item.ips.length) + " IP)" : item.subject;
+    return { ...item, subject, severity, notes, key: [item.kind, item.group, item.kind === "auth_injection" ? item.hosts.join(",") : item.subject, "linux"].join("|") };
   });
+};
+
+/** Windows Update's own events: installed (19), started (43), downloading (44). */
+const UPDATE_EVENTS = ["19", "43", "44"];
+/** A pattern seen before is reported when its rate per hour is this many times the comparison span's, and at least PATTERN_SURGE_MIN lines. */
+const PATTERN_SURGE = 5;
+const PATTERN_SURGE_MIN = 20;
+
+/** "kjw-test=821" -> host and count. */
+const hostCount = (value: string): [string, number] => {
+  const at = value.lastIndexOf("=");
+  return at > 0 ? [value.slice(0, at), num(value.slice(at + 1))] : [value, 0];
+};
+
+/**
+ * Patterns new_patterns.dql found: new in the window, or five times their usual rate. A Windows change
+ * on hosts that installed updates in the window is split off and lowered - on tenant D's patch day 30
+ * hosts added firewall rules in the minute of the update, and two hosts that installed none stood out.
+ */
+const patternDrafts = (records: SecRecord[], hours: number, baseHours: number): Draft[] => {
+  const updated = new Set(records.filter((record) => str(record.prog) === "Windows System Log" && UPDATE_EVENTS.includes(str(record.t))).flatMap((record) => list(record.hosts).map((value) => hostCount(value)[0])));
+  return records.flatMap((record) => {
+    const prog = str(record.prog);
+    const template = str(record.t);
+    const windows = prog.startsWith("Windows");
+    if ((prog === "Windows System Log" && UPDATE_EVENTS.includes(template)) || num(record.knownLines) > 0 || !template) return [];
+    const now = num(record.now);
+    const before = num(record.before);
+    const isNew = before === 0;
+    const surged = !isNew && now >= PATTERN_SURGE_MIN && now / Math.max(1, hours) >= (PATTERN_SURGE * before) / Math.max(1, baseHours);
+    if (now === 0 || (!isNew && !surged)) return [];
+    const hosts = list(record.hosts).map(hostCount);
+    const group = str(record.group) || "-";
+    const subject = windows ? template : prog + ": " + template;
+    const part = (items: [string, number][], update: boolean): Draft => draft("new_pattern", {
+      subject, group, source: windows ? prog : "Linux auth (secure, auth.log, messages)",
+      hosts: unique(items.map(([host]) => host)),
+      count: items.length === hosts.length ? now : items.reduce((sum, [, count]) => sum + count, 0),
+      before, first: str(record.first), last: str(record.last), sample: str(record.sample),
+      severity: windows && !update ? "medium" : "low",
+      notes: [isNew ? "pattern_new" : "pattern_surged", ...(update ? ["with_update"] : [])],
+      key: ["new_pattern", group, prog, template, update ? "update" : ""].join("|"),
+    });
+    if (!windows) return [part(hosts, false)];
+    const withUpdate = hosts.filter(([host]) => updated.has(host));
+    const alone = hosts.filter(([host]) => !updated.has(host));
+    return [...(alone.length > 0 ? [part(alone, false)] : []), ...(withUpdate.length > 0 ? [part(withUpdate, true)] : [])];
+  });
+};
+
+/** Names of the Windows events a new pattern is most likely to be, for its subject. */
+const WINDOWS_EVENT_NAMES: Record<SecLanguage, Record<string, string>> = {
+  Korean: {
+    "16": "Windows Update 관련", "20": "Windows Update 설치 실패", "1796": "보안 부팅 인증서 업데이트", "4656": "개체 핸들 요청", "4670": "개체 권한 변경", "4673": "권한 있는 서비스 호출",
+    "4688": "프로세스 생성", "4719": "감사 정책 변경", "4725": "계정 비활성화", "4726": "계정 삭제", "4738": "계정 변경", "4798": "사용자의 그룹 조회", "4799": "보안 그룹 구성원 조회",
+    "4946": "방화벽 규칙 추가", "4947": "방화벽 규칙 변경", "4948": "방화벽 규칙 삭제", "4950": "방화벽 설정 변경", "5038": "코드 무결성: 파일 해시 불일치", "5379": "자격 증명 읽기",
+    "5447": "WFP 필터 변경", "5449": "WFP 공급자 컨텍스트 변경", "7036": "서비스 상태 변경", "7040": "서비스 시작 유형 변경", "10016": "DCOM 권한 오류", "16385": "소프트웨어 보호 작업 예약",
+  },
+  English: {
+    "16": "Windows Update", "20": "Windows Update failed to install", "1796": "Secure Boot certificate update", "4656": "Handle to an object requested", "4670": "Object permissions changed", "4673": "Privileged service called",
+    "4688": "Process created", "4719": "Audit policy changed", "4725": "Account disabled", "4726": "Account deleted", "4738": "Account changed", "4798": "User's groups enumerated", "4799": "Security group members enumerated",
+    "4946": "Firewall rule added", "4947": "Firewall rule modified", "4948": "Firewall rule deleted", "4950": "Firewall setting changed", "5038": "Code integrity: image hash invalid", "5379": "Credentials read",
+    "5447": "WFP filter changed", "5449": "WFP provider context changed", "7036": "Service state changed", "7040": "Service start type changed", "10016": "DCOM permission error", "16385": "Software protection task scheduled",
+  },
 };
 
 const RISK_ORDER: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -372,11 +508,13 @@ const appsecDrafts = (records: SecRecord[]): Draft[] => {
   for (const record of records) {
     const group = str(record.group) || "-";
     const type = str(record.type);
+    if (type === "posture") continue;
     if (type !== "vulnerability" && type !== "kubernetes") {
-      attacks.push(draft("appsec_attack", {
-        subject: str(record.title) || str(record.id) || "-", group, hosts: list(record.hosts), source: "Dynatrace Application Security",
+      const kind = type === "attack" ? "appsec_attack" : "external_finding";
+      attacks.push(draft(kind, {
+        subject: str(record.title) || str(record.id) || "-", group, hosts: list(record.hosts), source: kind === "appsec_attack" ? "Dynatrace Application Security" : str(record.product) || "외부 제품",
         count: num(record.count), first: str(record.first), last: str(record.last), statuses: list(record.risk),
-        key: ["appsec_attack", str(record.id), group].join("|"),
+        key: [kind, str(record.id), group].join("|"),
       }));
       continue;
     }
@@ -409,37 +547,71 @@ const appsecDrafts = (records: SecRecord[]): Draft[] => {
   return [...attacks, ...vulnerabilities];
 };
 
+/** Probes and injections: the kind's action is about 2xx answers; these replace it when there were none that mattered. */
+const NOT_SERVED_ACTION: Record<SecLanguage, string> = {
+  Korean: "내용은 나가지 않았습니다. 같은 출발지가 반복되거나 다른 사이트로 번지면 WAF·보안 그룹에서 출발지 차단을 검토하세요. 리다이렉트라면 그 대상(로그인 페이지 등)이 맞는지만 확인하세요.",
+  English: "Nothing went out. If the source keeps at it or moves on to other sites, consider blocking it at the WAF or security group; for redirects, check only that the target (a login page) is the expected one.",
+};
+const DEFAULT_PAGE_ACTION: Record<SecLanguage, string> = {
+  Korean: "2xx는 기본 페이지였습니다. 기본 페이지 판정이 맞는지(응답 크기가 실제 파일과 다른지)만 확인하고, 반복되면 출발지 차단을 검토하세요.",
+  English: "The 2xx answers were the default page. Check only that the default-page reading holds (the size differs from the real file); block the source if it repeats.",
+};
+
 const NOTES: Record<SecLanguage, Record<string, string>> = {
   Korean: {
     internal: "내부 IP입니다. git 클라이언트의 인증 협상이나 내부 도구일 가능성이 큽니다.",
     refused: "모두 4xx/5xx로 거부되었습니다.",
+    redirected: "2xx 없이 리다이렉트(3xx)나 거부(4xx/5xx)로만 응답했습니다. 요청한 경로의 내용은 나가지 않았습니다.",
     answered: "2xx로 응답한 요청이 있습니다. 실제로 무엇이 내려갔는지 확인하세요.",
+    default_page: "2xx 응답이 모두 이 사이트가 없는 경로에 돌려주는 크기와 같습니다(서로 다른 경로에 같은 크기). SPA 기본 페이지나 WAF 페이지로 보이며, 파일이 실제로 나간 것은 아닐 가능성이 큽니다.",
     usual: "이전 기간에도 비슷하게 있었습니다(평소 패턴).",
     survey: "zgrab·masscan은 인터넷 전체를 훑는 스캐너라 공개 서버라면 늘 보입니다. 요청 경로가 알려진 취약점(Exchange, VPN 등)을 노린 것인지 보세요.",
+    vuln_scanner: "Nessus·Qualys 같은 취약점 스캐너가 자기 이름을 남긴 점검 문자열입니다. 회사가 맡긴 점검이면 정상이고, 아니면 외부 점검 서비스가 이 서버를 훑고 있다는 뜻입니다.",
+    pattern_new: "비교 기간에는 한 번도 없던 형태입니다.",
+    pattern_surged: "비교 기간의 시간당 평균보다 5배 이상 많습니다.",
+    with_update: "이 호스트들은 같은 기간에 Windows Update를 설치했습니다(19/43/44). 업데이트가 함께 바꾼 것일 가능성이 큽니다.",
   },
   English: {
     internal: "An internal IP - most likely git clients negotiating credentials or an internal tool.",
     refused: "All refused with 4xx/5xx.",
+    redirected: "Answered only with redirects (3xx) or refusals (4xx/5xx), no 2xx: nothing of the requested paths went out.",
     answered: "Some requests were answered with 2xx - check what went out.",
+    default_page: "Every 2xx answer had the size this site gives any unknown path (one size for different paths): a SPA or WAF page, most likely not the file itself.",
     usual: "Seen at a similar level in the window before (usual).",
     survey: "zgrab and masscan survey the whole internet; every public server sees them. Look at whether the paths target known vulnerabilities (Exchange, VPN).",
+    vuln_scanner: "A vulnerability scanner such as Nessus or Qualys signed the probe: fine if the company ordered the scan; otherwise an outside scanning service is going over this server.",
+    pattern_new: "Not once in the comparison span.",
+    pattern_surged: "Five times or more its hourly rate in the comparison span.",
+    with_update: "These hosts installed Windows updates in the same window (19/43/44): most likely the update's change.",
   },
 };
 
 /** The findings of one window, most severe and largest first. A query that failed is null and listed in `failed`. */
+/** Security Posture Management's failed rules, from the Application Security query's summary row; null without it. */
+export function postureSummary(appsec: SecRecord[] | null): { rules: number; clusters: string[]; last: string } | null {
+  const row = (appsec ?? []).find((record) => str(record.type) === "posture");
+  return row ? { rules: num(row.count), clusters: list(row.hosts), last: str(row.last) } : null;
+}
+
 export function buildSecurityFindings(input: SecInput, language: SecLanguage): { findings: SecFinding[]; failed: string[] } {
   const failed = (Object.keys(input) as (keyof SecInput)[]).filter((name) => input[name] === null);
   const drafts = [
     ...webDrafts(input.web ?? [], input.hours ?? 1),
-    ...windowsDrafts(input.windows ?? []),
+    ...windowsDrafts(input.windows ?? [], input.hours ?? 1, input.prevHours ?? input.hours ?? 1),
     ...linuxDrafts(input.linux ?? []),
     ...appsecDrafts(input.appsec ?? []),
-  ].filter((item) => SEC_KINDS[item.kind]);
+    ...patternDrafts(input.patterns ?? [], input.hours ?? 1, input.baseHours ?? 72),
+  ].map((item) => (SEC_KINDS[item.kind] ? item : { ...item, subject: `${item.kind}: ${item.subject}`, kind: "other_signal", category: SEC_KINDS.other_signal.category, key: `other_signal|${item.key || item.kind}` }));
   const findings = drafts.map((item): SecFinding => {
     const text = SEC_KINDS[item.kind][language];
     const { notes, ...rest } = item;
+    const eventName = item.kind === "new_pattern" && /^\d+$/.test(item.subject) ? WINDOWS_EVENT_NAMES[language][item.subject] : undefined;
+    if (eventName) rest.subject = item.subject + " " + eventName;
+    // The part on hosts that installed updates: its own subject, so the two rows of one event read apart.
+    if (notes.includes("with_update")) rest.subject += language === "Korean" ? " (업데이트와 함께)" : " (with update)";
     const why = [text.why, ...notes.map((note) => NOTES[language][note]).filter(Boolean)].join(" ");
-    return { ...rest, title: text.title, why, action: text.action };
+    const served = notes.includes("refused") || notes.includes("redirected") ? NOT_SERVED_ACTION[language] : notes.includes("default_page") ? DEFAULT_PAGE_ACTION[language] : null;
+    return { ...rest, title: text.title, why, action: served ?? text.action };
   });
   findings.sort((a, b) => SEC_SEVERITY_ORDER[a.severity] - SEC_SEVERITY_ORDER[b.severity] || b.count - a.count || a.key.localeCompare(b.key));
   return { findings, failed };
@@ -447,12 +619,16 @@ export function buildSecurityFindings(input: SecInput, language: SecLanguage): {
 
 // ---- The weekly report, shared by the workflow's notebook and email ----------------------------
 
-export type SecReportWindow = { from: string; to: string; label: string; webSampling: number };
+/** One query's read data: `capped` when it stopped at the scan limit (Grail returns what it read so far). */
+export type SecScan = { name: string; gb: number; capped: boolean };
+export type SecReportWindow = { from: string; to: string; label: string; webSampling: number; scanLimitGB?: number; scans?: SecScan[] };
 
 const REPORT_TEXT = {
   Korean: {
     title: "[Ops Navigator] 주간 보안 브리핑 ",
-    environment: "환경", window: "기간", sampling: "웹 로그 샘플링", createdAt: "작성",
+    environment: "환경", window: "기간", sampling: "웹 로그 샘플링", createdAt: "작성", read: "읽은 양",
+    readValue: (total: number, limit: number) => "약 " + total.toFixed(1) + " GB (쿼리당 상한 " + String(limit) + " GB)",
+    capped: "읽기 상한에 걸려 일부만 읽은 쿼리 (신호가 빠졌을 수 있음)",
     samplingValue: (value: number) => (value <= 1 ? "전체" : "1/" + String(value) + " (건수는 추정, 드문 시도는 빠질 수 있음)"),
     summary: "## 요약", agenda: "## 이번 주 리뷰 안건", byGroup: "## 담당 그룹별 현황", details: "## 신호 상세", usual: "## 평소 패턴 (참고)",
     none: "이번 기간에는 보안 신호가 없습니다.", agendaNone: "높음·중간 신호 중 평소와 다른 것이 없습니다.",
@@ -467,7 +643,9 @@ const REPORT_TEXT = {
   },
   English: {
     title: "[Ops Navigator] Weekly Security Briefing ",
-    environment: "Environment", window: "Window", sampling: "Web log sampling", createdAt: "Created",
+    environment: "Environment", window: "Window", sampling: "Web log sampling", createdAt: "Created", read: "Data read",
+    readValue: (total: number, limit: number) => "about " + total.toFixed(1) + " GB (limit " + String(limit) + " GB per query)",
+    capped: "Queries stopped at the scan limit (signals may be missing)",
     samplingValue: (value: number) => (value <= 1 ? "all" : "1/" + String(value) + " (counts are estimates; rare attempts may be missed)"),
     summary: "## Summary", agenda: "## Review agenda this week", byGroup: "## By group", details: "## Signals", usual: "## Usual patterns (for reference)",
     none: "No security signals in this window.", agendaNone: "No high or medium signal out of the usual.",
@@ -513,6 +691,7 @@ export function buildSecurityReport(findings: SecFinding[], failed: string[], wi
     ...(tenant ? [[t.environment, tenant + " · " + environmentUrl]] : []),
     [t.window, window.label + " (" + window.from + " ~ " + window.to + ")"],
     [t.sampling, t.samplingValue(window.webSampling)],
+    ...(window.scans && window.scans.length > 0 && window.scanLimitGB ? [[t.read, t.readValue(window.scans.reduce((sum, scan) => sum + scan.gb, 0), window.scanLimitGB)]] : []),
     [t.createdAt, new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace("T", " ") + " KST"],
   ]);
   const byCategory = SEC_CATEGORIES.map((category) => {
@@ -520,7 +699,8 @@ export function buildSecurityReport(findings: SecFinding[], failed: string[], wi
     return [SEC_CATEGORY_TITLES[language][category], String(items.filter((item) => item.severity === "high").length), String(items.filter((item) => item.severity === "medium").length), String(items.length)];
   }).filter((row) => row[3] !== "0");
   const summary = t.summary + "\n\n" + (findings.length === 0 ? t.none : "**" + t.counts(count("high"), count("medium"), count("low")) + "**\n\n" + mdTable(["", t.headers.high, t.headers.medium, t.headers.total], byCategory))
-    + (failed.length > 0 ? "\n\n⚠️ " + t.failed + ": " + failed.join(", ") : "");
+    + (failed.length > 0 ? "\n\n⚠️ " + t.failed + ": " + failed.join(", ") : "")
+    + ((window.scans ?? []).some((scan) => scan.capped) ? "\n\n⚠️ " + t.capped + ": " + (window.scans ?? []).filter((scan) => scan.capped).map((scan) => scan.name).join(", ") : "");
   const agendaItems = findings.filter((finding) => finding.severity !== "low" && !finding.usual).slice(0, 10);
   const agenda = t.agenda + "\n\n" + (agendaItems.length === 0 ? t.agendaNone : agendaItems.map((finding, index) =>
     String(index + 1) + ". **" + t.severity[finding.severity] + " · " + finding.title + "** - " + finding.subject + " (" + (groupOf(finding) || "-") + ", " + fmt(finding.count) + ")  \n   " + t.action + ": " + finding.action).join("\n"));

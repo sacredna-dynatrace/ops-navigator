@@ -1,6 +1,6 @@
 // Writes ui/app/securityGenerated.ts: the Security page's and the Security Briefing workflow's DQL
-// from security-queries/*.dql ({FROM} {TO} {PREV_FROM} for the windows, {WEB_SAMPLING} for the access
-// logs), and SECURITY_CORE_JS - ui/app/securitySignals.ts as plain JavaScript for the workflow's
+// from security-queries/*.dql ({FROM} {TO} {PREV_FROM} {BASE_FROM} for the windows, {WEB_SAMPLING} and
+// {WEB_SOURCES} for the access logs, {SCAN_LIMIT} the cap per query, {PATTERN_MESSAGES} /var/log/messages), and SECURITY_CORE_JS - ui/app/securitySignals.ts as plain JavaScript for the workflow's
 // scripts, so the report and the page judge the same records the same way.
 //   node scripts/gen-security-queries.mjs          write the file
 //   node scripts/gen-security-queries.mjs --check  fail when the file is out of step
@@ -12,17 +12,26 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const target = join(root, "ui", "app", "securityGenerated.ts");
 
-export const QUERY_NAMES = ["web_access", "windows_auth", "linux_auth", "appsec", "hosts"];
+export const QUERY_NAMES = ["web_access", "windows_auth", "linux_auth", "appsec", "hosts", "new_patterns", "web_sources"];
+
+/** new_patterns.dql's comparison span: the 3 days before the window, or the window's own length when longer. */
+export const BASE_SPAN_MIN = 3 * 86400000;
+/** windows_auth.dql's span before the window: 24 hours, or the window's length when longer. */
+export const PREV_SPAN_MIN = 86400000;
+
+/** web_access.dql's {WEB_SOURCES}: the file names as DQL strings; none matches nothing. */
+export const sourceList = (sources) => (sources.length > 0 ? sources.map((source) => JSON.stringify(String(source))).join(", ") : '""');
 
 export const readQuery = (name) => readFileSync(join(root, "security-queries", `${name}.dql`), "utf8").replace(/\r\n/g, "\n").trimEnd();
 
-/** The queries for one window: from/to as ISO strings, the window before of the same length. */
-export const forWindow = (query, from, to, webSampling) => {
+/** The queries for one window: from/to as ISO strings; options as the page's settings give them. */
+export const forWindow = (query, from, to, webSampling, { scanLimit = 50, webSources = [], patternMessages = false } = {}) => {
   const start = Date.parse(from);
   const end = Date.parse(to);
   const iso = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
-  const values = { FROM: iso(start), TO: iso(end), PREV_FROM: iso(start - (end - start)), WEB_SAMPLING: String(webSampling) };
-  return query.replace(/\{(FROM|TO|PREV_FROM|WEB_SAMPLING)\}/g, (_, key) => values[key]);
+  const values = { FROM: iso(start), TO: iso(end), PREV_FROM: iso(start - Math.max(PREV_SPAN_MIN, end - start)), BASE_FROM: iso(start - Math.max(BASE_SPAN_MIN, end - start)), WEB_SAMPLING: String(webSampling),
+    SCAN_LIMIT: String(scanLimit), SOURCE_SAMPLING: "1000", WEB_SOURCES: sourceList(webSources), PATTERN_MESSAGES: patternMessages ? ', "/var/log/messages"' : "" };
+  return query.replace(/\{(FROM|TO|PREV_FROM|BASE_FROM|WEB_SAMPLING|SCAN_LIMIT|SOURCE_SAMPLING|WEB_SOURCES|PATTERN_MESSAGES)\}/g, (_, key) => values[key]);
 };
 
 export const coreJs = () => {
