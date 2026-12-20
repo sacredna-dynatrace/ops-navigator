@@ -6,7 +6,7 @@ import { SegmentSelector, TimeframeSelector, TIMEFRAME_SELECTOR_PRESETS } from "
 import { Select, TextInput, ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { DataTable, type DataTableColumnDef } from "@dynatrace/strato-components/tables";
 import { Text } from "@dynatrace/strato-components/typography";
-import { AiIcon, ExternalLinkIcon } from "@dynatrace/strato-icons";
+import { AiIcon, ExternalLinkIcon, MagnifyingGlassIcon } from "@dynatrace/strato-icons";
 import { getAppId, getEnvironmentUrl } from "@dynatrace-sdk/app-environment";
 import { queryExecutionClient } from "@dynatrace-sdk/client-query";
 import { getIntentLink, sendIntent } from "@dynatrace-sdk/navigation";
@@ -195,7 +195,7 @@ const InvestigationQueries = ({ finding, queries }: { finding: SecFinding; queri
             <Accordion.SectionContent>
               <p className="automation-note">{item.note} · {kst(item.from)} ~ {kst(item.to)}</p>
               <CodeSnippet language="dql" size="condensed" showCopyAction maxHeight={240} lineBreaks>{item.query}</CodeSnippet>
-              <div className="security-links"><NewTab href={getIntentLink({ "dt.query": item.query })}>다른 앱에서 열기</NewTab></div>
+              <div className="security-links"><NewTab href={getIntentLink({ "dt.query": item.query }, "dynatrace.notebooks", "view-query")}>노트북에서 열기</NewTab></div>
             </Accordion.SectionContent>
           </Accordion.Section>
         ))}
@@ -258,7 +258,7 @@ const TriageHistory = ({ finding, pending, historyError }: { finding: SecFinding
           ))}
         </ol>
       )}
-      <div className="security-links"><NewTab href={getIntentLink({ "dt.query": query })}>이력 쿼리 열기</NewTab></div>
+      <div className="security-links"><NewTab href={getIntentLink({ "dt.query": query }, "dynatrace.notebooks", "view-query")}>노트북에서 이력 쿼리 열기</NewTab></div>
     </div>
   );
 };
@@ -351,22 +351,20 @@ type PatternScan =
  * "처음 보는 로그 패턴" (system changes). Not on every load: it reads the window plus 3 days or more
  * before it - /var/log/messages too only when the administrator switched it on (15 GB a day on tenant D).
  */
-const PatternScanBar = ({ window, scan, found, onRun, messages, ready }: { window: ResolvedSecurityWindow; scan: PatternScan; found: number; onRun: () => void; messages: boolean; ready: boolean }) => {
+const PatternScanButton = ({ window, scan, found, onRun, ready }: { window: ResolvedSecurityWindow; scan: PatternScan; found: number; onRun: () => void; ready: boolean }) => {
   const tooLong = window.hours > PATTERN_MAX_HOURS;
-  const baseDays = Math.round(window.baseHours / 24);
-  const read = scan.kind === "done" && scan.scan ? ` 읽은 양 ${scan.scan.gb.toFixed(1)} GB${scan.scan.capped ? " - 읽기 상한에 걸려 일부만 비교했습니다" : ""}.` : "";
-  const files = messages ? "/var/log/secure·auth.log·messages" : "/var/log/secure·auth.log";
+  const status = tooLong ? "기간이 7일 이하일 때만 찾습니다"
+    : scan.kind === "running" ? "이 기간과 앞 기간을 비교하는 중…"
+    : scan.kind === "done" ? `처음 보는 패턴 ${found}건 → 시스템 변경${scan.scan ? ` · ${scan.scan.gb.toFixed(1)} GB${scan.scan.capped ? " (상한에 걸려 일부만 비교)" : ""}` : ""}`
+    : scan.kind === "error" ? `찾지 못했습니다: ${scan.message}`
+    : `이 기간을 앞 ${Math.round(window.baseHours / 24)}일과 비교 (누를 때만 실행)`;
   return (
     <div className="security-patterns">
-      <Button size="condensed" disabled={!ready || scan.kind === "running" || tooLong} onClick={onRun}>
+      <Button variant="emphasized" color="primary" disabled={!ready || scan.kind === "running" || tooLong} onClick={onRun}>
+        <Button.Prefix><MagnifyingGlassIcon /></Button.Prefix>
         {scan.kind === "running" ? "패턴 비교 중…" : scan.kind === "done" ? "처음 보는 패턴 다시 찾기" : "처음 보는 패턴 찾기"}
       </Button>
-      <span className="automation-note">
-        {tooLong ? "기간이 7일 이하일 때만 찾습니다."
-          : scan.kind === "done" ? `처음 보는 패턴 ${found}건을 표에 넣었습니다(시스템 변경). Linux 패턴과 업데이트와 함께 일어난 변경은 '낮음'이라 '낮음 포함'에서 보입니다.${read}`
-          : scan.kind === "error" ? `찾지 못했습니다: ${scan.message}`
-          : `Linux 인증 로그(${files})의 메시지 형태와 Windows 이벤트를 이 기간 앞 ${baseDays}일과 비교해, 없던 것과 5배 이상 늘어난 것을 찾습니다. 이 기간과 앞 ${baseDays}일을 함께 읽습니다.`}
-      </span>
+      <span className={scan.kind === "error" ? "security-status-text is-error" : "security-status-text"}>{status}</span>
     </div>
   );
 };
@@ -374,23 +372,50 @@ const PatternScanBar = ({ window, scan, found, onRun, messages, ready }: { windo
 /** "직전 24시간 12" - the span a finding's "before" count covers: new_patterns' 3 days, windows_auth's 24 hours. */
 const beforeLabel = (finding: SecFinding, window: ResolvedSecurityWindow) => `직전 ${spanLabel(finding.kind === "new_pattern" ? window.baseHours : window.prevHours)}`;
 
-/** What each query read, and a notice when one stopped at the administrator's limit. */
-const ScanLine = ({ scans, limit, sources }: { scans: SecurityScan[]; limit: number; sources: ReturnType<typeof useWebSources> }) => {
+/** Problems that change what the table shows: a query stopped at the scan limit. Everything else is in the status bar's details. */
+const CappedNotice = ({ scans, limit }: { scans: SecurityScan[]; limit: number }) => {
   const capped = scans.filter((scan) => scan.capped);
+  if (capped.length === 0) return null;
+  return <div className="query-message" role="alert">{capped.map((scan) => SECURITY_QUERY_LABELS[scan.name]).join(", ")}: 쿼리당 읽기 상한({limit} GB)에 걸려 일부만 읽었습니다. 신호가 빠졌을 수 있습니다. 기간을 줄이거나, 관리자가 설정(Settings → Ops Navigator → Security page)에서 상한을 올릴 수 있습니다.</div>;
+};
+
+/**
+ * One row above the tiles: "처음 보는 패턴 찾기" on the left, what this view read on the right, and the
+ * notes that used to stack up as banners (sampling, access log files, Security Posture Management,
+ * how the pattern search works) folded under "자세히" - the data starts right below.
+ */
+const StatusBar = ({ children, scans, limit, sources, window, messages, posture }: {
+  children: React.ReactNode; scans: SecurityScan[]; limit: number; sources: ReturnType<typeof useWebSources>; window: ResolvedSecurityWindow; messages: boolean;
+  posture: { rules: number; clusters: string[] } | null;
+}) => {
   const total = scans.reduce((sum, scan) => sum + scan.gb, 0);
   const found = sources.sources?.length ?? 0;
+  const files = messages ? "/var/log/secure·auth.log·messages" : "/var/log/secure·auth.log";
   return (
-    <>
-      {capped.length > 0 && <div className="query-message" role="alert">{capped.map((scan) => SECURITY_QUERY_LABELS[scan.name]).join(", ")}: 쿼리당 읽기 상한({limit} GB)에 걸려 일부만 읽었습니다. 신호가 빠졌을 수 있습니다. 기간을 줄이거나, 관리자가 설정(Settings → Ops Navigator → Security page)에서 상한을 올릴 수 있습니다.</div>}
-      {sources.sources !== null && found === 0 && <div className="query-message" role="status">웹 접근 로그 파일(access log, IIS W3SVC)을 찾지 못해 웹 신호는 읽지 않았습니다.{sources.error ? ` (${sources.error})` : ""}</div>}
-      <div className="security-scan-line automation-note">
-        <span>이번 조회에서 읽은 양 {total.toFixed(1)} GB{scans.length > 0 ? ` (${scans.map((scan) => `${SECURITY_QUERY_LABELS[scan.name]} ${scan.gb.toFixed(1)}`).join(" · ")})` : ""} · 쿼리당 상한 {limit} GB</span>
-        <span>
-          웹 로그 파일 {found}개{sources.updatedAt ? ` (${kst(sources.updatedAt)} 확인)` : ""}
-          {" "}<Button size="condensed" variant="default" disabled={sources.isRefreshing} onClick={sources.refresh}>{sources.isRefreshing ? "파일 찾는 중…" : "파일 다시 찾기"}</Button>
-        </span>
+    <div className="security-status">
+      <div className="security-status-row">
+        {children}
+        <div className="security-status-facts">
+          {window.webSampling > 1 && <Chip size="condensed" color="warning">웹 로그 1/{window.webSampling} 표본</Chip>}
+          {sources.sources !== null && found === 0 && <Chip size="condensed" color="neutral">웹 로그 파일 없음</Chip>}
+          {posture && <Chip size="condensed" color="neutral">SPM 실패 규칙 {posture.rules}</Chip>}
+          <span className="security-status-text">읽은 양 {total.toFixed(1)} GB · 쿼리당 상한 {limit} GB</span>
+        </div>
       </div>
-    </>
+      <details className="security-status-details">
+        <summary>자세히</summary>
+        <ul>
+          <li>쿼리별 읽은 양: {scans.length > 0 ? scans.map((scan) => `${SECURITY_QUERY_LABELS[scan.name]} ${scan.gb.toFixed(1)} GB`).join(" · ") : "-"}. 상한은 관리자가 Settings → Ops Navigator → Security page에서 정합니다.</li>
+          {window.webSampling > 1 && <li>웹 접근 로그는 {spanLabel(window.hours)} 동안 1/{window.webSampling}만 읽습니다. 건수는 추정이고, 몇 번뿐인 시도는 빠질 수 있습니다. 6시간 이하로 보면 전부 읽습니다.</li>}
+          <li>
+            웹 접근 로그 파일 {found}개{sources.updatedAt ? ` (${kst(sources.updatedAt)} 확인)` : ""}{found === 0 && sources.sources !== null ? " - access log, IIS W3SVC 파일을 찾지 못해 웹 신호는 읽지 않았습니다" : " - 이 파일들만 이름으로 읽습니다"}{sources.error ? ` (${sources.error})` : ""}.
+            {" "}<Button size="condensed" disabled={sources.isRefreshing} onClick={sources.refresh}>{sources.isRefreshing ? "파일 찾는 중…" : "파일 다시 찾기"}</Button>
+          </li>
+          <li>처음 보는 패턴 찾기: Linux 인증 로그({files})의 메시지 형태와 Windows 이벤트를 이 기간 앞 {Math.round(window.baseHours / 24)}일과 비교해, 없던 것과 5배 이상 늘어난 것을 '시스템 변경'에 넣습니다. Linux 패턴과 업데이트와 함께 일어난 변경은 '낮음'이라 '낮음 포함'에서 보입니다.</li>
+          {posture && <li>Security Posture Management: 실패한 설정 규칙 {posture.rules}개 ({posture.clusters.join(", ") || "-"}, 기간 끝 2시간). 설정 점검은 이 페이지의 신호가 아닙니다. <NewTab href={appLink("dynatrace.security.posturemanagement")}>Security Posture Management에서 보기</NewTab></li>}
+        </ul>
+      </details>
+    </div>
   );
 };
 
@@ -523,7 +548,6 @@ export const Security = () => {
   // The table clears its active row (no event) whenever its data is rebuilt - a refresh, a triage
   // change: only a click or a key closes the panel, so the onActiveRowChange above ignores those.
   const activeFinding = shown.find((finding) => finding.key === active) ?? (active !== null && active === searchParams.get("finding") ? findings.find((finding) => finding.key === active) ?? null : null);
-  const sampled = window.webSampling > 1;
   const errorEntries = Object.entries(errors).filter(([name]) => name !== "hosts") as [keyof typeof SECURITY_QUERY_LABELS, string][];
 
   return (
@@ -533,8 +557,7 @@ export const Security = () => {
           <p className="eyebrow">SECURITY / LOG SIGNALS</p>
           <h1>Security signals</h1>
           <p className="dashboard-description">
-            웹 접근 로그, Windows 보안 로그, Linux 인증 로그와 Dynatrace Application Security에서 공격 시도, 반복된 접근 거부, 로그온 실패, 계정·권한 변경을 찾아 담당 그룹별로 보여 줍니다.
-            신호마다 확인·조치 상태를 남겨 개발자와 담당자가 함께 처리합니다.
+            로그와 Application Security에서 공격 시도·접근 거부·로그온 실패·계정 변경을 찾아 담당 그룹별로 보여 주고, 처리 상태를 함께 남깁니다.
           </p>
         </div>
         <div className="dashboard-actions">
@@ -547,14 +570,14 @@ export const Security = () => {
       </section>
 
       <div className="security-page">
-        {sampled && <div className="query-message" role="status">웹 접근 로그는 {spanLabel(window.hours)} 동안 1/{window.webSampling}만 읽습니다. 건수는 추정이고, 몇 번뿐인 시도는 빠질 수 있습니다. 6시간 이하로 보면 전부 읽습니다.</div>}
-        <ScanLine scans={scans} limit={settings.scanLimitGB} sources={webSources} />
+        <CappedNotice scans={scans} limit={settings.scanLimitGB} />
         {errorEntries.length > 0 && <div className="query-message" role="alert">{errorEntries.map(([name, message]) => `${SECURITY_QUERY_LABELS[name]}: ${message}`).join(" · ")}</div>}
         {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
 
-        {posture && <div className="query-message" role="status">Security Posture Management: 실패한 설정 규칙 {posture.rules}개 ({posture.clusters.join(", ") || "-"}, 기간 끝 2시간). 설정 점검은 이 페이지의 신호가 아닙니다. <NewTab href={appLink("dynatrace.security.posturemanagement")}>Security Posture Management에서 보기</NewTab></div>}
-        <PatternScanBar window={window} scan={scan} ready={queryOptions !== null} found={findings.filter((finding) => finding.kind === "new_pattern").length} onRun={runPatterns} messages={settings.patternMessages} />
+        <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} posture={posture}>
+          <PatternScanButton window={window} scan={scan} ready={queryOptions !== null} found={findings.filter((finding) => finding.kind === "new_pattern").length} onRun={runPatterns} />
+        </StatusBar>
         <div className="security-tiles">
           {SEC_CATEGORIES.map((item) => {
             const items = inScope.filter((finding) => finding.category === item);

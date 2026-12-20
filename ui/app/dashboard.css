@@ -545,21 +545,16 @@
 .security-evidence-lines { max-height: 320px; overflow: auto; margin: 0; padding: 0; list-style: none; border-radius: 5px; background: #f3f5f7; font-size: 11px; }
 .security-evidence-lines li { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--dashboard-line); }
 .security-evidence-meta { color: #5b6470; font-weight: 600; }
-.security-scan-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-
-.security-patterns {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
+/* One row above the tiles: the pattern search, what was read, the notes folded under "자세히". */
+.security-status { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; padding: 10px 14px; border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); }
+.security-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.security-status-facts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.security-status-text { color: var(--dashboard-muted); font-size: 12px; }
+.security-status-text.is-error { color: #b91c1c; }
+.security-status-details { font-size: 12px; color: var(--dashboard-muted); }
+.security-status-details summary { cursor: pointer; width: fit-content; color: var(--dashboard-ink); font-weight: 600; }
+.security-status-details ul { margin: 6px 0 2px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
+.security-patterns { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 
 .security-analyze { display: flex; flex-direction: column; gap: 6px; }
 .security-analyze-prompt { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 5px; background: #f3f5f7; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
