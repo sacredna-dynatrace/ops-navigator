@@ -12,7 +12,7 @@ import { SECURITY_CORE_JS, SECURITY_QUERIES, type SecurityQueryName } from "./se
  *
  * No SDK imports: the page and a plain Node script both build it.
  */
-export const SB_TEMPLATE_VERSION = 6;
+export const SB_TEMPLATE_VERSION = 7;
 export const SB_WORKFLOW_TITLE = "[Ops Navigator] Security Briefing";
 export const SB_WORKFLOW_SEARCH = "Security Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -97,11 +97,15 @@ async function collect(execution_id) {
   const limit = Number(window.scanLimitGB) || 200;
   const shortTitle = (name) => QUERY_TITLES[name][language].split(":")[0];
   const scans = [];
+  // A result as long as the query's own "| limit" may have lost its tail.
+  const rowCapped = [];
   if (window.webSourcesScan) scans.push({ name: shortTitle("web_sources"), gb: Number(window.webSourcesScan) / 1e9, capped: Number(window.webSourcesScan) >= limit * 1e9 * 0.999 });
   for (const name of TASK_QUERIES) {
     try {
       const task = await executionsClient.getTaskExecution({ executionId: execution_id, id: name });
       records[name] = Array.isArray(task.result?.records) ? task.result.records : null;
+      const rows = Number((SECURITY_QUERIES[name].match(/\| limit (\d+)/) ?? [])[1]);
+      if (rows > 0 && records[name] !== null && records[name].length >= rows) rowCapped.push(shortTitle(name));
       const bytes = Number(task.result?.metadata?.grail?.scannedBytes);
       if (Number.isFinite(bytes)) scans.push({ name: shortTitle(name), gb: bytes / 1e9, capped: bytes >= limit * 1e9 * 0.999 });
     } catch (error) {
@@ -112,6 +116,7 @@ async function collect(execution_id) {
   if (Number(window.webSourceCount) === 0 && records.web_access === null) records.web_access = [];
   window.scanLimitGB = limit;
   window.scans = scans;
+  window.rowCapped = rowCapped;
   const span = (Date.parse(window.from) - Date.parse(window.prevFrom)) / 3600000 || 168;
   const { findings, failed } = buildSecurityFindings({ web: records.web_access, windows: records.windows_auth, linux: records.linux_auth, appsec: records.appsec, patterns: records.new_patterns, hours: (Date.parse(window.to) - Date.parse(window.from)) / 3600000 || 1, baseHours: span, prevHours: span }, language);
   let index = new Map();

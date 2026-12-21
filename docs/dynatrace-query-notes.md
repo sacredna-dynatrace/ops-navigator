@@ -1522,3 +1522,9 @@ did not look for was not:
 - `web_access.dql` keeps every request as kind "other" until a second summarize by address, so a denied
   finding carries all requests and the 2xx ones. Same bytes read. The severity does not change with it: a macro
   is answered as well as a user is.
+
+### The row limit cut the attacks first (1.0.117, 2026-12-21)
+
+`web_access.dql` ends in `limit 1000`. Sorted by count, tenant D's week (1,541 denied addresses, 190 attack
+rows, nearly all of 1-10 requests) lost most of the attacks and kept the denials. Denials now sort last. The
+briefing says which query filled its row limit, as the page did already; before, it said nothing.

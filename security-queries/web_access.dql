@@ -49,6 +49,11 @@ fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}, scanLimit
 | fieldsAdd kind = item[kind], count = item[count], hosts = item[hosts], status = item[status], sample = item[sample], okPaths = item[okPaths], okSizes = item[okSizes], first = item[first], last = item[last]
 | fieldsRemove items, item
 | filter kind != "auth_denied" or count * {WEB_SAMPLING} >= 50
-| sort count desc
+// Denials last: a probe is often one or two requests, and tenant D's week had 1,541 denied addresses -
+// by count alone they pushed most of its 190 attack rows past the limit. What falls off now is the
+// smallest denials.
+| fieldsAdd denied = if(kind == "auth_denied", 1, else: 0)
+| sort denied asc, count desc
 | limit 1000
+| fieldsRemove denied
 | fieldsAdd sampling = {WEB_SAMPLING}

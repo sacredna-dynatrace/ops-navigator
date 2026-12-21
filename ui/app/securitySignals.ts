@@ -706,7 +706,7 @@ export function buildSecurityFindings(input: SecInput, language: SecLanguage): {
 
 /** One query's read data: `capped` when it stopped at the scan limit (Grail returns what it read so far). */
 export type SecScan = { name: string; gb: number; capped: boolean };
-export type SecReportWindow = { from: string; to: string; label: string; webSampling: number; scanLimitGB?: number; scans?: SecScan[] };
+export type SecReportWindow = { from: string; to: string; label: string; webSampling: number; scanLimitGB?: number; scans?: SecScan[]; /** The queries whose result filled its row limit. */ rowCapped?: string[] };
 
 const REPORT_TEXT = {
   Korean: {
@@ -714,6 +714,7 @@ const REPORT_TEXT = {
     environment: "환경", window: "기간", sampling: "웹 로그 샘플링", createdAt: "작성", read: "읽은 양",
     readValue: (total: number, limit: number) => "약 " + total.toFixed(1) + " GB (쿼리당 상한 " + String(limit) + " GB)",
     capped: "읽기 상한에 걸려 일부만 읽은 쿼리 (신호가 빠졌을 수 있음)",
+    rowCapped: "결과가 줄 수 한도에 닿아 건수가 적은 신호가 빠졌을 수 있는 쿼리 (웹 접근 로그는 접근 거부가 먼저 빠지고 공격 신호는 남음)",
     samplingValue: (value: number) => (value <= 1 ? "전체" : "1/" + String(value) + " (건수는 추정, 드문 시도는 빠질 수 있음)"),
     summary: "## 요약", agenda: "## 이번 주 리뷰 안건", byGroup: "## 담당 그룹별 현황", details: "## 신호 상세", usual: "## 평소 패턴 (참고)",
     none: "이번 기간에는 보안 신호가 없습니다.", agendaNone: "높음·중간 신호 중 평소와 다른 것이 없습니다.",
@@ -731,6 +732,7 @@ const REPORT_TEXT = {
     environment: "Environment", window: "Window", sampling: "Web log sampling", createdAt: "Created", read: "Data read",
     readValue: (total: number, limit: number) => "about " + total.toFixed(1) + " GB (limit " + String(limit) + " GB per query)",
     capped: "Queries stopped at the scan limit (signals may be missing)",
+    rowCapped: "Queries whose result filled its row limit, so signals with few events may be missing (web access logs drop denials first and keep attacks)",
     samplingValue: (value: number) => (value <= 1 ? "all" : "1/" + String(value) + " (counts are estimates; rare attempts may be missed)"),
     summary: "## Summary", agenda: "## Review agenda this week", byGroup: "## By group", details: "## Signals", usual: "## Usual patterns (for reference)",
     none: "No security signals in this window.", agendaNone: "No high or medium signal out of the usual.",
@@ -785,7 +787,8 @@ export function buildSecurityReport(findings: SecFinding[], failed: string[], wi
   }).filter((row) => row[3] !== "0");
   const summary = t.summary + "\n\n" + (findings.length === 0 ? t.none : "**" + t.counts(count("high"), count("medium"), count("low")) + "**\n\n" + mdTable(["", t.headers.high, t.headers.medium, t.headers.total], byCategory))
     + (failed.length > 0 ? "\n\n⚠️ " + t.failed + ": " + failed.join(", ") : "")
-    + ((window.scans ?? []).some((scan) => scan.capped) ? "\n\n⚠️ " + t.capped + ": " + (window.scans ?? []).filter((scan) => scan.capped).map((scan) => scan.name).join(", ") : "");
+    + ((window.scans ?? []).some((scan) => scan.capped) ? "\n\n⚠️ " + t.capped + ": " + (window.scans ?? []).filter((scan) => scan.capped).map((scan) => scan.name).join(", ") : "")
+    + ((window.rowCapped ?? []).length > 0 ? "\n\n⚠️ " + t.rowCapped + ": " + (window.rowCapped ?? []).join(", ") : "");
   const agendaItems = findings.filter((finding) => finding.severity !== "low" && !finding.usual).slice(0, 10);
   const agenda = t.agenda + "\n\n" + (agendaItems.length === 0 ? t.agendaNone : agendaItems.map((finding, index) =>
     String(index + 1) + ". **" + t.severity[finding.severity] + " · " + finding.title + "** - " + finding.subject + " (" + (groupOf(finding) || "-") + ", " + fmt(finding.count) + ")  \n   " + t.action + ": " + finding.action).join("\n"));

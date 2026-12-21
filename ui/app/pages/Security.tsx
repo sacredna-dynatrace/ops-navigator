@@ -616,7 +616,7 @@ export const Security = () => {
       <div className="security-page">
         <CappedNotice scans={scans} limit={settings.scanLimitGB} />
         {errorEntries.length > 0 && <div className="query-message" role="alert">{errorEntries.map(([name, message]) => `${SECURITY_QUERY_LABELS[name]}: ${message}`).join(" · ")}</div>}
-        {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
+        {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다{truncated.includes("web_access") ? "(웹 접근 로그는 접근 거부가 먼저 빠지고 공격 신호는 남습니다)" : ""}. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
 
         <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} buckets={settings.authBuckets} posture={posture}>

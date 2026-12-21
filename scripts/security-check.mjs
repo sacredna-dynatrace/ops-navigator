@@ -265,6 +265,15 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
   render(`synthetic-${file.replace(/\.json$/, "")}`, set.input, set.window ?? { from: "2026-12-17T23:00:00Z", to: "2026-12-18T00:00:00Z", label: "synthetic", webSampling: 1 }, set.hosts);
 }
 
+// A query that filled its row limit is named in the report, and only then; web attacks sort before denials.
+{
+  const report = (rowCapped) => core.buildSecurityReport([], [], { from: "", to: "", label: "x", webSampling: 1, rowCapped }, "Korean", "", "", () => "-").summary;
+  if (!report(["웹 접근 로그"]).includes("줄 수 한도에 닿아") || report([]).includes("줄 수 한도")) fail("report: the filled row limit is not said, or said without one");
+  else ok("report names a query that filled its row limit");
+  if (!/sort denied asc, count desc\s*\| limit/.test(readFileSync(join(root, "security-queries", "web_access.dql"), "utf8"))) fail("web_access.dql: denials must sort last, or the row limit cuts the attacks");
+  else ok("web_access.dql keeps attacks ahead of denials");
+}
+
 // 4. Saved tenant sets.
 console.log("Saved sets");
 for (const set of existsSync(fixtures) ? readdirSync(fixtures) : []) {
