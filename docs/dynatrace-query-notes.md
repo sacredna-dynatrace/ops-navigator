@@ -1502,3 +1502,23 @@ The Security page and the Security Briefing workflow read logs for security sign
   at most 50,000 records - the newest 15 minutes of tenant D's Linux logs for a 6-hour query - and
   compares no timeframes, so it cannot find a pattern not seen before. Same input, same patterns;
   a line seen once stays literal (the Nessus token).
+
+### Audit-format logons, containers and a denied address's totals (1.0.116, 2026-12-21)
+
+Checked against tenant D's raw logs for one six-hour window. The page's own numbers were right; what it
+did not look for was not:
+
+- Linux hosts that send auth to journald have **no sshd text line in `/var/log/messages`**, only audit lines:
+  `audit[912]: USER_LOGIN pid=... msg='op=login acct="(unknown)" exe=".../sshd-session" addr=10.0.0.9 terminal=ssh res=failed'`.
+  `linux_auth.dql` reads both forms. One failed logon writes several audit lines (USER_AUTH or USER_ACCT, then
+  USER_LOGIN), on some hosts next to the text line, so the count is the **largest** of the three, not their sum.
+- An audit account line's `hostname=` is the account tool's own host name. When it is neither the syslog
+  line's host nor `host.name`, the change happened **inside a container** (a CI runner, an image build): its own
+  finding, low. `'name='` in a parse alternation also matches `hostname=` - that showed container ids as accounts.
+- groupadd and groupdel write every change twice (`op=add-shadow-group`): the shadow line is left out. A group
+  is named only by `id=`, shown as "gid 1021".
+- PAM accounting failures of `ssm-user` under sudo (USER_ACCT, not USER_AUTH) are Systems Manager's noise, not counted.
+- 5038 (file hash invalid) has its own kind. EDR hook libraries can cause it - the action says to confirm.
+- `web_access.dql` keeps every request as kind "other" until a second summarize by address, so a denied
+  finding carries all requests and the 2xx ones. Same bytes read. The severity does not change with it: a macro
+  is answered as well as a user is.

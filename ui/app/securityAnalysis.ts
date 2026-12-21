@@ -111,6 +111,7 @@ export function findingSection(finding: SecFinding, owner: string, mask: Masker)
   const lines = [
     `signal: ${finding.title} (${finding.kind}), severity ${finding.severity}${finding.usual ? ", usual pattern (seen in the window before)" : ""}`,
     `subject: ${finding.subject}; owner group: ${owner}; count: ${finding.count}${finding.before !== null ? ` (window before: ${finding.before})` : ""}`,
+    finding.requests !== null ? `all requests of this address in the same log: ${finding.requests}, of them answered 2xx: ${finding.served ?? "-"}` : "",
     `hosts: ${finding.hosts.join(", ") || "-"}; log: ${finding.source || "-"}`,
     `first and last seen: ${finding.first || "-"} to ${finding.last || "-"}`,
     finding.statuses.length > 0 ? `${finding.category === "appsec" ? "risk and CVE" : "response codes"}: ${finding.statuses.join(", ")}` : "",
@@ -175,6 +176,10 @@ export const KIND_QUESTIONS: Record<string, string[]> = {
   ],
   win_task_created: [
     "Which scheduled task was created, by whom, and what does it run? Tasks that run scripts or binaries from user or temporary folders are suspicious.",
+  ],
+  win_code_integrity: [
+    "Which file failed the integrity check, where is it, and whose software is it as far as its name and path say? Tell apart tampering, disk damage and a security product's own file.",
+    "Did it come with an install, an update or a restart on the same hosts, or alone?",
   ],
   ssh_fail: [
     "Did any logon succeed from a failing source? Answer from the logon outcome evidence before anything else.",

@@ -252,11 +252,13 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
   const set = JSON.parse(readFileSync(join(synthetic, file), "utf8"));
   const { findings } = core.buildSecurityFindings({ ...set.input, hours: hoursOf(set.window ?? { from: "2026-12-17T23:00:00Z", to: "2026-12-18T00:00:00Z" }) }, "Korean");
   for (const expected of set.expect) {
-    const match = findings.find((finding) => finding.kind === expected.kind && (expected.subject === undefined || finding.subject === expected.subject));
+    const match = findings.find((finding) => finding.kind === expected.kind && (expected.subject === undefined || finding.subject === expected.subject) && (expected.key === undefined || finding.key === expected.key));
     if (!match) fail(`${file}: no ${expected.kind}${expected.subject ? " " + expected.subject : ""} finding`);
     else if (expected.severity && match.severity !== expected.severity) fail(`${file}: ${expected.kind} ${match.subject} is ${match.severity}, expected ${expected.severity} - ${expected.why ?? ""}`);
     else if (expected.usual !== undefined && match.usual !== expected.usual) fail(`${file}: ${expected.kind} ${match.subject} usual=${match.usual}, expected ${expected.usual}`);
     else if (expected.hosts !== undefined && match.hosts.length !== expected.hosts) fail(`${file}: ${expected.kind} ${match.subject} on ${match.hosts.length} hosts, expected ${expected.hosts}`);
+    else if (["requests", "served"].some((field) => expected[field] !== undefined && match[field] !== expected[field])) fail(`${file}: ${expected.kind} ${match.subject} has ${match.requests} requests, ${match.served} served`);
+    else if (expected.whyHas !== undefined && !match.why.includes(expected.whyHas)) fail(`${file}: ${expected.kind} ${match.subject} does not say "${expected.whyHas}"`);
     else ok(`${file}: ${expected.kind} ${match.subject} ${match.severity}`);
   }
   if (set.count !== undefined && findings.length !== set.count) fail(`${file}: ${findings.length} findings, expected ${set.count}`);

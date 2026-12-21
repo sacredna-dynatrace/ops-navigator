@@ -46,7 +46,7 @@
     { "kind": "win_logon_fail", "subject": "svc-backup", "severity": "low", "why": "one internal failure" },
     { "kind": "win_logon_fail", "subject": "administrator", "severity": "high", "why": "from an external IP" },
     { "kind": "account_change", "subject": "deploy", "severity": "medium", "hosts": 3, "why": "one change rolled out to three hosts is one finding" },
-    { "kind": "ssh_fail", "subject": "root, admin", "severity": "high" }
+    { "kind": "ssh_fail", "subject": "admin, root", "severity": "high" }
   ],
   "count": 12
 }

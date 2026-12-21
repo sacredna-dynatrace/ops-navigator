@@ -1,0 +1,198 @@
+{
+ "about": "Audit-format Linux lines, Windows 5038 and a denied address's totals (2026-12-21): failed SSH logons only the audit lines have are findings; an account change inside a container is low and apart from the host's own; a group deleted and created again is one finding by its gid; 5038 is a code integrity finding; a denied address carries all its requests and the answered ones - across a /24 they add up.",
+ "window": {
+  "from": "2026-12-20T00:00:00Z",
+  "to": "2026-12-20T06:00:00Z",
+  "label": "6 hours",
+  "webSampling": 1
+ },
+ "input": {
+  "web": [
+   {
+    "kind": "auth_denied",
+    "group": "shop",
+    "source": "/var/log/nginx/access.log",
+    "hosts": [
+     "web-1"
+    ],
+    "status": [
+     "403"
+    ],
+    "okPaths": "0",
+    "okSizes": [],
+    "sample": "GET /api",
+    "first": "2026-12-20T01:00:00Z",
+    "last": "2026-12-20T05:00:00Z",
+    "sampling": 1,
+    "ip": "203.0.113.9",
+    "count": "12000",
+    "requests": "120000",
+    "served": "107000"
+   },
+   {
+    "kind": "auth_denied",
+    "group": "shop",
+    "source": "/var/log/nginx/access.log",
+    "hosts": [
+     "web-1"
+    ],
+    "status": [
+     "403"
+    ],
+    "okPaths": "0",
+    "okSizes": [],
+    "sample": "GET /api",
+    "first": "2026-12-20T01:00:00Z",
+    "last": "2026-12-20T05:00:00Z",
+    "sampling": 1,
+    "ip": "198.51.100.7",
+    "count": "3000",
+    "requests": "3000",
+    "served": "0"
+   },
+   {
+    "kind": "auth_denied",
+    "group": "shop",
+    "source": "/var/log/nginx/access.log",
+    "hosts": [
+     "web-1"
+    ],
+    "status": [
+     "403"
+    ],
+    "okPaths": "0",
+    "okSizes": [],
+    "sample": "GET /api",
+    "first": "2026-12-20T01:00:00Z",
+    "last": "2026-12-20T05:00:00Z",
+    "sampling": 1,
+    "ip": "198.51.100.8",
+    "count": "3000",
+    "requests": "3500",
+    "served": "20"
+   }
+  ],
+  "windows": [
+   {
+    "event": "5038",
+    "host": "app-win-1",
+    "group": "platform",
+    "account": null,
+    "object": "AgentHook64_21608.dll",
+    "now": "2",
+    "before": "0",
+    "ips": [],
+    "sample": "File Name: \\Device\\HarddiskVolume3\\Windows\\System32\\AgentHook64_21608.dll",
+    "first": "2026-12-20T02:00:00Z",
+    "last": "2026-12-20T03:00:00Z"
+   }
+  ],
+  "linux": [
+   {
+    "ips": [
+     "10.0.0.9"
+    ],
+    "accounts": [],
+    "sample": "",
+    "first": "2026-12-20T01:00:00Z",
+    "last": "2026-12-20T05:00:00Z",
+    "container": false,
+    "source": "/var/log/messages",
+    "group": "platform",
+    "kind": "ssh_fail",
+    "host": "lin-1",
+    "count": "286"
+   },
+   {
+    "ips": [],
+    "accounts": [
+     "gid 1021",
+     "gid 1003"
+    ],
+    "sample": "",
+    "first": "2026-12-20T01:00:00Z",
+    "last": "2026-12-20T05:00:00Z",
+    "container": false,
+    "source": "/var/log/messages",
+    "group": "platform",
+    "kind": "account_change",
+    "host": "lin-1",
+    "count": "2"
+   },
+   {
+    "ips": [],
+    "accounts": [
+     "gid 1003",
+     "gid 1021"
+    ],
+    "sample": "",
+    "first": "2026-12-20T01:00:00Z",
+    "last": "2026-12-20T05:00:00Z",
+    "container": false,
+    "source": "/var/log/messages",
+    "group": "platform",
+    "kind": "account_change",
+    "host": "lin-2",
+    "count": "2"
+   },
+   {
+    "ips": [],
+    "accounts": [
+     "gid 1021"
+    ],
+    "sample": "",
+    "first": "2026-12-20T01:00:00Z",
+    "last": "2026-12-20T05:00:00Z",
+    "container": true,
+    "source": "/var/log/messages",
+    "group": "platform",
+    "kind": "account_change",
+    "host": "lin-1",
+    "count": "4"
+   }
+  ],
+  "appsec": []
+ },
+ "expect": [
+  {
+   "kind": "ssh_fail",
+   "subject": "10.0.0.9",
+   "severity": "high",
+   "why": "286 failed logons, whatever the line's form"
+  },
+  {
+   "kind": "account_change",
+   "severity": "medium",
+   "hosts": 2,
+   "why": "the hosts' own change",
+   "key": "account_change|platform|gid 1003, gid 1021|linux"
+  },
+  {
+   "kind": "win_code_integrity",
+   "subject": "AgentHook64_21608.dll",
+   "severity": "medium"
+  },
+  {
+   "kind": "auth_denied",
+   "subject": "203.0.113.9",
+   "severity": "high",
+   "requests": 120000,
+   "served": 107000,
+   "whyHas": "성공한 요청이 거부보다 많습니다"
+  },
+  {
+   "kind": "auth_denied",
+   "subject": "198.51.100.0/24 (2 IP)",
+   "severity": "high",
+   "requests": 6500,
+   "served": 20
+  },
+  {
+   "kind": "account_change",
+   "severity": "low",
+   "key": "account_change|platform|gid 1021|container",
+   "whyHas": "컨테이너 안에서"
+  }
+ ],
+ "count": 6
+}

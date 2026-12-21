@@ -23,8 +23,9 @@ fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}, scanLimit
 | parse line, "LD 'HTTP/' LD '\" ' INT:s2"
 | parse line, "LD ' - ' IPV4:cip ' ' NSPACE ' ' NSPACE ' ' INT:s3"
 | fieldsAdd status = coalesce(if(s1 >= 100 and s1 < 600, s1), if(s2 >= 100 and s2 < 600, s2), if(s3 >= 100 and s3 < 600, s3))
-| fieldsAdd kind = coalesce(kind, if(status == 401 or status == 403, "auth_denied"))
-| filter isNotNull(kind)
+// Every other request stays, as "other", for the address's totals below: 12,000 refusals next to
+// 100,000 answered requests is a client at work, 12,000 out of 12,000 is not.
+| fieldsAdd kind = coalesce(kind, if(status == 401 or status == 403, "auth_denied"), "other")
 // The body size after the status (nginx, Apache) and the path: a site that answers every unknown
 // path with its SPA page or a WAF page answers 200 with one size - on tenant D 1230 bytes for /.env,
 // /config/env.js and /swagger alike. The page tells that from a file that really went out.
@@ -38,10 +39,15 @@ fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}, scanLimit
 | parse line, "'-' SPACE IPADDR:ip2"
 | parse line, "LD:beforeXff ',+'"
 | fieldsAdd ip = toString(coalesce(ip1, if(isNotNull(beforeXff), toIp(arrayLast(splitString(beforeXff, " ")))), cip, ip2))
-| summarize { count = count(), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)),
+| summarize { count = count(), served = countIf(ok), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)),
     okPaths = countDistinct(if(ok, arrayFirst(splitString(path, "?")))), okSizes = collectDistinct(if(ok, bytes), maxLength: 5), first = min(timestamp), last = max(timestamp) },
     by: { kind, ip, group = dt.host_group.id, source = log.source }
 // Single 401/403s are users mistyping or tokens expiring; 50 an IP in the window is a pattern.
+| summarize { requests = sum(count), served = sum(served), items = collectArray(if(kind != "other", record(kind, count, hosts, status, sample, okPaths, okSizes, first, last))) }, by: { ip, group, source }
+| expand item = items
+| filter isNotNull(item)
+| fieldsAdd kind = item[kind], count = item[count], hosts = item[hosts], status = item[status], sample = item[sample], okPaths = item[okPaths], okSizes = item[okSizes], first = item[first], last = item[last]
+| fieldsRemove items, item
 | filter kind != "auth_denied" or count * {WEB_SAMPLING} >= 50
 | sort count desc
 | limit 1000

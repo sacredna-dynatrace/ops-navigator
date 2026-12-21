@@ -4,26 +4,51 @@
 // only, no window before: /var/log/messages is the large one.
 fetch logs, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_BUCKETS}
 | filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "/var/log/messages"})
-| filter contains(content, "sshd") or contains(content, "sudo") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed")
+| filter contains(content, "sshd") or contains(content, "sudo") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "groupdel") or contains(content, "password changed")
+// Audit lines ("audit[912]: USER_LOGIN pid=... msg='op=login acct=... addr=10.0.0.9 terminal=ssh res=failed'"):
+// where auth goes to journald they are the only trace of a logon. The group tools write each change a
+// second time for the shadow file (op=add-shadow-group): left out.
+| fieldsAdd audit = contains(content, " res=success") or contains(content, " res=failed"), failed = contains(content, " res=failed")
+| filter not (audit and contains(content, "-shadow-group"))
 // "Connection closed by invalid user x", "Connection reset by invalid user x" and "Disconnected from invalid user x" follow the attempt's own
 // "Invalid user x from" line: counting them counted every attempt on an unknown user twice.
 // Log4Shell and Shellshock strings in an SSH banner, user name or request: a scanner or an exploit,
 // whatever the logon did (my-env: a Nessus scan's "${jndi:ldap://...nessus.org" every day at 02:40).
 | fieldsAdd kind = if(contains(content, "${jndi:") or contains(content, "${lower:") or contains(content, "${upper:") or contains(content, "${env:") or contains(content, "${::-") or contains(content, "() { :;"), "auth_injection",
     else: if((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from") and not matchesPhrase(content, "Connection reset"), "ssh_fail",
+    else: if(audit and failed and contains(content, "sshd") and (contains(content, "USER_LOGIN") or contains(content, "USER_AUTH") or contains(content, "USER_ACCT")), "ssh_fail",
     else: if(matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root"), "root_login",
+    else: if(audit and not failed and contains(content, "sshd") and contains(content, "USER_LOGIN") and (contains(content, " id=0 ") or contains(content, "acct=\"root\"")), "root_login",
     else: if(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers")), "sudo_fail",
-    else: if(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed"), "account_change",
-    else: null)))))
+    else: if(audit and failed and contains(content, "/sudo\"") and contains(content, "USER_AUTH"), "sudo_fail",
+    else: if(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "groupdel") or contains(content, "password changed"), "account_change",
+    else: null))))))))
 | filter isNotNull(kind)
 | parse content, "LD ' from ' IPADDR:ip"
 // "Disconnecting 13.59.252.124 port 51760: bad service request ${jndi:..." has no " from ": its first address.
 | parse content, "LD IPADDR:anyIp"
-| fieldsAdd ip = if(kind == "auth_injection", coalesce(ip, anyIp), else: ip)
+| parse content, "LD ' addr=' IPADDR:auditIp"
+| fieldsAdd ip = if(kind == "auth_injection", coalesce(ip, anyIp), else: if(audit, auditIp, else: ip))
 | parse content, "LD (' for invalid user ' | ' for ' | 'acct=' | 'name=' | 'user=') NSPACE:account"
-| fieldsAdd account = if(replaceString(account, "\"", "") != "?", replaceString(account, "\"", ""))
-| summarize { count = count(), ips = collectDistinct(ip, maxLength: 10), accounts = collectDistinct(account, maxLength: 10),
+// An audit line names the account in acct="..." - "(unknown)" is a user the server does not have - and
+// a group or a changed user only by its id. Its hostname= is no account ('name=' would match it).
+| parse content, "LD ' acct=\"' LD:auditAccount '\"'"
+| parse content, "LD ' id=' INT:auditId"
+| fieldsAdd auditAccount = if(auditAccount != "?" and not startsWith(auditAccount, "(unknown") and auditAccount != "", auditAccount)
+| fieldsAdd account = if(audit, coalesce(auditAccount, if(kind == "root_login", "root"), if(kind == "account_change" and isNotNull(auditId), concat(if(contains(content, "group"), "gid ", else: "uid "), toString(auditId)))),
+    else: if(replaceString(account, "\"", "") != "?", replaceString(account, "\"", "")))
+// The account tools write their own host name: when it is neither the syslog line's nor the host's, the
+// change was made inside a container (hostname= holds the container id or a build runner's name).
+| parse content, "LD:beforeAudit ' audit'"
+| parse content, "LD ' hostname=' NSPACE:toolHost"
+| fieldsAdd toolHost = lower(arrayFirst(splitString(toolHost, "."))), lineHost = lower(arrayFirst(splitString(arrayLast(splitString(beforeAudit, " ")), "."))), ownHost = lower(arrayFirst(splitString(host.name, ".")))
+| fieldsAdd container = kind == "account_change" and audit and isNotNull(lineHost) and isNotNull(toolHost) and toolHost != "?" and toolHost != lineHost and toolHost != ownHost
+// One failed logon is several audit lines (USER_AUTH or USER_ACCT, then USER_LOGIN), on some hosts next
+// to sshd's own text line: the largest of the three counts, not their sum.
+| summarize { text = countIf(not audit), logins = countIf(audit and contains(content, "USER_LOGIN")), steps = countIf(audit and not contains(content, "USER_LOGIN")), sources = collectDistinct(log.source), ips = collectDistinct(ip, maxLength: 10), accounts = collectDistinct(account, maxLength: 10),
     sample = takeMax(substring(content, from: 0, to: 300)), first = min(timestamp), last = max(timestamp) },
-    by: { kind, host = host.name, group = dt.host_group.id, source = log.source }
+    by: { kind, host = host.name, group = dt.host_group.id, container }
+| fieldsAdd count = arrayMax(array(text, logins, steps)), source = arrayToString(arraySort(sources), delimiter: ", ")
+| fieldsRemove text, logins, steps, sources
 | sort count desc
 | limit 1000

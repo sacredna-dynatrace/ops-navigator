@@ -17,8 +17,8 @@ const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const LINUX_SOURCES = `{"/var/log/secure", "/var/log/auth.log", "/var/log/messages"}`;
 /** The Windows events an investigation reads: logons, lockouts, account and group changes, installs. */
-const WINDOWS_INVESTIGATION_IDS = ["4624", "4625", "4648", "4672", "4720", "4722", "4723", "4724", "4725", "4726", "4728", "4732", "4738", "4740", "4756", "4767", "1102", "4697", "7045", "4698"];
-const WINDOWS_CHANGE_IDS = ["4720", "4722", "4724", "4725", "4726", "4728", "4732", "4738", "4756", "1102", "4697", "7045", "4698"];
+const WINDOWS_INVESTIGATION_IDS = ["4624", "4625", "4648", "4672", "4720", "4722", "4723", "4724", "4725", "4726", "4728", "4732", "4738", "4740", "4756", "4767", "1102", "4697", "7045", "4698", "5038"];
+const WINDOWS_CHANGE_IDS = ["4720", "4722", "4724", "4725", "4726", "4728", "4732", "4738", "4756", "1102", "4697", "7045", "4698", "5038"];
 
 const q = (value: string) => JSON.stringify(value);
 const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
@@ -53,7 +53,7 @@ const ownSpan = (finding: SecFinding, window: EvidenceWindow, cap: number): Evid
  * An account where sshd, sudo and the account tools write it ("for admin ", "user=admin"), not the
  * bare name: "test" alone matched the host web-test-01 on every line of it.
  */
-const accountMatch = (accounts: string[]) => `(${accounts.flatMap((account) => [`user ${account} `, `for ${account} `, `user=${account}`, `name=${account}`, `acct="${account}"`, `USER=${account}`, `'${account}'`, `sudo: ${account} `, `sudo:  ${account} `].map((needle) => `contains(content, ${q(needle)})`)).join(" or ")})`;
+const accountMatch = (accounts: string[]) => `(${accounts.flatMap((account) => [`user ${account} `, `for ${account} `, `user=${account}`, `name=${account}`, `acct="${account}"`, ...(/^[gu]id \d+$/.test(account) ? [` id=${account.slice(4)} `] : []), `USER=${account}`, `'${account}'`, `sudo: ${account} `, `sudo:  ${account} `].map((needle) => `contains(content, ${q(needle)})`)).join(" or ")})`;
 
 /** What ties log lines to the finding: its IPs (up to 5), else its accounts. */
 const linuxNeedles = (finding: SecFinding): { ips: string[]; accounts: string[] } => {
@@ -63,15 +63,24 @@ const linuxNeedles = (finding: SecFinding): { ips: string[]; accounts: string[] 
   return { ips: ips.length > 0 && ips.length <= 5 ? ips : [], accounts };
 };
 
+/** The account and the source of an sshd line, in its own text or in an audit line (acct="x", addr=10.0.0.9). */
+const LINUX_ACCOUNT = `| parse content, "LD ('Invalid user ' | ' for invalid user ' | ' for ' | ' user=') NSPACE:account"
+| parse content, "LD ' acct=\\"' LD:auditAccount '\\"'"
+| fieldsAdd account = coalesce(auditAccount, account)`;
+const LINUX_SOURCE_IP = `| parse content, "LD ' from ' IPADDR:src"
+| parse content, "LD ' addr=' IPADDR:auditSrc"
+| fieldsAdd src = coalesce(src, auditSrc)`;
+const AUDIT_SSH_LOGON = `contains(content, "sshd") and contains(content, "USER_LOGIN") and contains(content, " res=success")`;
+
 const LINUX_KIND_FILTERS: Record<string, string> = {
   auth_injection: `(contains(content, "\${jndi:") or contains(content, "\${lower:") or contains(content, "\${upper:") or contains(content, "\${env:") or contains(content, "\${::-") or contains(content, "() { :;"))`,
-  ssh_fail: `((matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from") and not matchesPhrase(content, "Connection reset"))`,
-  root_login: `(matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root"))`,
-  sudo_fail: `(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers")))`,
-  account_change: `(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed"))`,
+  ssh_fail: `((contains(content, " res=failed") and contains(content, "sshd") and (contains(content, "USER_LOGIN") or contains(content, "USER_AUTH") or contains(content, "USER_ACCT"))) or (matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from") and not matchesPhrase(content, "Connection reset"))`,
+  root_login: `((matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or (${AUDIT_SSH_LOGON} and (contains(content, " id=0 ") or contains(content, "acct=\\"root\\""))))`,
+  sudo_fail: `(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or (contains(content, "USER_AUTH") and contains(content, " res=failed"))))`,
+  account_change: `(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "groupdel") or contains(content, "password changed"))`,
 };
 /** How a Linux auth line ended: a logon, a refused one, sudo, an account change. */
-const LINUX_OUTCOME = `| fieldsAdd outcome = if(matchesPhrase(content, "Accepted"), "logon succeeded",
+const LINUX_OUTCOME = `| fieldsAdd outcome = if(matchesPhrase(content, "Accepted") or (${AUDIT_SSH_LOGON}), "logon succeeded",
     else: if(${LINUX_KIND_FILTERS.ssh_fail}, "logon failed",
     else: if(contains(content, "sudo"), "sudo",
     else: if(${LINUX_KIND_FILTERS.account_change}, "account change", else: "other"))))`;
@@ -242,7 +251,7 @@ ${LINUX_OUTCOME}
     queries.push(query("accounts", "시도한 계정", "없는 계정이 많으면 무작위 대입, 실제 계정이면 표적 공격", span, `${fetchLogs(span)}
 | filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
 | filter ${anyContains(ips)} and ${LINUX_KIND_FILTERS.ssh_fail}
-| parse content, "LD ('Invalid user ' | ' for invalid user ' | ' for ' | ' user=') NSPACE:account"
+${LINUX_ACCOUNT}
 | summarize { attempts = count(), last = max(timestamp) }, by: { account }
 | sort attempts desc
 | limit 200`));
@@ -256,15 +265,15 @@ ${LINUX_OUTCOME}
 | filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
 ${LINUX_OUTCOME}
 | filter outcome == "logon succeeded" or outcome == "logon failed"
-| parse content, "LD ' from ' IPADDR:src"
+${LINUX_SOURCE_IP}
 | fieldsAdd fromFailingSource = in(toString(src), ${sources})
 | summarize { lines = count(), sources = countDistinct(src), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, outcome, fromFailingSource }
 | sort outcome desc, lines desc`));
     queries.push(query("hostAccounts", "시도한 계정 (신호의 호스트)", "없는 계정이 많으면 무작위 대입, 실제 계정이면 표적 공격", span, `${fetchLogs(span)}
 | filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
 | filter ${LINUX_KIND_FILTERS.ssh_fail}
-| parse content, "LD ('Invalid user ' | ' for invalid user ' | ' for ' | ' user=') NSPACE:account"
-| parse content, "LD ' from ' IPADDR:src"
+${LINUX_ACCOUNT}
+${LINUX_SOURCE_IP}
 | fieldsAdd account = coalesce(account, "(빈 계정·해석 불가)")
 | summarize { attempts = count(), sources = countDistinct(src), last = max(timestamp) }, by: { account }
 | sort attempts desc

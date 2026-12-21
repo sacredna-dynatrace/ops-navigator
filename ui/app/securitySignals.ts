@@ -42,6 +42,9 @@ export type SecFinding = {
   provider: string;
   /** Estimated: a sampled read is multiplied back. */
   count: number;
+  /** Repeated denials: every request of the same IP in the same log, and those answered 2xx; null for the other kinds. */
+  requests: number | null;
+  served: number | null;
   /** The window before, where the query reads it; null where it does not. */
   before: number | null;
   /** True when the window before had it as well, at most three times fewer. */
@@ -148,6 +151,11 @@ export const SEC_KINDS: Record<string, Kind> = {
     Korean: { title: "예약 작업 생성", why: "새 예약 작업이 만들어졌습니다(4698). 지속성 확보에 자주 쓰입니다.", action: "작업 이름과 실행 명령이 알려진 것인지 확인하세요." },
     English: { title: "Scheduled task created", why: "A new scheduled task was created (4698), a common way to persist.", action: "Check the task name and its command are known." },
   },
+  win_code_integrity: {
+    category: "system", severity: "medium",
+    Korean: { title: "코드 무결성 실패", why: "Windows가 파일의 해시가 서명과 맞지 않는다고 기록했습니다(5038). 파일이 변조되었거나 디스크 오류로 손상되었거나, 보안 제품의 서명 방식 때문일 수 있습니다.", action: "파일의 경로와 서명자를 확인하세요. 보안 제품(EDR)의 파일로 보이면 그 제품의 알려진 현상인지 담당자나 제조사에 확인하고, 모르는 파일이면 변조로 보고 조사하세요." },
+    English: { title: "Code integrity failure", why: "Windows recorded a file whose hash does not match its signature (5038): it was tampered with, damaged by a disk error, or is a security product's file with its own way of signing.", action: "Check the file's path and signer. If it looks like a security product's (EDR), confirm with its owner or vendor that this is known; treat an unknown file as tampered with." },
+  },
   ssh_fail: {
     category: "logon", severity: "medium",
     Korean: { title: "SSH 로그온 실패", why: "SSH 암호·키 인증 실패나 없는 사용자로의 접속 시도입니다.", action: "출발지가 알려진 곳인지 확인하고, 외부에서 반복되면 SSH 노출(보안 그룹, 암호 인증)을 점검하세요." },
@@ -165,8 +173,8 @@ export const SEC_KINDS: Record<string, Kind> = {
   },
   account_change: {
     category: "account", severity: "medium",
-    Korean: { title: "Linux 계정·그룹 변경", why: "useradd, usermod, groupadd 같은 계정·그룹 변경이 있었습니다.", action: "배포·구성 관리 도구가 한 작업인지 확인하세요. 여러 호스트에서 같은 시각이면 대개 자동화입니다." },
-    English: { title: "Linux account or group change", why: "Accounts or groups changed (useradd, usermod, groupadd).", action: "Check a deployment or configuration tool did it; the same minute on several hosts is usually automation." },
+    Korean: { title: "Linux 계정·그룹 변경", why: "useradd, usermod, groupadd, groupdel 같은 계정·그룹 변경이 있었습니다.", action: "배포·구성 관리 도구가 한 작업인지 확인하세요. 여러 호스트에서 같은 시각이면 대개 자동화입니다." },
+    English: { title: "Linux account or group change", why: "Accounts or groups changed (useradd, usermod, groupadd, groupdel).", action: "Check a deployment or configuration tool did it; the same minute on several hosts is usually automation." },
   },
   auth_injection: {
     category: "logon", severity: "high",
@@ -219,7 +227,7 @@ export const SEC_CATEGORY_TITLES: Record<SecLanguage, Record<SecCategory, string
 export const WINDOWS_KINDS: Record<string, string> = {
   "4625": "win_logon_fail", "4740": "win_lockout", "4720": "win_account_created", "4722": "win_account_enabled", "4724": "win_password_reset",
   "4728": "win_admin_group", "4732": "win_admin_group", "4756": "win_admin_group", "1102": "win_log_cleared", "4697": "win_service_installed",
-  "7045": "win_service_installed", "4698": "win_task_created",
+  "7045": "win_service_installed", "4698": "win_task_created", "5038": "win_code_integrity",
 };
 
 const num = (value: unknown): number => {
@@ -249,7 +257,7 @@ type Draft = Omit<SecFinding, "title" | "why" | "action"> & { notes: string[] };
 
 const draft = (kind: string, fields: Partial<Draft>): Draft => ({
   key: "", kind, category: SEC_KINDS[kind]?.category ?? "system", severity: SEC_KINDS[kind]?.severity ?? "medium",
-  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false,
+  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, requests: null, served: null, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false,
   first: "", last: "", sample: "", notes: [], ...fields,
 });
 
@@ -271,6 +279,8 @@ const fold = (drafts: Draft[], identity: (item: Draft) => string, subject?: (ite
       statuses: unique(items.flatMap((item) => item.statuses)),
       sizes: unique(items.flatMap((item) => item.sizes)).slice(0, 5),
       count: items.reduce((sum, item) => sum + item.count, 0),
+      requests: items.some((item) => item.requests !== null) ? items.reduce((sum, item) => sum + (item.requests ?? 0), 0) : null,
+      served: items.some((item) => item.served !== null) ? items.reduce((sum, item) => sum + (item.served ?? 0), 0) : null,
       before: items.some((item) => item.before !== null) ? items.reduce((sum, item) => sum + (item.before ?? 0), 0) : null,
       first: items.reduce((value, item) => minIso(value, item.first), ""),
       last: items.reduce((value, item) => maxIso(value, item.last), ""),
@@ -322,6 +332,8 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
       statuses: list(record.status),
       sizes: list(record.okSizes).filter((size) => size !== ""),
       count: num(record.count) * sampling,
+      requests: str(record.kind) === "auth_denied" && str(record.requests) !== "" ? num(record.requests) * sampling : null,
+      served: str(record.kind) === "auth_denied" && str(record.served) !== "" ? num(record.served) * sampling : null,
       first: str(record.first),
       last: str(record.last),
       sample: str(record.sample),
@@ -348,6 +360,8 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
       const perHour = item.count / Math.max(1, hours);
       severity = item.external === false ? "low" : perHour >= DENIED_HIGH_PER_HOUR ? "high" : perHour >= DENIED_MEDIUM_PER_HOUR ? "medium" : "low";
       if (item.external === false) notes.push("internal");
+      // Said, not lowered: a macro is answered as well as a user is.
+      if (item.served !== null) notes.push(item.served === 0 ? "none_served" : item.served > item.count ? "mostly_served" : "");
     }
     if (item.kind === "scanner_tool" && SURVEY_SCANNERS.test(item.sample) && !answered) {
       severity = "medium";
@@ -407,9 +421,12 @@ const windowsDrafts = (records: SecRecord[], hours: number, prevHours: number): 
 const linuxDrafts = (records: SecRecord[]): Draft[] => {
   const drafts = records.map((record) => {
     const ips = list(record.ips);
-    const accounts = list(record.accounts);
+    // Sorted: Grail collects them in any order, and the subject is part of the key.
+    const accounts = unique(list(record.accounts));
     const kind = str(record.kind);
+    const container = record.container === true || record.container === "true";
     return draft(kind, {
+      notes: container ? ["container"] : [],
       subject: accounts.length > 0 && kind !== "auth_injection" ? accounts.slice(0, 3).join(", ") : ips[0] ?? "-",
       group: str(record.group) || "-",
       source: str(record.source),
@@ -422,9 +439,10 @@ const linuxDrafts = (records: SecRecord[]): Draft[] => {
       sample: str(record.sample),
     });
   });
-  return fold(drafts, (item) => [item.kind, item.group, item.subject].join("|")).map((item) => {
-    let severity = item.severity;
-    const notes: string[] = [];
+  return fold(drafts, (item) => [item.kind, item.group, item.subject, ...item.notes].join("|")).map((item) => {
+    const container = item.notes.includes("container");
+    let severity = container ? "low" : item.severity;
+    const notes = [...item.notes];
     if (item.kind === "ssh_fail") severity = item.external === true || item.count >= 100 ? "high" : item.count < 5 ? "low" : "medium";
     if (item.kind === "auth_injection" && VULNERABILITY_SCANNERS.test(item.sample)) {
       severity = "medium";
@@ -432,7 +450,7 @@ const linuxDrafts = (records: SecRecord[]): Draft[] => {
     }
     // One scanner rotates its source address every day: the host and group, not the address, identify it.
     const subject = item.kind === "auth_injection" && item.ips.length > 1 ? item.ips[0] + " (" + String(item.ips.length) + " IP)" : item.subject;
-    return { ...item, subject, severity, notes, key: [item.kind, item.group, item.kind === "auth_injection" ? item.hosts.join(",") : item.subject, "linux"].join("|") };
+    return { ...item, subject, severity, notes, key: [item.kind, item.group, item.kind === "auth_injection" ? item.hosts.join(",") : item.subject, container ? "container" : "linux"].join("|") };
   });
 };
 
@@ -458,8 +476,8 @@ const nearUpdate = (steps: PatternHost["steps"], updates: PatternHost["steps"] |
   return steps !== "many" && steps.every((step) => updates.some((update) => step >= update && step <= update + 6));
 };
 
-/** Events that keep their own row on a host that just started logging: policy, account and firewall changes, tampered code. */
-const NOTABLE_EVENTS = ["4719", "4725", "4726", "4738", "4946", "4947", "4948", "4950", "5038"];
+/** Events that keep their own row on a host that just started logging: policy, account and firewall changes. */
+const NOTABLE_EVENTS = ["4719", "4725", "4726", "4738", "4946", "4947", "4948", "4950"];
 
 /**
  * Patterns new_patterns.dql found: new in the window, or five times their usual rate. A Windows change
@@ -540,13 +558,13 @@ const WINDOWS_EVENT_NAMES: Record<SecLanguage, Record<string, string>> = {
   Korean: {
     "16": "Windows Update 관련", "20": "Windows Update 설치 실패", "1796": "보안 부팅 인증서 업데이트", "4656": "개체 핸들 요청", "4670": "개체 권한 변경", "4673": "권한 있는 서비스 호출",
     "4688": "프로세스 생성", "4719": "감사 정책 변경", "4725": "계정 비활성화", "4726": "계정 삭제", "4738": "계정 변경", "4798": "사용자의 그룹 조회", "4799": "보안 그룹 구성원 조회",
-    "4946": "방화벽 규칙 추가", "4947": "방화벽 규칙 변경", "4948": "방화벽 규칙 삭제", "4950": "방화벽 설정 변경", "5038": "코드 무결성: 파일 해시 불일치", "5379": "자격 증명 읽기",
+    "4946": "방화벽 규칙 추가", "4947": "방화벽 규칙 변경", "4948": "방화벽 규칙 삭제", "4950": "방화벽 설정 변경", "5379": "자격 증명 읽기",
     "5447": "WFP 필터 변경", "5449": "WFP 공급자 컨텍스트 변경", "7036": "서비스 상태 변경", "7040": "서비스 시작 유형 변경", "10016": "DCOM 권한 오류", "16385": "소프트웨어 보호 작업 예약",
   },
   English: {
     "16": "Windows Update", "20": "Windows Update failed to install", "1796": "Secure Boot certificate update", "4656": "Handle to an object requested", "4670": "Object permissions changed", "4673": "Privileged service called",
     "4688": "Process created", "4719": "Audit policy changed", "4725": "Account disabled", "4726": "Account deleted", "4738": "Account changed", "4798": "User's groups enumerated", "4799": "Security group members enumerated",
-    "4946": "Firewall rule added", "4947": "Firewall rule modified", "4948": "Firewall rule deleted", "4950": "Firewall setting changed", "5038": "Code integrity: image hash invalid", "5379": "Credentials read",
+    "4946": "Firewall rule added", "4947": "Firewall rule modified", "4948": "Firewall rule deleted", "4950": "Firewall setting changed", "5379": "Credentials read",
     "5447": "WFP filter changed", "5449": "WFP provider context changed", "7036": "Service state changed", "7040": "Service start type changed", "10016": "DCOM permission error", "16385": "Software protection task scheduled",
   },
 };
@@ -622,6 +640,9 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     redirected: "2xx 없이 리다이렉트(3xx)나 거부(4xx/5xx)로만 응답했습니다. 요청한 경로의 내용은 나가지 않았습니다.",
     answered: "2xx로 응답한 요청이 있습니다. 실제로 무엇이 내려갔는지 확인하세요.",
     default_page: "2xx 응답이 모두 이 사이트가 없는 경로에 돌려주는 크기와 같습니다(서로 다른 경로에 같은 크기). SPA 기본 페이지나 WAF 페이지로 보이며, 파일이 실제로 나간 것은 아닐 가능성이 큽니다.",
+    none_served: "이 IP의 요청 가운데 2xx로 성공한 것은 없습니다.",
+    mostly_served: "같은 IP에서 2xx로 성공한 요청이 거부보다 많습니다. 정상 사용자나 연동 프로그램의 일부 요청만 거부되었거나, 여러 사용자가 함께 쓰는 주소일 수 있습니다.",
+    container: "호스트가 아니라 컨테이너 안에서 일어난 변경입니다(감사 로그의 hostname이 호스트와 다름). 이미지 빌드나 CI 러너가 계정을 만드는 것이면 서버의 계정은 바뀌지 않습니다.",
     usual: "이전 기간에도 비슷하게 있었습니다(평소 패턴).",
     survey: "zgrab·masscan은 인터넷 전체를 훑는 스캐너라 공개 서버라면 늘 보입니다. 요청 경로가 알려진 취약점(Exchange, VPN 등)을 노린 것인지 보세요.",
     vuln_scanner: "Nessus·Qualys 같은 취약점 스캐너가 자기 이름을 남긴 점검 문자열입니다. 회사가 맡긴 점검이면 정상이고, 아니면 외부 점검 서비스가 이 서버를 훑고 있다는 뜻입니다.",
@@ -635,6 +656,9 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     redirected: "Answered only with redirects (3xx) or refusals (4xx/5xx), no 2xx: nothing of the requested paths went out.",
     answered: "Some requests were answered with 2xx - check what went out.",
     default_page: "Every 2xx answer had the size this site gives any unknown path (one size for different paths): a SPA or WAF page, most likely not the file itself.",
+    none_served: "Not one request of this IP was answered with 2xx.",
+    mostly_served: "The same IP had more requests answered with 2xx than refused: a user or an integration with only some requests refused, or an address many users share.",
+    container: "The change was made inside a container, not on the host (the audit line's hostname is not the host's). When an image build or a CI runner creates accounts, the server's own accounts stay as they are.",
     usual: "Seen at a similar level in the window before (usual).",
     survey: "zgrab and masscan survey the whole internet; every public server sees them. Look at whether the paths target known vulnerabilities (Exchange, VPN).",
     vuln_scanner: "A vulnerability scanner such as Nessus or Qualys signed the probe: fine if the company ordered the scan; otherwise an outside scanning service is going over this server.",

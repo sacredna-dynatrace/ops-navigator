@@ -13,7 +13,7 @@
 fetch logs, from: "{BASE_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_BUCKETS}
 | filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "Windows Security Log", "Windows System Log"{PATTERN_MESSAGES}})
 | fieldsAdd windows = startsWith(log.source, "Windows")
-| filter windows or contains(content, "sshd") or contains(content, "sudo") or contains(content, " su") or contains(content, "login") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "passwd") or contains(content, "audit")
+| filter windows or contains(content, "sshd") or contains(content, "sudo") or contains(content, " su") or contains(content, "login") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "groupdel") or contains(content, "passwd") or contains(content, "audit")
 | parse content, "WORD SPACE INT SPACE INT ':' INT ':' INT SPACE NSPACE SPACE LD:prog ': ' LD:msg"
 | fieldsAdd prog = if(windows, log.source, else: replacePattern(prog, "'[' INT ']'", ""))
 | filter windows or in(prog, {"sshd", "sshd-session", "sudo", "su", "login", "systemd-logind", "useradd", "userdel", "usermod", "groupadd", "groupdel", "passwd", "chpasswd", "chage", "gpasswd", "audit", "polkitd"})
@@ -23,8 +23,8 @@ fetch logs, from: "{BASE_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_
 | fieldsAdd t = if(windows, t, else: replacePattern(replacePattern(replacePattern(replacePattern(replacePattern(t, "IPADDR", "<ip>"), "'user ' NSPACE", "user <u>"), "'for ' NSPACE ' from'", "for <u> from"), "('USER=' | 'user=' | 'acct=' | 'name=') NSPACE", "<k>=<u>"), "ALPHA* DIGIT ALNUM*", "<x>"))
 | fieldsAdd t = substring(t, from: 0, to: 200)
 // What linux_auth.dql and windows_auth.dql already judge.
-| fieldsAdd known = if(windows, in(winlog.eventid, {"4625", "4720", "4722", "4724", "4728", "4732", "4756", "4740", "1102", "4697", "7045", "4698"}),
-    else: matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure")) or (matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed") or contains(content, "${jndi:") or contains(content, "${lower:") or contains(content, "() { :;"))
+| fieldsAdd known = if(windows, in(winlog.eventid, {"4625", "4720", "4722", "4724", "4728", "4732", "4756", "4740", "1102", "4697", "7045", "4698", "5038"}),
+    else: matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure")) or (matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "groupdel") or contains(content, "password changed") or contains(content, "${jndi:") or contains(content, "${lower:") or contains(content, "() { :;"))
 // A System log event id means nothing without its program: 16 is Windows Update's, HAL's and Kernel-General's.
 | fieldsAdd provider = if(prog == "Windows System Log", winlog.provider)
 // ---- pattern_hours.dql takes the lines above (from FROM) ----
