@@ -16,13 +16,13 @@ import { ASSIST_INTENT, answerLanguage, browserTimeZone, readAnswerLanguage } fr
 import { RefreshControl } from "../components/RefreshControl";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useSecuritySettings, useWebSources } from "../hooks/useSecuritySettings";
-import { SECURITY_QUERY_LABELS, forSecurityWindow, scanOf, securityWindowOf, spanLabel, useSecuritySignals, type ResolvedSecurityWindow, type SecurityQueryOptions, type SecurityScan } from "../hooks/useSecuritySignals";
+import { SECURITY_QUERY_LABELS, securityWindowOf, spanLabel, useSecuritySignals, type ResolvedSecurityWindow, type SecurityQueryOptions, type SecurityScan } from "../hooks/useSecuritySignals";
 import { resolveTimeframe } from "../hooks/useTopologyData";
 import { TRIAGE_EVENT_TYPE, TRIAGE_LABELS, TRIAGE_ORDER, useSecurityPrefs, useSecurityTriage, type Triage, type TriageStatus } from "../hooks/useSecurityTriage";
 import { Masker, analysisQueries, findingSection, questionsFor, sectionOf, securityPrompt, type AnalysisSection } from "../securityAnalysis";
 import { evidenceLines, investigationPayload, investigationQueries, remediationUnits, type EvidenceQuery } from "../securityEvidence";
-import { SECURITY_QUERIES } from "../securityGenerated";
-import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecRecord, type SecSeverity } from "../securitySignals";
+import { scanPatterns, type PatternScanResult } from "../securityPatternScan";
+import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
 import { paletteVars } from "../theme/colors";
 
 const SEVERITY_LABELS: Record<SecSeverity, string> = { high: "높음", medium: "중간", low: "낮음" };
@@ -270,8 +270,8 @@ type AnalyzeState =
   | { kind: "sent"; sections: AnalysisSection[]; prompt: string }
   | { kind: "error"; message: string };
 
-const runQuery = async (query: string, maxResultRecords: number) => {
-  let result = await queryExecutionClient.queryExecute({ body: { query, requestTimeoutMilliseconds: 30_000, maxResultRecords, maxResultBytes: 5_000_000 } });
+const runQuery = async (query: string, maxResultRecords: number, maxResultBytes = 5_000_000) => {
+  let result = await queryExecutionClient.queryExecute({ body: { query, requestTimeoutMilliseconds: 30_000, maxResultRecords, maxResultBytes } });
   while (result.state === "RUNNING" && result.requestToken) {
     result = await queryExecutionClient.queryPoll({ requestToken: result.requestToken, requestTimeoutMilliseconds: 10_000 });
   }
@@ -342,20 +342,21 @@ const PATTERN_MAX_HOURS = 7 * 24;
 type PatternScan =
   | { kind: "idle" }
   | { kind: "running" }
-  | { kind: "done"; key: string; records: SecRecord[]; scan: SecurityScan | null }
+  | ({ kind: "done"; key: string } & PatternScanResult)
   | { kind: "error"; message: string };
 
 /**
  * "처음 보는 패턴 찾기": runs new_patterns.dql on a click - auth log templates and Windows events the
  * comparison span did not have, or far above their rate - and puts what it finds into the table as
- * "처음 보는 로그 패턴" (system changes). Not on every load: it reads the window plus 3 days or more
- * before it - /var/log/messages too only when the administrator switched it on (15 GB a day on tenant D).
+ * "처음 보는 로그 패턴" (system changes). Not on every load: the first search reads the window plus 3 days or
+ * more before it; it stores the hours before the window (securityPatternScan.ts), so the next searches read
+ * the window and the hours since. /var/log/messages only when the administrator switched it on.
  */
 const PatternScanButton = ({ window, scan, found, onRun, ready }: { window: ResolvedSecurityWindow; scan: PatternScan; found: number; onRun: () => void; ready: boolean }) => {
   const tooLong = window.hours > PATTERN_MAX_HOURS;
   const status = tooLong ? "기간이 7일 이하일 때만 찾습니다"
     : scan.kind === "running" ? "이 기간과 앞 기간을 비교하는 중…"
-    : scan.kind === "done" ? `처음 보는 패턴 ${found}건 → 시스템 변경${scan.scan ? ` · ${scan.scan.gb.toFixed(1)} GB${scan.scan.capped ? " (상한에 걸려 일부만 비교)" : ""}` : ""}`
+    : scan.kind === "done" ? `처음 보는 패턴 ${found}건 → 시스템 변경${scan.scan ? ` · ${scan.scan.gb.toFixed(1)} GB${scan.scan.capped ? " (상한에 걸려 일부만 비교)" : ""}` : ""} · ${baseNote(scan, window)}`
     : scan.kind === "error" ? `찾지 못했습니다: ${scan.message}`
     : `이 기간을 앞 ${Math.round(window.baseHours / 24)}일과 비교 (누를 때만 실행)`;
   return (
@@ -367,6 +368,14 @@ const PatternScanButton = ({ window, scan, found, onRun, ready }: { window: Reso
       <span className={scan.kind === "error" ? "security-status-text is-error" : "security-status-text"}>{status}</span>
     </div>
   );
+};
+
+/** Where the span before the window came from: stored hours spare reading 3 days on every search. */
+const baseNote = (scan: PatternScanResult, window: ResolvedSecurityWindow) => {
+  const span = spanLabel(window.baseHours);
+  const gap = scan.gapHours < 0.05 ? "" : `${spanLabel(scan.gapHours)}만 새로 읽음`;
+  if (scan.reused) return `앞 ${span}은 저장된 기준 사용${gap ? `, ${gap}` : ""}`;
+  return `앞 ${span}을 읽어 비교${scan.stored ? " (기준으로 저장, 다음부터는 새로 쌓인 시간만 읽음)" : ""}`;
 };
 
 /** "직전 24시간 12" - the span a finding's "before" count covers: new_patterns' 3 days, windows_auth's 24 hours. */
@@ -384,8 +393,8 @@ const CappedNotice = ({ scans, limit }: { scans: SecurityScan[]; limit: number }
  * notes that used to stack up as banners (sampling, access log files, Security Posture Management,
  * how the pattern search works) folded under "자세히" - the data starts right below.
  */
-const StatusBar = ({ children, scans, limit, sources, window, messages, posture }: {
-  children: React.ReactNode; scans: SecurityScan[]; limit: number; sources: ReturnType<typeof useWebSources>; window: ResolvedSecurityWindow; messages: boolean;
+const StatusBar = ({ children, scans, limit, sources, window, messages, buckets, posture }: {
+  children: React.ReactNode; scans: SecurityScan[]; limit: number; sources: ReturnType<typeof useWebSources>; window: ResolvedSecurityWindow; messages: boolean; buckets: string[];
   posture: { rules: number; clusters: string[] } | null;
 }) => {
   const total = scans.reduce((sum, scan) => sum + scan.gb, 0);
@@ -411,7 +420,10 @@ const StatusBar = ({ children, scans, limit, sources, window, messages, posture 
             웹 접근 로그 파일 {found}개{sources.updatedAt ? ` (${kst(sources.updatedAt)} 확인)` : ""}{found === 0 && sources.sources !== null ? " - access log, IIS W3SVC 파일을 찾지 못해 웹 신호는 읽지 않았습니다" : " - 이 파일들만 이름으로 읽습니다"}{sources.error ? ` (${sources.error})` : ""}.
             {" "}<Button size="condensed" disabled={sources.isRefreshing} onClick={sources.refresh}>{sources.isRefreshing ? "파일 찾는 중…" : "파일 다시 찾기"}</Button>
           </li>
-          <li>처음 보는 패턴 찾기: Linux 인증 로그({files})의 메시지 형태와 Windows 이벤트를 이 기간 앞 {Math.round(window.baseHours / 24)}일과 비교해, 없던 것과 5배 이상 늘어난 것을 '시스템 변경'에 넣습니다. Linux 패턴과 업데이트와 함께 일어난 변경은 '낮음'이라 '낮음 포함'에서 보입니다.</li>
+          <li>처음 보는 패턴 찾기: Linux 인증 로그({files})의 메시지 형태와 Windows 이벤트를 이 기간 앞 {Math.round(window.baseHours / 24)}일과 비교해, 없던 것과 5배 이상 늘어난 것을 '시스템 변경'에 넣습니다. 앞 기간은 시간별로 저장해 두고, 다음 찾기부터는 그 뒤에 쌓인 시간만 읽습니다. Linux 패턴과 업데이트와 함께 일어난 변경은 '낮음'이라 '낮음 포함'에서 보입니다.</li>
+          <li>{buckets.length > 0
+            ? `인증 로그(Windows·Linux·패턴)는 버킷 ${buckets.join(", ")}만 읽습니다.`
+            : "인증 로그(Windows·Linux·패턴)는 모든 버킷에서 찾습니다. Grail은 그 시간의 로그 블록을 함께 읽어서, 인증 로그를 OpenPipeline으로 전용 버킷에 보내고 Settings → Ops Navigator에 버킷 이름을 적으면 읽는 양이 크게 줄어듭니다."}</li>
           {posture && <li>Security Posture Management: 실패한 설정 규칙 {posture.rules}개 ({posture.clusters.join(", ") || "-"}, 기간 끝 2시간). 설정 점검은 이 페이지의 신호가 아닙니다. <NewTab href={appLink("dynatrace.security.posturemanagement")}>Security Posture Management에서 보기</NewTab></li>}
         </ul>
       </details>
@@ -478,15 +490,15 @@ export const Security = () => {
   const settings = useSecuritySettings();
   const webSources = useWebSources(settings.scanLimitGB, !settings.isLoading);
   const queryOptions = useMemo<SecurityQueryOptions | null>(
-    () => (settings.isLoading || webSources.sources === null ? null : { scanLimitGB: settings.scanLimitGB, patternMessages: settings.patternMessages, webSources: webSources.sources }),
-    [settings.isLoading, settings.scanLimitGB, settings.patternMessages, webSources.sources],
+    () => (settings.isLoading || webSources.sources === null ? null : { scanLimitGB: settings.scanLimitGB, patternMessages: settings.patternMessages, webSources: webSources.sources, authBuckets: settings.authBuckets }),
+    [settings.isLoading, settings.scanLimitGB, settings.patternMessages, settings.authBuckets, webSources.sources],
   );
   const { findings, posture, index, tagOptions, isLoading, errors, truncated, scans, refetch } = useSecuritySignals(window, patterns, queryOptions);
   const runPatterns = useCallback(() => {
     if (!queryOptions) return;
     setScan({ kind: "running" });
-    void runQuery(forSecurityWindow(SECURITY_QUERIES.new_patterns, window, queryOptions), 1000).then(({ records, metadata }) => {
-      setScan({ kind: "done", key: windowKey, records, scan: scanOf("new_patterns", metadata, queryOptions.scanLimitGB) });
+    void scanPatterns(window, queryOptions, runQuery).then((result) => {
+      setScan({ kind: "done", key: windowKey, ...result });
     }, (error: unknown) => setScan({ kind: "error", message: error instanceof Error ? error.message : String(error) }));
   }, [window, windowKey, queryOptions]);
   // Another window: the last scan was for the old one.
@@ -575,7 +587,7 @@ export const Security = () => {
         {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
 
-        <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} posture={posture}>
+        <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} buckets={settings.authBuckets} posture={posture}>
           <PatternScanButton window={window} scan={scan} ready={queryOptions !== null} found={findings.filter((finding) => finding.kind === "new_pattern").length} onRun={runPatterns} />
         </StatusBar>
         <div className="security-tiles">

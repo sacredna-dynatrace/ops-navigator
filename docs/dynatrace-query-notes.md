@@ -1470,9 +1470,25 @@ The Security page and the Security Briefing workflow read logs for security sign
   hours before), Linux 3.8 - about 31 GB against about 60 GB for 24 hours at 1 in 10. Windows events
   are compared per hour with the 24 hours before (or the window's length when longer): against the
   6 hours just before, the morning's rise would read as new every day.
-- **The patterns search is still costly where the Windows logs are large:** 39.6 GB for 6 hours plus
-  3 days on tenant D without /var/log/messages - the Security and System logs are read whole to find
-  event ids not seen before. The limit applies to it as well.
+- **The patterns search cost the span read, not the filter (1.0.114).** Tenant D, 6 hours: the
+  auth sources by `log.source` 4.23 GB for 29,292 lines (about 30 MB of text); by
+  `isNotNull(winlog.eventid)`, `winlog.provider` or `dt.process.name` the same; two common event
+  ids 3.52 GB; three rare ones (108 lines) 2.86 GB; the Linux files (24 lines) 2.83 GB. Grail reads
+  the hour's log blocks whatever the field, so no filter makes 6 hours plus 3 days (39.6 GB) cheap.
+  The page now runs new_patterns.dql over the window only and takes the span before it from hours it
+  stored: `pattern_hours.dql` (new_patterns.dql's lines up to its marker, counted per pattern and
+  hour) over the hours not stored yet, kept in app state `security-pattern-hours` (complete hours,
+  10 days, at most 5000 patterns, per settings; `securityPatternBaseline.ts`, checked in
+  test:security). my-env: 7 of 7 records the same as the query over both, first search and an hour
+  later; the later one read 0.17 GB against 1.52. Tenant D: about 4 GB a search after the first.
+  The weekly briefing still reads its week and the week before - it cannot read the page's app state.
+- **A bucket is what Grail can skip.** `fetch logs, bucket: {"x"}` and `filter dt.system.bucket == "x"`
+  both prune: a bucket that does not exist reads 0 bytes (and returns nothing, without an error).
+  Tenant D keeps the auth logs in `default_logs` with everything else. Setting `authBuckets` (and the
+  briefing's input of that name) puts `{AUTH_BUCKETS}` = `, bucket: {...}` into windows_auth,
+  linux_auth, new_patterns and pattern_hours; the settings widget's check lists which buckets held the
+  auth sources in the last 24 hours, so a bucket left out shows. Only once the customer routes these
+  logs to a bucket of their own in OpenPipeline does it cut the read.
 - **Logs app Patterns** (`dt.statistics.clustering.LogPatternExtractor`, callable from apps) clusters
   at most 50,000 records - the newest 15 minutes of tenant D's Linux logs for a 6-hour query - and
   compares no timeframes, so it cannot find a pattern not seen before. Same input, same patterns;

@@ -36,8 +36,11 @@ export const securityWindowOf = (timeframe: { from: string; to: string }): Resol
 export const spanLabel = (hours: number) => (hours < 48 ? `${Math.round(hours * 10) / 10}시간` : `${Math.round((hours / 24) * 10) / 10}일`);
 
 /** What the administrator set and the access log files found - the queries' other placeholders. */
-export type SecurityQueryOptions = { scanLimitGB: number; patternMessages: boolean; webSources: string[] };
-const DEFAULT_OPTIONS: SecurityQueryOptions = { scanLimitGB: 50, patternMessages: false, webSources: [] };
+export type SecurityQueryOptions = { scanLimitGB: number; patternMessages: boolean; webSources: string[]; authBuckets: string[] };
+const DEFAULT_OPTIONS: SecurityQueryOptions = { scanLimitGB: 50, patternMessages: false, webSources: [], authBuckets: [] };
+
+/** {AUTH_BUCKETS}: the auth log queries read only these buckets; none, every bucket. */
+export const bucketParameter = (buckets: string[]) => (buckets.length > 0 ? `, bucket: {${buckets.map((name) => JSON.stringify(name)).join(", ")}}` : "");
 
 /** web_access.dql's {WEB_SOURCES}: the file names as DQL strings; none matches nothing. */
 export const sourceList = (sources: string[]) => (sources.length > 0 ? sources.map((source) => JSON.stringify(source)).join(", ") : '""');
@@ -45,7 +48,7 @@ export const sourceList = (sources: string[]) => (sources.length > 0 ? sources.m
 export const forSecurityWindow = (query: string, window: ResolvedSecurityWindow, options: SecurityQueryOptions = DEFAULT_OPTIONS) => {
   const values: Record<string, string> = {
     FROM: window.from, TO: window.to, PREV_FROM: window.prevFrom, BASE_FROM: window.baseFrom, WEB_SAMPLING: String(window.webSampling),
-    SCAN_LIMIT: String(options.scanLimitGB), WEB_SOURCES: sourceList(options.webSources), PATTERN_MESSAGES: options.patternMessages ? ', "/var/log/messages"' : "",
+    SCAN_LIMIT: String(options.scanLimitGB), WEB_SOURCES: sourceList(options.webSources), PATTERN_MESSAGES: options.patternMessages ? ', "/var/log/messages"' : "", AUTH_BUCKETS: bucketParameter(options.authBuckets),
   };
   return query.replace(/\{([A-Z_]+)\}/g, (match, key: string) => values[key] ?? match);
 };
@@ -63,6 +66,7 @@ export const SECURITY_QUERY_LABELS: Record<SecurityQueryName, string> = {
   hosts: "호스트 태그",
   new_patterns: "처음 보는 로그 패턴",
   web_sources: "웹 로그 파일 목록",
+  pattern_hours: "패턴 비교 기준 (새로 읽은 시간)",
 };
 
 /** What one query read, and whether it stopped at the scan limit (Grail returns what it read so far). */

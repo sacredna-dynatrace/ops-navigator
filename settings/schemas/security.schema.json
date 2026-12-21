@@ -2,7 +2,7 @@
   "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
   "dynatrace": "1",
   "schemaId": "security",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "displayName": "Security page",
   "description": "How much log data the Security page may read per query in this environment. Only users allowed to write app settings can change it.",
   "multiObject": false,
@@ -21,6 +21,13 @@
       "type": "boolean",
       "nullable": false,
       "default": false
+    },
+    "authBuckets": {
+      "displayName": "Buckets holding the auth logs",
+      "description": "Comma-separated Grail bucket names. Empty: every bucket. Set, the Windows, Linux and pattern queries read only these buckets - every bucket that holds Windows Security Log, Windows System Log, /var/log/secure, /var/log/auth.log or /var/log/messages must be listed.",
+      "type": "text",
+      "nullable": false,
+      "default": ""
     }
   }
 }

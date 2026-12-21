@@ -12,6 +12,9 @@
 //    level found in a report gets a set here, so it cannot come back.
 // 4. Every saved tenant set (security-tests/fixtures/<set>/, ignored by git) renders in both languages
 //    without undefined/NaN/[object Object]; the reports go to tmp/security-check.
+// 5. The pattern search's stored hours (securityPatternBaseline.ts): what is reused, read, stored.
+//    --live also takes --buckets "a, b" (the auth log buckets) and skips pattern_hours.dql, which only
+//    the page runs, over the gap before its window.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -50,6 +53,7 @@ if (context) {
   const sampling = Number(argument("--sampling") ?? (hours > 6 ? 10 : 1));
   const scanLimit = Number(argument("--scan-limit") ?? 50);
   const patternMessages = process.argv.includes("--messages");
+  const authBuckets = argument("--buckets") ?? "";
   const to = new Date(Math.floor(Date.now() / 60000) * 60000).toISOString();
   const from = new Date(Date.parse(to) - hours * 3600000).toISOString();
   console.log(`Running the queries for ${from} ~ ${to} on ${environment} (dtctl --context ${context}), web sampling ${sampling}, scan limit ${scanLimit} GB${patternMessages ? ", /var/log/messages in the patterns" : ""}`);
@@ -58,11 +62,11 @@ if (context) {
   writeFileSync(join(target, "window.json"), JSON.stringify({ from, to, label: `${hours}h`, webSampling: sampling, prevHours: Math.max(24, hours) }, null, 1));
   // web_sources first: web_access reads the files it found, as the page and the briefing do.
   let webSources = [];
-  for (const name of ["web_sources", ...QUERY_NAMES.filter((item) => item !== "web_sources")]) {
+  for (const name of ["web_sources", ...QUERY_NAMES.filter((item) => item !== "web_sources" && item !== "pattern_hours")]) {
     const file = join(work, `${name}.dql`);
     // The file list looks over the 7 days up to the window's end, like the page and the briefing.
     const start = name === "web_sources" ? new Date(Date.parse(to) - 7 * 86400000).toISOString() : from;
-    writeFileSync(file, forWindow(readQuery(name), start, to, sampling, { scanLimit, webSources, patternMessages }));
+    writeFileSync(file, forWindow(readQuery(name), start, to, sampling, { scanLimit, webSources, patternMessages, authBuckets }));
     try {
       const output = execFileSync("dtctl", ["--context", context, "query", "-f", file, "-o", "json", "-A", "--max-result-records", "25000"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
       const parsed = JSON.parse(output.slice(output.indexOf("{")));
@@ -269,6 +273,42 @@ for (const set of existsSync(fixtures) ? readdirSync(fixtures) : []) {
   if (input.patterns === null) delete input.patterns;
   const window = read("window") ?? { from: "", to: "", label: set, webSampling: 1 };
   render(set, input, window, read("hosts"));
+}
+
+// 5. The pattern search's stored hours.
+console.log("Pattern baseline");
+{
+  const bundle = join(work, "pattern-baseline.mjs");
+  await build({ entryPoints: [join(root, "ui", "app", "securityPatternBaseline.ts")], outfile: bundle, format: "esm", bundle: true, logLevel: "error" });
+  const B = await import(pathToFileURL(bundle).href + "?" + Date.now());
+  const H = 3600000;
+  const at = (hour) => hour * H;
+  const check = (label, condition) => (condition ? ok(label) : fail(label));
+  const row = (prog, t, hour, n, known = 0) => ({ prog, t, group: "g1", hour: new Date(at(hour)).toISOString(), n, known });
+  // A window from hour 1000.5 (a search at xx:30), 72 hours before it from hour 928.5.
+  const from = at(1000.5);
+  const base = from - 72 * H;
+  const first = B.planPatternRead(null, "s", from, base);
+  check("first search reads the whole span from its first hour", first.reuse === null && first.gapFrom === at(928) && first.gapTo === from);
+  const rows = [row("sshd", "a", 930, 5), row("sshd", "a", 1000, 2), row("Windows Security Log", "4673", 950, 7, 1)];
+  const stored = B.nextPatternHours(first, rows, "s", true, null);
+  check("stores complete hours only (not the hour the window starts in)", stored && stored.from === 928 && stored.to === 1000 && stored.keys["sshd\ta\tg1"].h[1000] === undefined && stored.keys["sshd\ta\tg1"].h[930] === 5);
+  const baseline = B.patternBaseline(first, rows);
+  check("the partial hour still counts for this search", baseline.get("sshd\ta\tg1").before === 7 && baseline.get("Windows Security Log\t4673\tg1").known === true);
+  const later = B.planPatternRead(stored, "s", at(1003.25), at(1003.25) - 72 * H);
+  check("a later search reuses the stored hours and reads only the gap", later.reuse === stored && later.gapFrom === at(1000) && later.gapTo === at(1003.25));
+  const laterBase = B.patternBaseline(later, [row("sshd", "a", 1001, 1)]);
+  check("the stored hours before the span's first hour are left out", laterBase.get("sshd\ta\tg1").before === 1 + 0 && !laterBase.has("x"));
+  check("other settings do not reuse", B.planPatternRead(stored, "other", at(1003), at(931)).reuse === null);
+  check("a window before the stored hours reads its whole span", B.planPatternRead(stored, "s", at(950), at(878)).reuse === null);
+  const past = B.planPatternRead(stored, "s", at(980), at(908));
+  check("a past window does not move the stored hours back", B.nextPatternHours(past, [], "s", true, stored) === null);
+  check("an incomplete read is not stored", B.nextPatternHours(later, [], "s", false, stored) === null);
+  const merged = B.nextPatternHours(later, [row("sshd", "a", 1001, 1), row("sshd", "b", 1003, 4)], "s", true, stored);
+  check("a later search extends the stored hours", merged && merged.from === 928 && merged.to === 1003 && merged.keys["sshd\ta\tg1"].h[1001] === 1 && merged.keys["sshd\tb\tg1"] === undefined);
+  const window = B.withPatternBaseline([{ prog: "sshd", t: "a", group: "g1", now: 3, before: 0, knownLines: 0 }, { prog: "sshd", t: "z", group: "g1", now: 1, before: 0, knownLines: 0 }], baseline);
+  check("window records get the span's count; unseen ones stay new", window[0].before === 7 && window[1].before === 0);
+  check("stored state parses back", B.parsePatternHours(JSON.stringify(merged))?.to === 1003 && B.parsePatternHours("{}") === null && B.parsePatternHours("not json") === null);
 }
 
 console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);

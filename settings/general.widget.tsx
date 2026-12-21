@@ -1,9 +1,10 @@
 import { Button } from "@dynatrace/strato-components/buttons";
 import { AppRoot } from "@dynatrace/strato-components/core";
-import { FormField, Label, NumberInputV2, Switch } from "@dynatrace/strato-components/forms";
+import { FormField, Label, NumberInputV2, Switch, TextInput } from "@dynatrace/strato-components/forms";
 import { Divider, Flex } from "@dynatrace/strato-components/layouts";
 import { Heading, Paragraph } from "@dynatrace/strato-components/typography";
 import { appSettingsObjectsClient } from "@dynatrace-sdk/client-app-settings-v2";
+import { queryExecutionClient } from "@dynatrace-sdk/client-query";
 import React, { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -22,11 +23,40 @@ const DEFAULT_LIMIT = 50;
 
 type Saved = { objectId: string; version: string } | null;
 type Pages = { showStarfield: boolean };
-type Security = { scanLimitGB: number; patternMessages: boolean };
+type Security = { scanLimitGB: number; patternMessages: boolean; authBuckets: string };
 type Item<T> = { objectId: string; version: string; value?: Partial<Record<keyof T, unknown>> } | undefined;
 
 const DEFAULT_PAGES: Pages = { showStarfield: true };
-const DEFAULT_SECURITY: Security = { scanLimitGB: DEFAULT_LIMIT, patternMessages: false };
+const DEFAULT_SECURITY: Security = { scanLimitGB: DEFAULT_LIMIT, patternMessages: false, authBuckets: "" };
+
+const AUTH_SOURCES = ["Windows Security Log", "Windows System Log", "/var/log/secure", "/var/log/auth.log", "/var/log/messages"];
+const BUCKET_NAME = /^[A-Za-z0-9_-]{1,100}$/;
+const bucketList = (value: string) => value.split(/[\s,]+/).filter(Boolean);
+
+/**
+ * Where the auth logs of the last 24 hours are, against the buckets typed: a misspelt bucket reads
+ * nothing without an error, and a log left in another bucket would no longer be read.
+ */
+async function checkBuckets(buckets: string[]): Promise<string> {
+  const sources = AUTH_SOURCES.map((source) => JSON.stringify(source)).join(", ");
+  const query = `fetch logs, from: now()-24h, scanLimitGBytes: 20
+| filter in(log.source, {${sources}})
+| summarize lines = count(), by: { bucket = dt.system.bucket, log.source }`;
+  let response = await queryExecutionClient.queryExecute({ body: { query, requestTimeoutMilliseconds: 60_000, maxResultRecords: 200 } });
+  while (response.state === "RUNNING" && response.requestToken) {
+    response = await queryExecutionClient.queryPoll({ requestToken: response.requestToken, requestTimeoutMilliseconds: 10_000 });
+  }
+  const textOf = (value: unknown) => (typeof value === "string" ? value : "");
+  const rows = (response.result?.records ?? []).map((record) => ({ bucket: textOf(record?.bucket), source: textOf(record?.["log.source"]), lines: Number(record?.lines ?? 0) }));
+  if (rows.length === 0) return "No auth log lines in the last 24 hours in any bucket (or not readable with your permissions).";
+  const inside = rows.filter((row) => buckets.includes(row.bucket));
+  const outside = rows.filter((row) => !buckets.includes(row.bucket));
+  const describe = (list: typeof rows) => list.map((row) => `${row.source} in ${row.bucket} (${row.lines.toLocaleString()} lines)`).join("; ");
+  return [
+    inside.length > 0 ? `Read: ${describe(inside)}.` : "None of these buckets held auth log lines in the last 24 hours.",
+    outside.length > 0 ? `Not read with this setting: ${describe(outside)}.` : "Every auth log line of the last 24 hours is in these buckets.",
+  ].join(" ");
+}
 
 const errorText = (error: unknown) => String((error as Error)?.message ?? error);
 
@@ -59,7 +89,8 @@ const OpsNavigatorSettingsWidget = () => {
     setStoredPages(nextPages);
     setSavedSecurity(securityItem ? { objectId: securityItem.objectId, version: securityItem.version } : null);
     const limit = Number(securityItem?.value?.scanLimitGB);
-    const nextSecurity = { scanLimitGB: Number.isFinite(limit) && limit >= 1 ? limit : DEFAULT_LIMIT, patternMessages: securityItem?.value?.patternMessages === true };
+    const nextSecurity = { scanLimitGB: Number.isFinite(limit) && limit >= 1 ? limit : DEFAULT_LIMIT, patternMessages: securityItem?.value?.patternMessages === true,
+      authBuckets: typeof securityItem?.value?.authBuckets === "string" ? securityItem.value.authBuckets : "" };
     setSecurity(nextSecurity);
     setStoredSecurity(nextSecurity);
   }, []);
@@ -73,9 +104,20 @@ const OpsNavigatorSettingsWidget = () => {
       });
   }, [load]);
 
-  const valid = Number.isInteger(security.scanLimitGB) && security.scanLimitGB >= 1 && security.scanLimitGB <= 5000;
+  const buckets = bucketList(security.authBuckets);
+  const badBuckets = buckets.filter((name) => !BUCKET_NAME.test(name));
+  const valid = Number.isInteger(security.scanLimitGB) && security.scanLimitGB >= 1 && security.scanLimitGB <= 5000 && badBuckets.length === 0;
+  const [bucketCheck, setBucketCheck] = useState("");
+  const [checking, setChecking] = useState(false);
+  const runCheck = () => {
+    setChecking(true);
+    setBucketCheck("");
+    checkBuckets(buckets)
+      .then(setBucketCheck, (error: unknown) => setBucketCheck(`Could not check: ${errorText(error)}`))
+      .finally(() => setChecking(false));
+  };
   const pagesChanged = pages.showStarfield !== storedPages.showStarfield;
-  const securityChanged = security.scanLimitGB !== storedSecurity.scanLimitGB || security.patternMessages !== storedSecurity.patternMessages;
+  const securityChanged = security.scanLimitGB !== storedSecurity.scanLimitGB || security.patternMessages !== storedSecurity.patternMessages || security.authBuckets.trim() !== storedSecurity.authBuckets;
   const disabled = status !== "ready";
 
   const save = () => {
@@ -83,7 +125,7 @@ const OpsNavigatorSettingsWidget = () => {
     setMessage("");
     const writes = [
       ...(pagesChanged ? [write("pages", savedPages, pages)] : []),
-      ...(securityChanged ? [write("security", savedSecurity, security)] : []),
+      ...(securityChanged ? [write("security", savedSecurity, { ...security, authBuckets: buckets.join(", ") })] : []),
     ];
     Promise.all(writes)
       .then(load)
@@ -132,8 +174,22 @@ const OpsNavigatorSettingsWidget = () => {
       </FormField>
       <Paragraph>
         Some Linux distributions write sshd, sudo and audit lines only to /var/log/messages. That file is read whole - on a large environment 15 GB a day,
-        read for the window and the 3 days before it. Off, the search reads /var/log/secure and /var/log/auth.log; the other Security signals read /var/log/messages either way.
+        read for the window and the 3 days before it on the first search. Off, the search reads /var/log/secure and /var/log/auth.log; the other Security signals read /var/log/messages either way.
       </Paragraph>
+      <FormField>
+        <Label>Buckets holding the auth logs (empty: every bucket)</Label>
+        <TextInput value={security.authBuckets} onChange={(next) => setSecurity((current) => ({ ...current, authBuckets: next }))} disabled={disabled} placeholder="e.g. security_logs" />
+      </FormField>
+      {badBuckets.length > 0 && <Paragraph>Not a bucket name: {badBuckets.join(", ")}. Use letters, digits, _ and -, separated by commas.</Paragraph>}
+      <Paragraph>
+        Grail cannot read only the auth lines: it reads the log blocks of the hours asked for (on a large environment about 4 GB for 30 MB of auth logs in 6 hours).
+        Route Windows Security Log, Windows System Log and /var/log/secure, auth.log (and messages) to a bucket of their own in OpenPipeline and name it here:
+        the Windows, Linux and pattern queries then read only that bucket. A bucket that still holds any of these logs must be listed too, or its lines are no longer read.
+      </Paragraph>
+      <Button variant="default" disabled={checking || buckets.length === 0 || badBuckets.length > 0} onClick={runCheck}>
+        {checking ? "Checking…" : "Check where the auth logs are"}
+      </Button>
+      {bucketCheck && <Paragraph>{bucketCheck}</Paragraph>}
 
       <Button variant="emphasized" color="primary" disabled={disabled || !(pagesChanged || securityChanged) || !valid} onClick={save}>
         {status === "saving" ? "Saving…" : "Save"}

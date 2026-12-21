@@ -1,6 +1,7 @@
 // Writes ui/app/securityGenerated.ts: the Security page's and the Security Briefing workflow's DQL
 // from security-queries/*.dql ({FROM} {TO} {PREV_FROM} {BASE_FROM} for the windows, {WEB_SAMPLING} and
-// {WEB_SOURCES} for the access logs, {SCAN_LIMIT} the cap per query, {PATTERN_MESSAGES} /var/log/messages), and SECURITY_CORE_JS - ui/app/securitySignals.ts as plain JavaScript for the workflow's
+// {WEB_SOURCES} for the access logs, {SCAN_LIMIT} the cap per query, {PATTERN_MESSAGES} /var/log/messages,
+// {AUTH_BUCKETS} the buckets the auth log queries read; pattern_hours.dql's {PATTERN_LINES} is new_patterns.dql's head), and SECURITY_CORE_JS - ui/app/securitySignals.ts as plain JavaScript for the workflow's
 // scripts, so the report and the page judge the same records the same way.
 //   node scripts/gen-security-queries.mjs          write the file
 //   node scripts/gen-security-queries.mjs --check  fail when the file is out of step
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const target = join(root, "ui", "app", "securityGenerated.ts");
 
-export const QUERY_NAMES = ["web_access", "windows_auth", "linux_auth", "appsec", "hosts", "new_patterns", "web_sources"];
+export const QUERY_NAMES = ["web_access", "windows_auth", "linux_auth", "appsec", "hosts", "new_patterns", "web_sources", "pattern_hours"];
 
 /** new_patterns.dql's comparison span: the 3 days before the window, or the window's own length when longer. */
 export const BASE_SPAN_MIN = 3 * 86400000;
@@ -22,16 +23,37 @@ export const PREV_SPAN_MIN = 86400000;
 /** web_access.dql's {WEB_SOURCES}: the file names as DQL strings; none matches nothing. */
 export const sourceList = (sources) => (sources.length > 0 ? sources.map((source) => JSON.stringify(String(source))).join(", ") : '""');
 
-export const readQuery = (name) => readFileSync(join(root, "security-queries", `${name}.dql`), "utf8").replace(/\r\n/g, "\n").trimEnd();
+const readFile = (name) => readFileSync(join(root, "security-queries", `${name}.dql`), "utf8").replace(/\r\n/g, "\n").trimEnd();
+
+/** The line in new_patterns.dql up to which pattern_hours.dql shares its lines. */
+const PATTERN_LINES_END = "// ---- pattern_hours.dql takes the lines above";
+
+/** A query's text; pattern_hours.dql gets new_patterns.dql's lines (without its header) read from FROM. */
+export const readQuery = (name) => {
+  const query = readFile(name);
+  if (name !== "pattern_hours") return query;
+  const source = readFile("new_patterns");
+  const end = source.indexOf(PATTERN_LINES_END);
+  if (end < 0) throw new Error("new_patterns.dql lost its '" + PATTERN_LINES_END + "' line");
+  const lines = source.slice(source.indexOf("\nfetch ") + 1, end).trimEnd().replace('from: "{BASE_FROM}"', 'from: "{FROM}"');
+  return query.replace("{PATTERN_LINES}", () => lines);
+};
+
+/** {AUTH_BUCKETS}: the fetch's bucket list, or nothing for every bucket. Names that are not bucket names are left out. */
+export const bucketNames = (value) => String(value ?? "").split(/[\s,]+/).filter((name) => /^[A-Za-z0-9_-]{1,100}$/.test(name));
+export const bucketParameter = (value) => {
+  const names = bucketNames(value);
+  return names.length > 0 ? `, bucket: {${names.map((name) => JSON.stringify(name)).join(", ")}}` : "";
+};
 
 /** The queries for one window: from/to as ISO strings; options as the page's settings give them. */
-export const forWindow = (query, from, to, webSampling, { scanLimit = 50, webSources = [], patternMessages = false } = {}) => {
+export const forWindow = (query, from, to, webSampling, { scanLimit = 50, webSources = [], patternMessages = false, authBuckets = "" } = {}) => {
   const start = Date.parse(from);
   const end = Date.parse(to);
   const iso = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
   const values = { FROM: iso(start), TO: iso(end), PREV_FROM: iso(start - Math.max(PREV_SPAN_MIN, end - start)), BASE_FROM: iso(start - Math.max(BASE_SPAN_MIN, end - start)), WEB_SAMPLING: String(webSampling),
-    SCAN_LIMIT: String(scanLimit), SOURCE_SAMPLING: "1000", WEB_SOURCES: sourceList(webSources), PATTERN_MESSAGES: patternMessages ? ', "/var/log/messages"' : "" };
-  return query.replace(/\{(FROM|TO|PREV_FROM|BASE_FROM|WEB_SAMPLING|SCAN_LIMIT|SOURCE_SAMPLING|WEB_SOURCES|PATTERN_MESSAGES)\}/g, (_, key) => values[key]);
+    SCAN_LIMIT: String(scanLimit), SOURCE_SAMPLING: "1000", WEB_SOURCES: sourceList(webSources), PATTERN_MESSAGES: patternMessages ? ', "/var/log/messages"' : "", AUTH_BUCKETS: bucketParameter(authBuckets) };
+  return query.replace(/\{(FROM|TO|PREV_FROM|BASE_FROM|WEB_SAMPLING|SCAN_LIMIT|SOURCE_SAMPLING|WEB_SOURCES|PATTERN_MESSAGES|AUTH_BUCKETS)\}/g, (_, key) => values[key]);
 };
 
 export const coreJs = () => {

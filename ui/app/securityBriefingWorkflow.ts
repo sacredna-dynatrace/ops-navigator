@@ -12,7 +12,7 @@ import { SECURITY_CORE_JS, SECURITY_QUERIES, type SecurityQueryName } from "./se
  *
  * No SDK imports: the page and a plain Node script both build it.
  */
-export const SB_TEMPLATE_VERSION = 3;
+export const SB_TEMPLATE_VERSION = 4;
 export const SB_WORKFLOW_TITLE = "[Ops Navigator] Security Briefing";
 export const SB_WORKFLOW_SEARCH = "Security Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */
@@ -41,10 +41,12 @@ export type SbInput = {
   scanLimitGB: number;
   /** Whether "patterns not seen before" reads /var/log/messages too (read whole: 15 GB a day on tenant D). */
   patternMessages: boolean;
+  /** The buckets holding the auth logs ("security_logs, default_logs"): the auth queries read only these. Empty: every bucket. */
+  authBuckets: string;
 };
 
 export const SB_WEB_SAMPLINGS = [10, 100] as const;
-export const DEFAULT_SB_INPUT: SbInput = { delivery: "both", language: "Korean", emails: { to: [], cc: [], bcc: [] }, webSampling: 10, groupBy: "", weekEnding: "", scanLimitGB: 200, patternMessages: false };
+export const DEFAULT_SB_INPUT: SbInput = { delivery: "both", language: "Korean", emails: { to: [], cc: [], bcc: [] }, webSampling: 10, groupBy: "", weekEnding: "", scanLimitGB: 200, patternMessages: false, authBuckets: "" };
 export const SB_SCAN_LIMITS = [100, 200, 500] as const;
 export const SB_DAYS = [
   { value: "1", label: "월" }, { value: "2", label: "화" }, { value: "3", label: "수" }, { value: "4", label: "목" }, { value: "5", label: "금" },
@@ -63,6 +65,7 @@ const QUERY_TITLES: Record<SecurityQueryName, Record<SbLanguage, string>> = {
   hosts: { Korean: "호스트와 태그", English: "Hosts and tags" },
   new_patterns: { Korean: "처음 보는 로그 패턴: 인증 로그 템플릿·Windows 이벤트 (이전 주와 비교)", English: "Log patterns not seen before: auth log templates and Windows events (against the week before)" },
   web_sources: { Korean: "웹 로그 파일 목록: 이번 주의 access log 파일 (1/1000 샘플)", English: "Web log files: this week's access log files (1 in 1000 sample)" },
+  pattern_hours: { Korean: "패턴 비교 기준: 패턴별 시간당 줄 수 (Security 페이지만)", English: "Pattern baseline: lines per pattern and hour (the Security page only)" },
 };
 
 const QUERIES_JS = `const SECURITY_QUERIES = ${JSON.stringify(SECURITY_QUERIES)};
@@ -70,7 +73,7 @@ const QUERY_TITLES = ${JSON.stringify(QUERY_TITLES)};
 const TASK_QUERIES = ${JSON.stringify(TASK_QUERIES)};
 const forWindow = (query, window) => {
   const values = { FROM: window.from, TO: window.to, PREV_FROM: window.prevFrom, BASE_FROM: window.prevFrom, WEB_SAMPLING: window.webSampling,
-    SCAN_LIMIT: window.scanLimitGB ?? 200, SOURCE_SAMPLING: 1000, WEB_SOURCES: window.webSources ?? '""', PATTERN_MESSAGES: window.patternMessagesDql ?? "" };
+    SCAN_LIMIT: window.scanLimitGB ?? 200, SOURCE_SAMPLING: 1000, WEB_SOURCES: window.webSources ?? '""', PATTERN_MESSAGES: window.patternMessagesDql ?? "", AUTH_BUCKETS: window.authBucketsDql ?? "" };
   return query.replace(/\\{([A-Z_]+)\\}/g, (match, key) => key in values ? String(values[key]) : match);
 };
 `;
@@ -185,6 +188,8 @@ export default async function ({ execution_id }) {
   const limit = Math.round(Number(pick("scanLimitGB")));
   const scanLimitGB = Number.isFinite(limit) && limit >= 1 && limit <= 5000 ? limit : 200;
   const patternMessages = pick("patternMessages") === true || String(pick("patternMessages")) === "true";
+  // Bucket names only; anything else is left out, so the input cannot add to the query.
+  const authBuckets = [...new Set(String(pick("authBuckets") ?? "").split(",").flatMap((part) => part.trim().split(" ")).filter((name) => /^[A-Za-z0-9_-]{1,100}$/.test(name)))];
   const query = WEB_SOURCES_QUERY.replace("{FROM}", iso(start)).replace("{TO}", iso(end)).replace("{SOURCE_SAMPLING}", "1000").replace("{SCAN_LIMIT}", String(scanLimitGB));
   let sources = [];
   let webSourcesScan = 0;
@@ -204,6 +209,7 @@ export default async function ({ execution_id }) {
   return {
     from: iso(start), to: iso(end), prevFrom: iso(start - 7 * DAY), label: day(start) + " ~ " + day(end - DAY), webSampling, delivery, language, groupBy,
     scanLimitGB, patternMessages, patternMessagesDql: patternMessages ? ', "/var/log/messages"' : "",
+    authBuckets: authBuckets.join(", "), authBucketsDql: authBuckets.length > 0 ? ", bucket: {" + authBuckets.map((name) => JSON.stringify(name)).join(", ") + "}" : "",
     webSources, webSourceCount: webSourcesError ? -1 : sources.length, webSourcesScan, webSourcesError,
   };
 }
@@ -305,7 +311,7 @@ const query = (name: SecurityQueryName, x: number): TaskDefinition => {
   const window = (key: string) => `{{ result("${SB_WINDOW_TASK}")["${key}"] }}`;
   const values: Record<string, string> = {
     FROM: window("from"), TO: window("to"), PREV_FROM: window("prevFrom"), BASE_FROM: window("prevFrom"), WEB_SAMPLING: window("webSampling"),
-    SCAN_LIMIT: window("scanLimitGB"), SOURCE_SAMPLING: "1000", WEB_SOURCES: window("webSources"), PATTERN_MESSAGES: window("patternMessagesDql"),
+    SCAN_LIMIT: window("scanLimitGB"), SOURCE_SAMPLING: "1000", WEB_SOURCES: window("webSources"), PATTERN_MESSAGES: window("patternMessagesDql"), AUTH_BUCKETS: window("authBucketsDql"),
   };
   return {
     action: "dynatrace.automations:execute-dql-query",
@@ -409,12 +415,12 @@ const DAY_NAMES: Record<string, string> = { "0": "일", "1": "월", "2": "화", 
 /** A saved workflow's settings in one line for the Automation page, or null when not this template's shape. */
 export const summarizeSecurityWorkflow = (input: unknown, trigger: unknown): string | null => {
   if (typeof input !== "object" || input === null) return null;
-  const { delivery, language, emails, webSampling, groupBy, weekEnding, scanLimitGB, patternMessages } = input as Partial<SbInput>;
+  const { delivery, language, emails, webSampling, groupBy, weekEnding, scanLimitGB, patternMessages, authBuckets } = input as Partial<SbInput>;
   if (delivery !== "email" && delivery !== "notebook" && delivery !== "both") return null;
   const cron = (trigger as { schedule?: { trigger?: { cron?: unknown } } } | undefined)?.schedule?.trigger?.cron;
   const parts = typeof cron === "string" ? cron.split(" ") : [];
   const when = parts.length === 5 ? `매주 ${DAY_NAMES[parts[4]] ?? parts[4]}요일 ${parts[1].padStart(2, "0")}:${parts[0].padStart(2, "0")} KST` : "스케줄 없음";
   const recipients = emails?.to?.length ? ` (${emails.to.join(", ")})` : "";
   const how = delivery === "notebook" ? "노트북" : delivery === "both" ? `이메일${recipients} + 노트북` : `이메일${recipients}`;
-  return [when, how, language === "English" ? "English" : "한국어", `웹 로그 1/${webSampling ?? 10}`, `쿼리당 상한 ${scanLimitGB ?? 200} GB`, patternMessages ? "패턴에 messages 포함" : "", groupBy ? `담당: 태그 ${groupBy}` : "담당: 호스트 그룹", weekEnding ? `기준 주 고정 ${weekEnding}` : ""].filter(Boolean).join(" / ");
+  return [when, how, language === "English" ? "English" : "한국어", `웹 로그 1/${webSampling ?? 10}`, `쿼리당 상한 ${scanLimitGB ?? 200} GB`, patternMessages ? "패턴에 messages 포함" : "", authBuckets ? `인증 로그 버킷 ${authBuckets}` : "", groupBy ? `담당: 태그 ${groupBy}` : "담당: 호스트 그룹", weekEnding ? `기준 주 고정 ${weekEnding}` : ""].filter(Boolean).join(" / ");
 };

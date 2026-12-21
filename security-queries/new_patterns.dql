@@ -4,11 +4,13 @@
 // already judge (known) are left out. Windows Update's own events (19/43/44) come back as well: a change
 // on a host that installed updates in the window is most likely the update's (tenant D's patch day:
 // firewall rules added on 30 hosts in the minute of the update).
-// Costly - the window plus {BASE_FROM} before it: the page runs it on a click, the weekly briefing once
-// a week. /var/log/messages only when the administrator switched it on: it is read
+// Costly - the window plus {BASE_FROM} before it: the weekly briefing reads both once a week. The page
+// reads the window only (BASE_FROM = FROM) and takes the span before it from the hours it stored
+// (pattern_hours.dql, securityPatternBaseline.ts): Grail reads about as much for a rare event id as for
+// every line, so what costs is the span read, not the filter (tenant D: 2.9 GB for 108 lines in 6 hours). /var/log/messages only when the administrator switched it on: it is read
 // whole, 15 GB a day on tenant D, where its auth lines showed nothing new. "ALPHA* DIGIT ALNUM*": a Nessus scan's
 // random token changed every day's template until tokens with digits were taken out.
-fetch logs, from: "{BASE_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
+fetch logs, from: "{BASE_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_BUCKETS}
 | filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "Windows Security Log", "Windows System Log"{PATTERN_MESSAGES}})
 | fieldsAdd windows = startsWith(log.source, "Windows")
 | filter windows or contains(content, "sshd") or contains(content, "sudo") or contains(content, " su") or contains(content, "login") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "passwd") or contains(content, "audit")
@@ -23,6 +25,7 @@ fetch logs, from: "{BASE_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
 // What linux_auth.dql and windows_auth.dql already judge.
 | fieldsAdd known = if(windows, in(winlog.eventid, {"4625", "4720", "4722", "4724", "4728", "4732", "4756", "4740", "1102", "4697", "7045", "4698"}),
     else: matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure")) or (matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed") or contains(content, "${jndi:") or contains(content, "${lower:") or contains(content, "() { :;"))
+// ---- pattern_hours.dql takes the lines above (from FROM) ----
 | fieldsAdd now = timestamp >= toTimestamp("{FROM}")
 // Per host first: a change is the update's only on the hosts that installed one, so the split needs
 // each host's count ("host=count", at most 100 hosts a pattern).

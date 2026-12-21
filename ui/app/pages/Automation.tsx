@@ -509,6 +509,7 @@ const SecurityBriefingCard = () => {
   const [scanLimit, setScanLimit] = useState<number>(DEFAULT_SB_INPUT.scanLimitGB);
   const [patternMessages, setPatternMessages] = useState(DEFAULT_SB_INPUT.patternMessages);
   const [groupBy, setGroupBy] = useState("");
+  const [authBuckets, setAuthBuckets] = useState(DEFAULT_SB_INPUT.authBuckets);
   const [to, setTo] = useState("");
   const [cc, setCc] = useState("");
   const [bcc, setBcc] = useState("");
@@ -526,11 +527,11 @@ const SecurityBriefingCard = () => {
 
   const createLink = useMemo(
     () => createSecurityWorkflowLink(
-      { delivery: delivery ?? "notebook", language, emails: byEmail ? recipients : { to: [], cc: [], bcc: [] }, webSampling: sampling, groupBy: groupBy.trim(), weekEnding: "", scanLimitGB: scanLimit, patternMessages },
+      { delivery: delivery ?? "notebook", language, emails: byEmail ? recipients : { to: [], cc: [], bcc: [] }, webSampling: sampling, groupBy: groupBy.trim(), weekEnding: "", scanLimitGB: scanLimit, patternMessages, authBuckets: authBuckets.trim() },
       day,
       TIME_PATTERN.test(time.trim()) ? time.trim() : DEFAULT_SB_TIME,
     ),
-    [delivery, language, byEmail, recipients, sampling, scanLimit, patternMessages, groupBy, day, time],
+    [delivery, language, byEmail, recipients, sampling, scanLimit, patternMessages, authBuckets, groupBy, day, time],
   );
 
   const form = (
@@ -609,6 +610,13 @@ const SecurityBriefingCard = () => {
         <p className="automation-note">
           sshd·sudo·audit 줄을 /var/log/messages에만 쓰는 배포판이 있습니다. 이 파일은 통째로 읽어야 해서 큰 환경에서 하루 약 15GB, 이번 주와 이전 주를 합쳐 약 200GB가 늘 수 있습니다. 끄면 /var/log/secure·auth.log만 비교합니다. 다른 Linux 신호는 어느 쪽이든 messages를 읽습니다.
         </p>
+        <FormField>
+          <Label>인증 로그 버킷 (비우면 전체)</Label>
+          <TextInput value={authBuckets} onChange={setAuthBuckets} placeholder="예: security_logs" />
+        </FormField>
+        <p className="automation-note">
+          Grail은 인증 로그만 골라 읽지 못하고 그 시간의 로그 블록을 함께 읽습니다(6시간에 인증 로그 30MB를 찾으려고 약 4GB). OpenPipeline에서 Windows Security·System Log와 /var/log/secure·auth.log(·messages)를 전용 버킷으로 보내고 그 이름을 적으면, Windows·Linux·패턴 쿼리가 그 버킷만 읽습니다. 이 로그 중 하나라도 다른 버킷에 남아 있으면 그 버킷도 적어야 합니다.
+        </p>
 
         <FormField>
           <Label>리포트 언어</Label>
@@ -669,7 +677,7 @@ const SecurityBriefingCard = () => {
           <li><b>심각도</b>: 공격 도구(sqlmap, nikto, nuclei 등), 2xx로 응답한 인젝션 시도, 외부 IP의 시간당 300회 이상 401/403, 계정 생성, 관리자 그룹 추가, 감사 로그 삭제, root 직접 로그온, 외부에서 온 로그온 실패는 <b>높음</b>입니다. 시간당 50회 이상 401/403, 민감 파일 탐색, 서비스·예약 작업 생성, 암호 재설정, 계정 변경은 <b>중간</b>입니다.</li>
           <li><b>낮춤</b>: 내부 IP의 401/403(git 클라이언트, 내부 도구), 모두 4xx로 거부된 탐색, zgrab·masscan 같은 인터넷 전체 스캐너, 이전 주에도 비슷하게 있던 Windows 이벤트(평소 패턴)는 한 단계 낮춥니다. 같은 /24 대역에서 함께 온 웹 시도와, 여러 호스트에 같은 계정·서비스로 퍼진 변경은 하나로 묶습니다.</li>
           <li>한 주 동안 처리 상태(확인·조치 중·조치 완료·정상)는 앱의 <b>Security</b> 페이지에 남기세요. 리포트는 신호를 보여 주고, 처리 기록은 페이지에 쌓입니다.</li>
-          <li>전달 방식·언어·수신자·샘플링·담당 그룹 기준은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>webSampling</code>, <code>scanLimitGB</code>, <code>patternMessages</code>, <code>groupBy</code>)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
+          <li>전달 방식·언어·수신자·샘플링·담당 그룹 기준은 workflow의 <b>Input</b>(<code>delivery</code>, <code>language</code>, <code>emails</code>, <code>webSampling</code>, <code>scanLimitGB</code>, <code>patternMessages</code>, <code>authBuckets</code>, <code>groupBy</code>)에 있어 다시 만들지 않고 바꿀 수 있습니다.</li>
           <li>Authorization settings를 맞춤 선택으로 제한했다면 다음 권한을 허용하세요: <code>{SB_WORKFLOW_PERMISSIONS.join(", ")}</code>.</li>
         </ol>
       </details>

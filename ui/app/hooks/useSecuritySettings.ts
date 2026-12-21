@@ -12,6 +12,8 @@ export type SecuritySettings = {
   scanLimitGB: number;
   /** Whether new_patterns.dql reads /var/log/messages too (read whole: 15 GB a day on tenant D). */
   patternMessages: boolean;
+  /** The buckets holding the auth logs; the auth queries read only these. Empty: every bucket. */
+  authBuckets: string[];
   /** True until the settings came back (or failed): the queries wait, so they do not run twice. */
   isLoading: boolean;
 };
@@ -22,14 +24,21 @@ export type SecuritySettings = {
  */
 export const useSecuritySettings = (): SecuritySettings => {
   const { data, isLoading, error } = useSettingsV2({ schemaId: SECURITY_SCHEMA_ID });
-  const value = data?.items[0]?.value as { scanLimitGB?: unknown; patternMessages?: unknown } | undefined;
+  const value = data?.items[0]?.value as { scanLimitGB?: unknown; patternMessages?: unknown; authBuckets?: unknown } | undefined;
   const limit = Number(value?.scanLimitGB);
+  // One array per setting value: the queries' options depend on it.
+  const rawBuckets = typeof value?.authBuckets === "string" ? value.authBuckets : "";
+  const authBuckets = useMemo(() => bucketNames(rawBuckets), [rawBuckets]);
   return {
     scanLimitGB: Number.isFinite(limit) && limit >= 1 ? limit : DEFAULT_SCAN_LIMIT_GB,
     patternMessages: value?.patternMessages === true,
+    authBuckets,
     isLoading: isLoading && error === undefined,
   };
 };
+
+/** Bucket names from the setting ("security_logs, default_logs"); anything else is left out. */
+export const bucketNames = (value: unknown): string[] => [...new Set((typeof value === "string" ? value : "").split(/[\s,]+/).filter((name) => /^[A-Za-z0-9_-]{1,100}$/.test(name)))];
 
 const SOURCES_KEY = "security-web-sources";
 /** The list is looked for again after a week; a file not seen for 30 days leaves it. */

@@ -4,7 +4,7 @@
 // short window is not judged against the hours just before it). winlog.eventid is a field, so Grail reads a sliver of the logs
 // (tenant D: 7 GB a day against 358 GB for every log). The text is localized; the parse patterns
 // carry the English and Korean labels. DATA, not LD: LD stops at a line break.
-fetch logs, from: "{PREV_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
+fetch logs, from: "{PREV_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_BUCKETS}
 | filter in(winlog.eventid, {"4625", "4720", "4722", "4724", "4728", "4732", "4756", "4740", "1102", "4697", "7045", "4698"})
 | fieldsAdd period = if(timestamp >= toTimestamp("{FROM}"), "now", else: "before")
 | parse content, "DATA ('Source Network Address:' | '원본 네트워크 주소:') SPACE* IPADDR:ip"

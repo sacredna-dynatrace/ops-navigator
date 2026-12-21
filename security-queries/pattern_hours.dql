@@ -1,0 +1,7 @@
+// The hours before the window the page has not stored yet: new_patterns.dql's lines and templates
+// (gen-security-queries.mjs puts them in from FROM), counted per pattern and hour. The
+// page keeps the complete hours in app state (securityPatternBaseline.ts), so the next search reads only
+// the hours since - the window and the 3 days before it once, then the window and the gap.
+{PATTERN_LINES}
+| summarize { n = count(), known = countIf(known) }, by: { prog, t, group = dt.host_group.id, hour = bin(timestamp, 1h) }
+| limit 50000

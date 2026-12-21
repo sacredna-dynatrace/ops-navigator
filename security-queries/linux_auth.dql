@@ -2,7 +2,7 @@
 // refusals - by kind, host and source IP. log.source is matched exactly: Grail then reads only those
 // files (a wildcard on log.source read 113 GB a day on tenant D, the exact list 15 GB). The window
 // only, no window before: /var/log/messages is the large one.
-fetch logs, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
+fetch logs, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_BUCKETS}
 | filter in(log.source, {"/var/log/secure", "/var/log/auth.log", "/var/log/messages"})
 | filter contains(content, "sshd") or contains(content, "sudo") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed")
 // "Connection closed by invalid user x", "Connection reset by invalid user x" and "Disconnected from invalid user x" follow the attempt's own
