@@ -11,7 +11,8 @@
 import { WINDOWS_KINDS, type SecFinding } from "./securitySignals";
 
 export type EvidenceWindow = { from: string; to: string };
-export type EvidenceQuery = { id: string; name: string; note: string; query: string; from: string; to: string };
+/** `note` is what to look for in the result; `caution` a warning about running it. */
+export type EvidenceQuery = { id: string; name: string; note: string; caution?: string; query: string; from: string; to: string };
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -229,18 +230,28 @@ export function evidenceLines(finding: SecFinding, window: EvidenceWindow): Evid
 const query = (id: string, name: string, note: string, window: EvidenceWindow, text: string): EvidenceQuery => ({ id, name, note, query: text, from: window.from, to: window.to });
 
 /** Every log line that names the IP, by host and source - the one query that reads all logs. */
-const everyLog = (needle: string, window: EvidenceWindow, id: string) => query(id, "이 IP가 나온 모든 로그", "모든 로그를 읽습니다. 로그가 많은 환경에서는 기간을 줄이세요.", window, `${fetchLogs(window)}
+const everyLog = (needle: string, window: EvidenceWindow, id: string): EvidenceQuery => ({ ...query(id, "이 IP가 나온 모든 로그", "이 IP가 다른 서버나 로그에도 나오는지. 신호가 난 서버 밖에도 있으면 그 서버부터 확인", window, `${fetchLogs(window)}
 | filter contains(content, ${q(needle)})
 | summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, log.source }
 | sort lines desc
-| limit 200`);
+| limit 200`), caution: "모든 로그를 읽습니다. 로그가 많은 환경에서는 기간을 줄이세요." });
+
+/** What to look for in a finding's own log lines. */
+const rawNote = (finding: SecFinding): string => {
+  if (finding.kind === "new_host") return "서버가 켜진 시각과, 부팅과 상관없는 변경이 섞여 있는지";
+  if (finding.kind === "new_pattern") return "처음 보는 줄의 내용과 시각. 그때 배포나 설정 변경이 있었는지 확인";
+  if (finding.category === "denied") return "거부된 경로와 User-Agent. 같은 요청이 일정하게 반복되면 사람이 아니라 프로그램";
+  if (finding.category === "web") return "어떤 경로를 어떤 도구로 요청했고 응답 코드가 무엇인지";
+  if (finding.category === "logon") return "언제 어떤 계정으로 어디서 왔는지. 간격이 일정하면 사람이 아니라 프로그램";
+  return "누가 어떤 프로그램으로 무엇을 바꿨는지";
+};
 
 const linuxInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
   const span = ownSpan(finding, window, 7 * DAY);
   const week = before(finding, window, 7 * DAY, false);
   const day = before(finding, window, DAY, false);
   const { ips, accounts } = linuxNeedles(finding);
-  const queries = [query("raw", "원본 로그", "신호가 잡힌 기간", span, `${linuxLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`)];
+  const queries = [query("raw", "원본 로그", rawNote(finding), span, `${linuxLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`)];
   if (ips.length > 0) {
     queries.push(query("outcome", "로그온 성공 여부 (7일, 모든 Linux 호스트)", "logon succeeded가 있으면 침입 가능성 - 그 호스트부터 확인", week, `${fetchLogs(week)}
 | filter in(log.source, ${LINUX_SOURCES})
@@ -293,7 +304,7 @@ const windowsInvestigation = (finding: SecFinding, window: EvidenceWindow): Evid
   const span = ownSpan(finding, window, 7 * DAY);
   const week = before(finding, window, 7 * DAY, false);
   const subject = finding.subject !== "-" ? finding.subject : "";
-  const queries = [query("raw", "원본 로그", "신호가 잡힌 기간", span, `${windowsLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`)];
+  const queries = [query("raw", "원본 로그", rawNote(finding), span, `${windowsLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`)];
   if (subject) {
     const logon = finding.kind === "win_logon_fail" || finding.kind === "win_lockout";
     queries.push(query("subject", logon ? "이 계정의 로그온·잠금 (7일)" : "이 대상의 보안 이벤트 (7일)", logon ? "4624(성공)가 실패 뒤에 있으면 암호가 맞았다는 뜻" : "만든·바꾼 계정이 그 뒤 로그온했는지(4624)", week, `${fetchLogs(week)}
@@ -326,8 +337,8 @@ const newHostInvestigation = (finding: SecFinding, window: EvidenceWindow): Evid
   const span = ownSpan(finding, window, 7 * DAY);
   const wide = { from: iso(ms(span.from, Date.now()) - 14 * DAY), to: span.to };
   return [
-    query("raw", "원본 로그", "신호가 잡힌 기간", span, `${newHostLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
-    query("events", "이벤트별 건수", "이 서버가 남긴 이벤트와 프로그램", span, `${newHostLines(finding, span)}
+    query("raw", "원본 로그", rawNote(finding), span, `${newHostLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
+    query("events", "이벤트별 건수", "감사 정책·계정·방화벽처럼 부팅과 상관없는 이벤트가 있는지", span, `${newHostLines(finding, span)}
 | summarize { events = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { log.source, winlog.eventid, winlog.provider }
 | sort first asc
 | limit 500`),
@@ -343,7 +354,7 @@ const patternInvestigation = (finding: SecFinding, window: EvidenceWindow): Evid
   const span = ownSpan(finding, window, 7 * DAY);
   const wide = { from: iso(ms(span.from, Date.now()) - 7 * DAY), to: span.to };
   const queries = [
-    query("raw", "원본 로그", "신호가 잡힌 기간", span, `${patternLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
+    query("raw", "원본 로그", rawNote(finding), span, `${patternLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
     query("hosts", "호스트별 건수 (이전 7일과 비교)", "before가 0인 호스트에서 새로 생긴 것", wide, `${patternLines(finding, wide)}
 | fieldsAdd now = timestamp >= toTimestamp(${q(span.from)})
 | summarize { now = countIf(now), before = countIf(not now), first = min(timestamp), last = max(timestamp) }, by: { host.name }
@@ -364,7 +375,7 @@ const webInvestigation = (finding: SecFinding, window: EvidenceWindow): Evidence
   const day = before(finding, window, DAY, false);
   const needle = webNeedle(finding);
   const queries = [
-    query("raw", "원본 로그", "신호가 잡힌 기간(최대 1일)", span, `${webLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
+    query("raw", "원본 로그", rawNote(finding), span, `${webLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
     query("paths", "요청 경로·응답 코드", "탐색 경로에 2xx가 있으면 파일이 실제로 나갔는지 확인", span, `${webIpLines(finding, span)}
 | parse content, "LD ('\\"GET ' | '\\"POST ' | '\\"HEAD ' | '\\"PUT ' | '\\"DELETE ' | '\\"OPTIONS ' | ' GET ' | ' POST ' | ' HEAD ') NSPACE:path"
 | fieldsAdd path = arrayFirst(splitString(path, "?"))
@@ -377,7 +388,7 @@ ${WEB_STATUS}
 | limit 200`),
   ];
   if (finding.subject.includes("/24")) {
-    queries.push(query("ips", "대역 안 IP별 요청", "/24 안의 IP별 요청 수", span, `${webLines(finding, span)}
+    queries.push(query("ips", "대역 안 IP별 요청", "한 IP에 몰렸는지, 여러 IP가 나눠 보냈는지", span, `${webLines(finding, span)}
 | parse content, "IPADDR:ip1"
 | parse content, "'-' SPACE IPADDR:ip2"
 | summarize { requests = count(), last = max(timestamp) }, by: { ip = toString(coalesce(ip1, ip2)) }
@@ -389,14 +400,37 @@ ${WEB_STATUS}
 };
 
 /** The investigation for a finding: named queries, each with its own window, most direct first. */
-export function investigationQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
-  if (finding.kind === "appsec_kubernetes") return [query("raw", "Kubernetes 취약점·노드", "기간 끝 1시간의 상태", lastHour(window), appsecQuery(finding, window))];
-  if (finding.category === "appsec") return [query("raw", finding.kind === "appsec_vulnerability" ? "취약점·영향 호스트" : "공격 이벤트", "선택한 기간", window, appsecQuery(finding, window))];
+const investigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
+  if (finding.kind === "appsec_kubernetes") return [query("raw", "Kubernetes 취약점·노드", "위험도가 높고 노드가 많은 취약점부터 확인(기간 끝 1시간의 상태)", lastHour(window), appsecQuery(finding, window))];
+  if (finding.category === "appsec") return [query("raw", finding.kind === "appsec_vulnerability" ? "취약점·영향 호스트" : finding.kind === "appsec_attack" ? "공격 이벤트" : "탐지 이벤트", finding.kind === "appsec_vulnerability" ? "위험도가 높고 프로세스가 많은 취약점부터 확인" : "어디로 들어왔고 막혔는지", window, appsecQuery(finding, window))];
   if (finding.kind === "new_host") return newHostInvestigation(finding, window);
   if (finding.kind === "new_pattern") return patternInvestigation(finding, window);
   if (finding.source === "Windows Security") return windowsInvestigation(finding, window);
   if (finding.category === "web" || finding.category === "denied") return webInvestigation(finding, window);
   return linuxInvestigation(finding, window);
+};
+
+/** A subject can be a user name an attacker typed: a line break in it would end the comment and run as DQL. */
+const oneLine = (text: string) => {
+  const line = text.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  return line.length > 100 ? line.slice(0, 99) + "…" : line;
+};
+
+/**
+ * The investigation's queries, each led by comments that say what it is for: Investigations shows a
+ * query's name only in its tree, cut at 35 characters. Few lines - the queries travel in the link.
+ */
+export function investigationQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
+  const queries = investigation(finding, window);
+  return queries.map((item, index) => ({
+    ...item,
+    query: [
+      `[${index + 1}/${queries.length}] ${item.name}`,
+      `신호: ${finding.title} · ${finding.subject} (${finding.group})`,
+      `볼 것: ${item.note}`,
+      ...(item.caution ? [`주의: ${item.caution}`] : []),
+    ].map((line) => "// " + oneLine(line) + "\n").join("") + item.query,
+  }));
 }
 
 /** FNV-1a: query ids that stay the same for one finding, so a second hand-over does not duplicate them. */

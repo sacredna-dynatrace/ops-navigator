@@ -1528,3 +1528,10 @@ did not look for was not:
 `web_access.dql` ends in `limit 1000`. Sorted by count, tenant D's week (1,541 denied addresses, 190 attack
 rows, nearly all of 1-10 requests) lost most of the attacks and kept the denials. Denials now sort last. The
 briefing says which query filled its row limit, as the page did already; before, it said nothing.
+
+### Comments on the handed-over queries (1.0.118, 2026-12-21)
+
+Every investigation query starts with 3-4 `//` lines: its place and name, the finding, what to look for, and a
+warning where it reads every log. The subject can be a user name an attacker typed, so each comment is forced
+onto one line - a line break in it would run as DQL. The queries travel in the intent link, and Hangul takes nine
+characters per letter there: keep the comments short (tenant D's longest link is about 9,600 characters).

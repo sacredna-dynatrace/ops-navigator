@@ -221,7 +221,7 @@ const InvestigationQueries = ({ finding, queries }: { finding: SecFinding; queri
           <Accordion.Section key={item.id} id={item.id}>
             <Accordion.SectionLabel>{item.name}</Accordion.SectionLabel>
             <Accordion.SectionContent>
-              <p className="automation-note">{item.note} · {kst(item.from)} ~ {kst(item.to)}</p>
+              <p className="automation-note">{item.note} · {kst(item.from)} ~ {kst(item.to)}{item.caution ? ` · ${item.caution}` : ""}</p>
               <CodeSnippet language="dql" size="condensed" showCopyAction maxHeight={240} lineBreaks>{item.query}</CodeSnippet>
               <div className="security-links"><NewTab href={getIntentLink({ "dt.query": item.query }, "dynatrace.notebooks", "view-query")}>노트북에서 열기</NewTab></div>
             </Accordion.SectionContent>
@@ -286,7 +286,7 @@ const TriageHistory = ({ finding, pending, historyError }: { finding: SecFinding
           ))}
         </ol>
       )}
-      <div className="security-links"><NewTab href={getIntentLink({ "dt.query": query }, "dynatrace.notebooks", "view-query")}>노트북에서 이력 쿼리 열기</NewTab></div>
+      <div className="security-links"><NewTab href={getIntentLink({ "dt.query": "// 처리 이력: 이 신호의 상태를 누가 언제 바꿨는지\n" + query }, "dynatrace.notebooks", "view-query")}>노트북에서 이력 쿼리 열기</NewTab></div>
     </div>
   );
 };

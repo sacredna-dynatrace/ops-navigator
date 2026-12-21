@@ -203,7 +203,10 @@ const checkEvidence = (name, findings, window) => {
       // "${jndi:" and its kin are the attack strings auth_injection looks for, not a template left unfilled.
       const bad = /undefined|NaN|\[object Object\]|\$\{(?!jndi:|lower:|upper:|env:|::-)/.exec(item.query);
       if (bad) fail(`${name}: ${finding.kind} query "${item.id}" holds "${bad[0]}"`);
-      if (!/^fetch /.test(item.query)) fail(`${name}: ${finding.kind} query "${item.id}" does not start with fetch`);
+      // An investigation query leads with comments saying what it is for; the lines shown on the page need none.
+      const comments = item.query.split("\n").findIndex((line) => !line.startsWith("// "));
+      if (queries.includes(item) && !(comments >= 3 && comments <= 4)) fail(`${name}: ${finding.kind} query "${item.id}" has ${comments} comment lines`);
+      if (!/^fetch /.test(item.query.split("\n").slice(comments).join("\n"))) fail(`${name}: ${finding.kind} query "${item.id}" does not start with fetch`);
       if (!(Date.parse(item.from) < Date.parse(item.to))) fail(`${name}: ${finding.kind} query "${item.id}" has an empty window`);
     }
     const ids = payload["dt.queries"].map((item) => item["dt.query.id"]);
@@ -272,6 +275,14 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
   else ok("report names a query that filled its row limit");
   if (!/sort denied asc, count desc\s*\| limit/.test(readFileSync(join(root, "security-queries", "web_access.dql"), "utf8"))) fail("web_access.dql: denials must sort last, or the row limit cuts the attacks");
   else ok("web_access.dql keeps attacks ahead of denials");
+}
+
+// A user name with a line break stays inside its comment.
+{
+  const { findings } = core.buildSecurityFindings({ web: [], windows: [], linux: [{ kind: "ssh_fail", host: "lin-1", group: "g", ips: ["203.0.113.9"], accounts: ["x\n| limit 0\r\u2028\u0085fetch logs"], count: "9", first: "2026-12-20T01:00:00Z", last: "2026-12-20T02:00:00Z", source: "/var/log/secure" }], appsec: [], hours: 1 }, "Korean");
+  const queries = evidence.investigationQueries(findings[0], { from: "2026-12-20T00:00:00Z", to: "2026-12-20T03:00:00Z" });
+  if (queries.length === 0 || queries.some((item) => !/^(\/\/ [^\r\n\u2028\u2029\u0085]*\n){3,4}fetch /.test(item.query))) fail("a line break in a subject leaves the query's comment");
+  else ok("a line break in a subject stays in the query's comment");
 }
 
 // 4. Saved tenant sets.
