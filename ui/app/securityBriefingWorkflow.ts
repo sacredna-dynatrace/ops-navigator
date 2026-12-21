@@ -12,7 +12,7 @@ import { SECURITY_CORE_JS, SECURITY_QUERIES, type SecurityQueryName } from "./se
  *
  * No SDK imports: the page and a plain Node script both build it.
  */
-export const SB_TEMPLATE_VERSION = 4;
+export const SB_TEMPLATE_VERSION = 5;
 export const SB_WORKFLOW_TITLE = "[Ops Navigator] Security Briefing";
 export const SB_WORKFLOW_SEARCH = "Security Briefing";
 /** In the time_window task's script - the intent drops a workflow description - to recognize our workflow. */

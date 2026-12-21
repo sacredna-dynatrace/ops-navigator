@@ -510,7 +510,11 @@
 .security-page { display: flex; flex-direction: column; gap: 16px; max-width: 1440px; margin: 0 auto; }
 .security-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .security-tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.security-tile strong { font-size: 26px; }
+.security-open { display: flex; align-items: baseline; gap: 6px; font-size: 12px; font-weight: 700; color: var(--dashboard-muted); }
+.security-open strong { color: var(--dashboard-ink); }
+.security-tile .security-open strong { font-size: 26px; }
+.security-group .security-open strong { font-size: 17px; }
+.security-counts { font-size: 12px; }
 .security-tile-title { font-size: 12px; font-weight: 700; color: var(--dashboard-muted); }
 .security-tile-high { border-left: 4px solid #c4233b; }
 .security-tile-active { outline: 2px solid #087f80; }

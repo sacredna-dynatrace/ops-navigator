@@ -87,9 +87,12 @@ const linuxLines = (finding: SecFinding, window: EvidenceWindow) => {
  * its program and its longest fixed piece - the template took addresses, numbers and accounts out.
  */
 const PLACEHOLDERS = /<ip>|<x>|<u>|<k>/;
+/** Every Windows Security and System log line of a server that started logging. */
+const newHostLines = (finding: SecFinding, window: EvidenceWindow) => `${fetchLogs(window)}\n| filter in(log.source, {"Windows Security Log", "Windows System Log"})${hostFilter(finding)}`;
+
 const patternLines = (finding: SecFinding, window: EvidenceWindow) => {
   if (finding.source.startsWith("Windows")) {
-    return `${fetchLogs(window)}\n| filter log.source == ${q(finding.source)} and winlog.eventid == ${q(finding.subject.split(" ")[0])}${hostFilter(finding)}`;
+    return `${fetchLogs(window)}\n| filter log.source == ${q(finding.source)} and winlog.eventid == ${q(finding.subject.split(" ")[0])}${finding.provider ? ` and winlog.provider == ${q(finding.provider)}` : ""}${hostFilter(finding)}`;
   }
   const at = finding.subject.indexOf(": ");
   const program = at > 0 ? finding.subject.slice(0, at) : "";
@@ -208,6 +211,7 @@ export function evidenceLines(finding: SecFinding, window: EvidenceWindow): Evid
   if (finding.kind === "appsec_vulnerability") return { ...base, name: "취약점", note: "선택한 기간, 위험도순", from: window.from, to: window.to, query: appsecQuery(finding, window) };
   if (finding.kind === "appsec_kubernetes") return { ...base, name: "취약점", note: "기간 끝 1시간의 상태, 위험도순", ...lastHour(window), query: appsecQuery(finding, window) };
   if (finding.category === "appsec") return { ...base, note: "선택한 기간", from: window.from, to: window.to, query: appsecQuery(finding, window) };
+  if (finding.kind === "new_host") return { ...base, query: `${newHostLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 100` };
   if (finding.kind === "new_pattern") return { ...base, query: `${patternLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 100` };
   const lines = finding.source === "Windows Security" ? windowsLines(finding, span) : finding.category === "web" || finding.category === "denied" ? webLines(finding, span) : linuxLines(finding, span);
   return { ...base, query: `${lines}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 100` };
@@ -309,6 +313,23 @@ const windowsInvestigation = (finding: SecFinding, window: EvidenceWindow): Evid
 };
 
 /** A new pattern: its lines, where it appeared (each host against the week before), and - for Windows - the hosts' updates. */
+const newHostInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
+  const span = ownSpan(finding, window, 7 * DAY);
+  const wide = { from: iso(ms(span.from, Date.now()) - 14 * DAY), to: span.to };
+  return [
+    query("raw", "원본 로그", "신호가 잡힌 기간", span, `${newHostLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`),
+    query("events", "이벤트별 건수", "이 서버가 남긴 이벤트와 프로그램", span, `${newHostLines(finding, span)}
+| summarize { events = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { log.source, winlog.eventid, winlog.provider }
+| sort first asc
+| limit 500`),
+    query("starts", "켜지고 꺼진 시각 (14일)", "12 부팅, 13 종료, 1074 누가 종료했는지, 6008 비정상 종료", wide, `${fetchLogs(wide)}
+| filter log.source == "Windows System Log" and ((in(winlog.eventid, {"12", "13"}) and winlog.provider == "Microsoft-Windows-Kernel-General") or in(winlog.eventid, {"1074", "6008"}))${hostFilter(finding)}
+| sort timestamp desc
+${LINE_FIELDS}
+| limit 200`),
+  ];
+};
+
 const patternInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
   const span = ownSpan(finding, window, 7 * DAY);
   const wide = { from: iso(ms(span.from, Date.now()) - 7 * DAY), to: span.to };
@@ -322,7 +343,7 @@ const patternInvestigation = (finding: SecFinding, window: EvidenceWindow): Evid
   ];
   if (finding.source.startsWith("Windows")) {
     queries.push(query("updates", "같은 호스트의 Windows Update", "19 설치, 20 설치 실패, 43 시작, 44 다운로드 - 같은 시각이면 업데이트의 변경", span, `${fetchLogs(span)}
-| filter log.source == "Windows System Log" and in(winlog.eventid, {"19", "20", "43", "44"})${hostFilter(finding)}
+| filter log.source == "Windows System Log" and winlog.provider == "Microsoft-Windows-WindowsUpdateClient" and in(winlog.eventid, {"19", "20", "43", "44"})${hostFilter(finding)}
 | summarize { events = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, winlog.eventid }
 | sort host.name asc, first asc`));
   }
@@ -362,6 +383,7 @@ ${WEB_STATUS}
 export function investigationQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
   if (finding.kind === "appsec_kubernetes") return [query("raw", "Kubernetes 취약점·노드", "기간 끝 1시간의 상태", lastHour(window), appsecQuery(finding, window))];
   if (finding.category === "appsec") return [query("raw", finding.kind === "appsec_vulnerability" ? "취약점·영향 호스트" : "공격 이벤트", "선택한 기간", window, appsecQuery(finding, window))];
+  if (finding.kind === "new_host") return newHostInvestigation(finding, window);
   if (finding.kind === "new_pattern") return patternInvestigation(finding, window);
   if (finding.source === "Windows Security") return windowsInvestigation(finding, window);
   if (finding.category === "web" || finding.category === "denied") return webInvestigation(finding, window);

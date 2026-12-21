@@ -3,5 +3,5 @@
 // page keeps the complete hours in app state (securityPatternBaseline.ts), so the next search reads only
 // the hours since - the window and the 3 days before it once, then the window and the gap.
 {PATTERN_LINES}
-| summarize { n = count(), known = countIf(known) }, by: { prog, t, group = dt.host_group.id, hour = bin(timestamp, 1h) }
+| summarize { n = count(), known = countIf(known), hosts = collectDistinct(if(windows, host.name), maxLength: 1000) }, by: { prog, t, provider, group = dt.host_group.id, hour = bin(timestamp, 1h) }
 | limit 50000

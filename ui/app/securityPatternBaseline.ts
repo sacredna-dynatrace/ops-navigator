@@ -22,7 +22,11 @@ export const PATTERN_MAX_KEYS = 5000;
 export const PATTERN_HOURS_CAP = 50_000;
 
 /** The stored hours: [from, to) as hour numbers (ms / 1 hour); per pattern, a known-line flag and counts by hour. */
-export type PatternHoursState = { v: 1; settings: string; from: number; to: number; keys: Record<string, { k?: 1; h: Record<string, number> }> };
+export type PatternHoursState = {
+  v: 2; settings: string; from: number; to: number; keys: Record<string, { k?: 1; h: Record<string, number> }>;
+  /** Windows hosts with any line in the stored hours: the first and last hour. */
+  hosts: Record<string, [number, number]>;
+};
 
 /** What one search reads: the stored hours it reuses, and the gap [gapFrom, gapTo) it queries (ms). */
 export type PatternRead = { reuse: PatternHoursState | null; baseFrom: number; gapFrom: number; gapTo: number };
@@ -35,8 +39,9 @@ const num = (value: unknown) => {
 };
 const text = (value: unknown) => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
 
-/** One pattern: the program or Windows log, the template or event id, and the host group. */
-export const patternKey = (row: Row) => [text(row.prog), text(row.t), text(row.group)].join("\t");
+/** One pattern: the program or Windows log, the template or event id, a System log event's provider, and the host group. */
+export const patternKey = (row: Row) => [text(row.prog), text(row.t), text(row.provider), text(row.group)].join("\t");
+const names = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : []);
 
 /** The settings a stored span depends on: lines read with other settings are other counts. */
 export const patternSettings = (patternMessages: boolean, buckets: string[]) => JSON.stringify([patternMessages, [...buckets].sort()]);
@@ -44,7 +49,7 @@ export const patternSettings = (patternMessages: boolean, buckets: string[]) => 
 export const parsePatternHours = (value: unknown): PatternHoursState | null => {
   try {
     const parsed = (typeof value === "string" ? JSON.parse(value) : value) as Partial<PatternHoursState> | null;
-    if (!parsed || parsed.v !== 1 || typeof parsed.settings !== "string" || !Number.isInteger(parsed.from) || !Number.isInteger(parsed.to) || typeof parsed.keys !== "object" || parsed.keys === null) return null;
+    if (!parsed || parsed.v !== 2 || typeof parsed.hosts !== "object" || parsed.hosts === null || typeof parsed.settings !== "string" || !Number.isInteger(parsed.from) || !Number.isInteger(parsed.to) || typeof parsed.keys !== "object" || parsed.keys === null) return null;
     return parsed as PatternHoursState;
   } catch {
     return null;
@@ -87,14 +92,28 @@ export const patternBaseline = (read: PatternRead, gapRows: Row[]): Map<string, 
   return baseline;
 };
 
+/** The Windows hosts that logged anything in the span before the window. */
+export const patternHostsSeen = (read: PatternRead, gapRows: Row[]): Set<string> => {
+  const seen = new Set(gapRows.flatMap((row) => names(row.hosts)));
+  if (read.reuse) {
+    const first = read.baseFrom / HOUR;
+    const end = read.gapFrom / HOUR;
+    for (const [host, [from, to]] of Object.entries(read.reuse.hosts)) if (from < end && to >= first) seen.add(host);
+  }
+  return seen;
+};
+
 /**
  * new_patterns.dql's window records (read with BASE_FROM = FROM, so "before" is 0) with the span before
- * them from the baseline. A pattern known in the span counts as known, as in the query over both.
+ * them from the baseline. A pattern known in the span counts as known, as in the query over both. Of
+ * the window's hosts, newHosts keeps those without a line in the span; `seen` null (the span was not
+ * read whole) keeps none.
  */
-export const withPatternBaseline = (records: Row[], baseline: Map<string, { before: number; known: boolean }>): Row[] =>
+export const withPatternBaseline = (records: Row[], baseline: Map<string, { before: number; known: boolean }>, seen: Set<string> | null): Row[] =>
   records.map((record) => {
     const base = baseline.get(patternKey(record));
-    return base ? { ...record, before: base.before, knownLines: num(record.knownLines) + (base.known ? 1 : 0) } : record;
+    const newHosts = seen ? names(record.newHosts).filter((host) => !seen.has(host)) : [];
+    return base ? { ...record, newHosts, before: base.before, knownLines: num(record.knownLines) + (base.known ? 1 : 0) } : { ...record, newHosts };
   });
 
 /**
@@ -119,5 +138,13 @@ export const nextPatternHours = (read: PatternRead, gapRows: Row[], settings: st
   for (const row of gapRows) put(patternKey(row), hourOf(row.hour), num(row.n), num(row.known) > 0);
   // Dropping a pattern would make it "new" again: too many, and the next search reads the span again.
   if (Object.keys(keys).length > PATTERN_MAX_KEYS) return null;
-  return { v: 1, settings, from, to, keys };
+  const hosts: Record<string, [number, number]> = {};
+  const see = (host: string, first: number, last: number) => {
+    if (last < from || first >= to) return;
+    const known = hosts[host];
+    hosts[host] = known ? [Math.min(known[0], first), Math.max(known[1], last)] : [first, last];
+  };
+  if (read.reuse) for (const [host, [first, last]] of Object.entries(read.reuse.hosts)) see(host, first, last);
+  for (const row of gapRows) for (const host of names(row.hosts)) see(host, hourOf(row.hour), hourOf(row.hour));
+  return { v: 2, settings, from, to, keys, hosts };
 };

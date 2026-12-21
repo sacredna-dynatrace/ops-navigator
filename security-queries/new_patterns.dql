@@ -25,16 +25,28 @@ fetch logs, from: "{BASE_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_
 // What linux_auth.dql and windows_auth.dql already judge.
 | fieldsAdd known = if(windows, in(winlog.eventid, {"4625", "4720", "4722", "4724", "4728", "4732", "4756", "4740", "1102", "4697", "7045", "4698"}),
     else: matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure")) or (matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "password changed") or contains(content, "${jndi:") or contains(content, "${lower:") or contains(content, "() { :;"))
+// A System log event id means nothing without its program: 16 is Windows Update's, HAL's and Kernel-General's.
+| fieldsAdd provider = if(prog == "Windows System Log", winlog.provider)
 // ---- pattern_hours.dql takes the lines above (from FROM) ----
-| fieldsAdd now = timestamp >= toTimestamp("{FROM}")
-// Per host first: a change is the update's only on the hosts that installed one, so the split needs
-// each host's count ("host=count", at most 100 hosts a pattern).
-| summarize { now = countIf(now), before = countIf(not now), knownLines = countIf(known),
+| fieldsAdd now = timestamp >= toTimestamp("{FROM}"), update = prog == "Windows System Log" and in(t, {"19", "43", "44"}) and provider == "Microsoft-Windows-WindowsUpdateClient"
+// Per host first: a change is the update's only on the hosts that installed one, around that time. The
+// 10-minute steps a host logged the pattern in go along ("host=count=step,step"; "*" past 60 steps:
+// too spread to be an update's).
+| fieldsAdd step = if(now and windows, toString(toLong(timestamp) / 600000000000))
+| summarize { now = countIf(now), before = countIf(not now), knownLines = countIf(known), steps = collectDistinct(step, maxLength: 1100),
     sample = takeMax(if(now, substring(content, from: 0, to: 300))), first = min(if(now, timestamp)), last = max(if(now, timestamp)) },
-    by: { prog, t, group = dt.host_group.id, host = host.name }
-| summarize { now = sum(now), before = sum(before), knownLines = sum(knownLines), hosts = collectDistinct(if(now > 0, concat(host, "=", toString(now))), maxLength: 100),
+    by: { prog, t, provider, group = dt.host_group.id, host = host.name, windows, update }
+// A Windows host with no line at all in the span before: switched on or added, so every event is "new".
+| summarize { hostBefore = sum(before), items = collectArray(record(prog, t, provider, group, update, now, before, knownLines, steps, sample, first, last), maxLength: 5000) }, by: { host, windows }
+| expand items
+| fields host, windows, hostBefore, prog = items[prog], t = items[t], provider = items[provider], group = items[group], update = items[update], now = items[now], before = items[before],
+    knownLines = items[knownLines], steps = items[steps], sample = items[sample], first = items[first], last = items[last]
+| fieldsAdd steps = if(update or arraySize(steps) <= 60, arrayToString(steps, delimiter: ","), else: "*")
+| summarize { now = sum(now), before = sum(before), knownLines = sum(knownLines),
+    hosts = collectDistinct(if(now > 0, concat(host, "=", toString(now), if(windows, concat("=", steps), else: ""))), maxLength: 100),
+    newHosts = collectDistinct(if(now > 0 and windows and hostBefore == 0, host), maxLength: 100),
     sample = takeMax(sample), first = min(first), last = max(last) },
-    by: { prog, t, group }
-| filter now > 0 and ((knownLines == 0 and (before == 0 or now >= 20)) or (prog == "Windows System Log" and in(t, {"19", "43", "44"})))
+    by: { prog, t, provider, group, update }
+| filter now > 0 and ((knownLines == 0 and (before == 0 or now >= 20)) or update)
 | sort now desc
 | limit 1000

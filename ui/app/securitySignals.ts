@@ -38,6 +38,8 @@ export type SecFinding = {
   hosts: string[];
   /** Log file or "Windows Security". */
   source: string;
+  /** A Windows System log event's program (winlog.provider): its id alone does not say what it is. */
+  provider: string;
   /** Estimated: a sampled read is multiplied back. */
   count: number;
   /** The window before, where the query reads it; null where it does not. */
@@ -186,6 +188,11 @@ export const SEC_KINDS: Record<string, Kind> = {
     Korean: { title: "외부 탐지", why: "Dynatrace 밖의 보안 제품이나 수집 규칙이 security.events에 보낸 탐지입니다. 제품 이름은 로그 항목에 있습니다.", action: "보낸 제품의 화면에서 탐지 내용과 처리 여부를 확인하세요. 반복되면 그 제품의 담당자와 기준을 맞추세요." },
     English: { title: "External finding", why: "A finding another security product or an ingest rule sent to security.events; the product is under log.", action: "Check the finding and whether it was handled in the product that sent it; if it repeats, agree the rule with its owner." },
   },
+  new_host: {
+    category: "system", severity: "low",
+    Korean: { title: "로그를 새로 보내기 시작한 Windows 서버", why: "비교 기간에는 Windows Security·System 로그가 한 줄도 없던 서버입니다. 꺼져 있다가 켜졌거나 새로 만든 서버라 모든 이벤트가 처음 보는 것이 되어 한 줄로 묶었습니다. 감사 정책·계정·방화벽 변경은 묶지 않고 따로 보여 줍니다.", action: "이 시각에 서버를 켜거나 새로 만든 작업이 있었는지 확인하세요. 있었으면 정상입니다. 아는 사람이 없으면 누가 켰는지와 그 뒤의 로그온을 확인하세요." },
+    English: { title: "Windows server started logging", why: "Not one Windows Security or System log line from this server in the comparison span: it was off or is new, so its every event would be new - folded into one. Audit policy, account and firewall changes keep their own rows.", action: "Check that someone switched the server on or created it at that time; then it is normal. If nobody did, find out who started it and check the logons after it." },
+  },
   other_signal: {
     category: "system", severity: "medium",
     Korean: { title: "기타 보안 신호", why: "이 앱이 아직 종류를 모르는 신호입니다. 버리지 않고 원래 이름 그대로 보여 줍니다.", action: "원본 로그를 확인하고, 반복되면 정식 종류로 추가하도록 요청하세요." },
@@ -242,7 +249,7 @@ type Draft = Omit<SecFinding, "title" | "why" | "action"> & { notes: string[] };
 
 const draft = (kind: string, fields: Partial<Draft>): Draft => ({
   key: "", kind, category: SEC_KINDS[kind]?.category ?? "system", severity: SEC_KINDS[kind]?.severity ?? "medium",
-  subject: "-", group: "-", hosts: [], source: "", count: 0, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false,
+  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false,
   first: "", last: "", sample: "", notes: [], ...fields,
 });
 
@@ -431,50 +438,101 @@ const linuxDrafts = (records: SecRecord[]): Draft[] => {
 
 /** Windows Update's own events: installed (19), started (43), downloading (44). */
 const UPDATE_EVENTS = ["19", "43", "44"];
+const UPDATE_PROVIDER = "Microsoft-Windows-WindowsUpdateClient";
 /** A pattern seen before is reported when its rate per hour is this many times the comparison span's, and at least PATTERN_SURGE_MIN lines. */
 const PATTERN_SURGE = 5;
 const PATTERN_SURGE_MIN = 20;
 
-/** "kjw-test=821" -> host and count. */
-const hostCount = (value: string): [string, number] => {
-  const at = value.lastIndexOf("=");
-  return at > 0 ? [value.slice(0, at), num(value.slice(at + 1))] : [value, 0];
+/** One host of a pattern: "web-1=821", for Windows with the 10-minute steps it was logged in ("win-1=3=2996380,2996381"; "*": too many). */
+type PatternHost = { host: string; count: number; steps: number[] | "many" | null };
+const patternHost = (value: string): PatternHost => {
+  const match = /^(.*?)=(\d+)(?:=([\d,]*|\*))?$/.exec(value);
+  if (!match) return { host: value, count: 0, steps: null };
+  return { host: match[1], count: num(match[2]), steps: match[3] === "*" ? "many" : match[3] ? match[3].split(",").map(Number) : null };
 };
+
+/** Whether everything happened within about an hour after one of the host's update events (10-minute steps), not before it. Records without steps: same window is all they say. */
+const nearUpdate = (steps: PatternHost["steps"], updates: PatternHost["steps"] | undefined) => {
+  if (updates === undefined) return false;
+  if (steps === null || updates === null || updates === "many") return steps !== "many";
+  return steps !== "many" && steps.every((step) => updates.some((update) => step >= update && step <= update + 6));
+};
+
+/** Events that keep their own row on a host that just started logging: policy, account and firewall changes, tampered code. */
+const NOTABLE_EVENTS = ["4719", "4725", "4726", "4738", "4946", "4947", "4948", "4950", "5038"];
 
 /**
  * Patterns new_patterns.dql found: new in the window, or five times their usual rate. A Windows change
- * on hosts that installed updates in the window is split off and lowered - on tenant D's patch day 30
+ * around a Windows update on the same host is split off and lowered - on tenant D's patch day 30
  * hosts added firewall rules in the minute of the update, and two hosts that installed none stood out.
+ * A Windows host without a line in the comparison span was switched on or added: everything it logs is
+ * "new" (my-env: one lab server's boot made 59 of 60 patterns), so it is one finding, not one per event.
  */
 const patternDrafts = (records: SecRecord[], hours: number, baseHours: number): Draft[] => {
-  const updated = new Set(records.filter((record) => str(record.prog) === "Windows System Log" && UPDATE_EVENTS.includes(str(record.t))).flatMap((record) => list(record.hosts).map((value) => hostCount(value)[0])));
-  return records.flatMap((record) => {
+  const isUpdate = (record: SecRecord) => str(record.prog) === "Windows System Log" && UPDATE_EVENTS.includes(str(record.t)) && (!str(record.provider) || str(record.provider) === UPDATE_PROVIDER);
+  const updates = new Map<string, PatternHost["steps"]>();
+  for (const item of records.filter(isUpdate).flatMap((record) => list(record.hosts).map(patternHost))) {
+    const known = updates.get(item.host);
+    updates.set(item.host, Array.isArray(known) && Array.isArray(item.steps) ? [...known, ...item.steps] : item.steps);
+  }
+  const started = new Map<string, { group: string; events: [string, number][]; first: string; last: string }>();
+  const patterns = records.flatMap((record) => {
     const prog = str(record.prog);
     const template = str(record.t);
     const windows = prog.startsWith("Windows");
-    if ((prog === "Windows System Log" && UPDATE_EVENTS.includes(template)) || num(record.knownLines) > 0 || !template) return [];
+    if (isUpdate(record) || num(record.knownLines) > 0 || !template) return [];
     const now = num(record.now);
     const before = num(record.before);
     const isNew = before === 0;
-    const surged = !isNew && now >= PATTERN_SURGE_MIN && now / Math.max(1, hours) >= (PATTERN_SURGE * before) / Math.max(1, baseHours);
-    if (now === 0 || (!isNew && !surged)) return [];
-    const hosts = list(record.hosts).map(hostCount);
+    const surged = (count: number) => count >= PATTERN_SURGE_MIN && count / Math.max(1, hours) >= (PATTERN_SURGE * before) / Math.max(1, baseHours);
+    if (now === 0 || (!isNew && !surged(now))) return [];
     const group = str(record.group) || "-";
+    const provider = str(record.provider);
+    const all = list(record.hosts).map(patternHost);
+    const startedHosts = windows && !NOTABLE_EVENTS.includes(template) ? list(record.newHosts) : [];
+    const hosts = all.filter((item) => !startedHosts.includes(item.host));
+    for (const item of all) {
+      if (!startedHosts.includes(item.host)) continue;
+      const key = group + "|" + item.host;
+      const steps = Array.isArray(item.steps) && all.length > 1 ? item.steps : null;
+      const first = steps ? new Date(Math.min(...steps) * 600000).toISOString() : str(record.first);
+      const last = steps ? new Date((Math.max(...steps) + 1) * 600000 - 1).toISOString() : str(record.last);
+      const entry = started.get(key) ?? { group, events: [], first, last };
+      started.set(key, { group, events: [...entry.events, [template, item.count]], first: minIso(entry.first, first), last: maxIso(entry.last, last) });
+    }
+    const rest = hosts.length === all.length ? now : hosts.reduce((sum, item) => sum + item.count, 0);
+    if (rest === 0 || (!isNew && !surged(rest))) return [];
     const subject = windows ? template : prog + ": " + template;
-    const part = (items: [string, number][], update: boolean): Draft => draft("new_pattern", {
-      subject, group, source: windows ? prog : "Linux auth (secure, auth.log, messages)",
-      hosts: unique(items.map(([host]) => host)),
-      count: items.length === hosts.length ? now : items.reduce((sum, [, count]) => sum + count, 0),
+    const part = (items: PatternHost[], update: boolean): Draft => draft("new_pattern", {
+      subject, group, provider, source: windows ? prog : "Linux auth (secure, auth.log, messages)",
+      hosts: unique(items.map((item) => item.host)),
+      count: items.length === hosts.length ? rest : items.reduce((sum, item) => sum + item.count, 0),
       before, first: str(record.first), last: str(record.last), sample: str(record.sample),
       severity: windows && !update ? "medium" : "low",
       notes: [isNew ? "pattern_new" : "pattern_surged", ...(update ? ["with_update"] : [])],
-      key: ["new_pattern", group, prog, template, update ? "update" : ""].join("|"),
+      key: ["new_pattern", group, prog, provider ? template + "@" + provider : template, update ? "update" : ""].join("|"),
     });
     if (!windows) return [part(hosts, false)];
-    const withUpdate = hosts.filter(([host]) => updated.has(host));
-    const alone = hosts.filter(([host]) => !updated.has(host));
+    const withUpdate = hosts.filter((item) => nearUpdate(item.steps, updates.get(item.host)));
+    const alone = hosts.filter((item) => !withUpdate.includes(item));
     return [...(alone.length > 0 ? [part(alone, false)] : []), ...(withUpdate.length > 0 ? [part(withUpdate, true)] : [])];
   });
+  const hosts = Array.from(started.entries()).map(([key, entry]) => {
+    const events = [...entry.events].sort((a, b) => b[1] - a[1]);
+    return draft("new_host", {
+      subject: key.slice(entry.group.length + 1), group: entry.group, source: "Windows Security·System Log", hosts: [key.slice(entry.group.length + 1)],
+      count: events.reduce((sum, [, count]) => sum + count, 0), first: entry.first, last: entry.last,
+      sample: "Event ID: " + events.slice(0, 12).map(([id, count]) => id + " x" + String(count)).join(", ") + (events.length > 12 ? " +" + String(events.length - 12) : ""),
+      key: "new_host|" + key,
+    });
+  });
+  return [...hosts, ...patterns];
+};
+
+/** The program a System log event id belongs to: the same id of another program is another event. */
+const SYSTEM_EVENT_PROVIDERS: Record<string, string> = {
+  "16": "Microsoft-Windows-WindowsUpdateClient", "20": "Microsoft-Windows-WindowsUpdateClient", "1796": "Microsoft-Windows-TPM-WMI", "7036": "Service Control Manager", "7040": "Service Control Manager",
+  "10016": "Microsoft-Windows-DistributedCOM", "16385": "Microsoft-Windows-Security-SPP",
 };
 
 /** Names of the Windows events a new pattern is most likely to be, for its subject. */
@@ -569,7 +627,7 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     vuln_scanner: "Nessus·Qualys 같은 취약점 스캐너가 자기 이름을 남긴 점검 문자열입니다. 회사가 맡긴 점검이면 정상이고, 아니면 외부 점검 서비스가 이 서버를 훑고 있다는 뜻입니다.",
     pattern_new: "비교 기간에는 한 번도 없던 형태입니다.",
     pattern_surged: "비교 기간의 시간당 평균보다 5배 이상 많습니다.",
-    with_update: "이 호스트들은 같은 기간에 Windows Update를 설치했습니다(19/43/44). 업데이트가 함께 바꾼 것일 가능성이 큽니다.",
+    with_update: "이 호스트들에서 Windows Update 이벤트(19/43/44) 뒤 약 1시간 안에만 나왔습니다. 업데이트가 함께 바꾼 것일 가능성이 큽니다.",
   },
   English: {
     internal: "An internal IP - most likely git clients negotiating credentials or an internal tool.",
@@ -582,7 +640,7 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     vuln_scanner: "A vulnerability scanner such as Nessus or Qualys signed the probe: fine if the company ordered the scan; otherwise an outside scanning service is going over this server.",
     pattern_new: "Not once in the comparison span.",
     pattern_surged: "Five times or more its hourly rate in the comparison span.",
-    with_update: "These hosts installed Windows updates in the same window (19/43/44): most likely the update's change.",
+    with_update: "On these hosts it came only within about an hour after a Windows Update event (19/43/44): most likely the update's change.",
   },
 };
 
@@ -605,8 +663,11 @@ export function buildSecurityFindings(input: SecInput, language: SecLanguage): {
   const findings = drafts.map((item): SecFinding => {
     const text = SEC_KINDS[item.kind][language];
     const { notes, ...rest } = item;
-    const eventName = item.kind === "new_pattern" && /^\d+$/.test(item.subject) ? WINDOWS_EVENT_NAMES[language][item.subject] : undefined;
-    if (eventName) rest.subject = item.subject + " " + eventName;
+    if (item.kind === "new_pattern" && /^\d+$/.test(item.subject)) {
+      // A System log id is named only for the program it belongs to; the program itself is always shown.
+      const named = item.source !== "Windows System Log" || SYSTEM_EVENT_PROVIDERS[item.subject] === item.provider;
+      rest.subject = [item.subject, item.provider.replace(/^Microsoft-Windows-/, ""), named ? WINDOWS_EVENT_NAMES[language][item.subject] ?? "" : ""].filter(Boolean).join(" ");
+    }
     // The part on hosts that installed updates: its own subject, so the two rows of one event read apart.
     if (notes.includes("with_update")) rest.subject += language === "Korean" ? " (업데이트와 함께)" : " (with update)";
     const why = [text.why, ...notes.map((note) => NOTES[language][note]).filter(Boolean)].join(" ");

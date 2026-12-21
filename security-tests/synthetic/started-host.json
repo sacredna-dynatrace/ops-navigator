@@ -1,0 +1,220 @@
+{
+ "about": "A Windows lab server switched on after more than 3 days (my-env, 2026-12-21): its boot made 59 of 60 'new' patterns, all marked 'with update' because an update ran later, and Kernel-Boot's event 20 (leap second data) was named 'Windows Update failed to install'. One finding per started server; its audit policy change keeps a row; names only for the program an id belongs to; 'with update' only around the update.",
+ "window": {
+  "from": "2026-12-20T22:55:00Z",
+  "to": "2026-12-21T04:55:00Z",
+  "label": "6h",
+  "webSampling": 1
+ },
+ "input": {
+  "web": [],
+  "windows": [],
+  "linux": [],
+  "appsec": [],
+  "patterns": [
+   {
+    "prog": "Windows Security Log",
+    "t": "4624",
+    "provider": null,
+    "group": "lab",
+    "now": "74",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "lab-1=74=2996380,2996381"
+    ],
+    "newHosts": [
+     "lab-1"
+    ],
+    "sample": "sample 4624",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows System Log",
+    "t": "20",
+    "provider": "Microsoft-Windows-Kernel-Boot",
+    "group": "lab",
+    "now": "1",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "lab-1=1=2996380"
+    ],
+    "newHosts": [
+     "lab-1"
+    ],
+    "sample": "sample 20",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows Security Log",
+    "t": "4719",
+    "provider": null,
+    "group": "lab",
+    "now": "1",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "lab-1=1=2996380"
+    ],
+    "newHosts": [
+     "lab-1"
+    ],
+    "sample": "sample 4719",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows System Log",
+    "t": "44",
+    "provider": "Microsoft-Windows-WindowsUpdateClient",
+    "group": "lab",
+    "now": "3",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "lab-1=1=2996381",
+     "app-1=2=2996360"
+    ],
+    "newHosts": [
+     "lab-1"
+    ],
+    "sample": "sample 44",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows System Log",
+    "t": "16",
+    "provider": "Microsoft-Windows-Kernel-General",
+    "group": "lab",
+    "now": "4",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "app-2=4=2996370"
+    ],
+    "newHosts": [],
+    "sample": "sample 16",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows System Log",
+    "t": "20",
+    "provider": "Microsoft-Windows-WindowsUpdateClient",
+    "group": "lab",
+    "now": "1",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "app-1=1=2996361"
+    ],
+    "newHosts": [],
+    "sample": "sample 20",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows Security Log",
+    "t": "4947",
+    "provider": null,
+    "group": "lab",
+    "now": "2",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "app-1=1=2996362",
+     "app-3=1=2996362"
+    ],
+    "newHosts": [],
+    "sample": "sample 4947",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows Security Log",
+    "t": "4948",
+    "provider": null,
+    "group": "lab",
+    "now": "1",
+    "before": "0",
+    "knownLines": "0",
+    "hosts": [
+     "app-1=1=2996375"
+    ],
+    "newHosts": [],
+    "sample": "sample 4948",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   },
+   {
+    "prog": "Windows Security Log",
+    "t": "4672",
+    "provider": null,
+    "group": "lab",
+    "now": "900",
+    "before": "700",
+    "knownLines": "0",
+    "hosts": [
+     "lab-1=850=2996380",
+     "app-1=50=*"
+    ],
+    "newHosts": [
+     "lab-1"
+    ],
+    "sample": "sample 4672",
+    "first": "2026-12-21T04:42:30Z",
+    "last": "2026-12-21T04:54:50Z"
+   }
+  ]
+ },
+ "expect": [
+  {
+   "kind": "new_host",
+   "subject": "lab-1",
+   "severity": "low",
+   "hosts": 1,
+   "why": "one row for the started server"
+  },
+  {
+   "kind": "new_pattern",
+   "subject": "4719 감사 정책 변경",
+   "severity": "medium",
+   "why": "an audit policy change is not folded, and the update came later"
+  },
+  {
+   "kind": "new_pattern",
+   "subject": "16 Kernel-General",
+   "severity": "medium",
+   "why": "not Windows Update's 16"
+  },
+  {
+   "kind": "new_pattern",
+   "subject": "20 WindowsUpdateClient Windows Update 설치 실패 (업데이트와 함께)",
+   "severity": "low"
+  },
+  {
+   "kind": "new_pattern",
+   "subject": "4947 방화벽 규칙 변경 (업데이트와 함께)",
+   "severity": "low",
+   "hosts": 1
+  },
+  {
+   "kind": "new_pattern",
+   "subject": "4947 방화벽 규칙 변경",
+   "severity": "medium",
+   "hosts": 1,
+   "why": "a host without an update"
+  },
+  {
+   "kind": "new_pattern",
+   "subject": "4948 방화벽 규칙 삭제",
+   "severity": "medium",
+   "why": "two and a half hours after the update"
+  }
+ ],
+ "count": 7
+}

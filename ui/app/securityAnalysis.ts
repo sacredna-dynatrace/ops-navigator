@@ -217,6 +217,11 @@ export const KIND_QUESTIONS: Record<string, string[]> = {
     "Where did it start (the per-host counts against the week before), and does it line up with an update or a deployment on those hosts?",
     "If it is security-relevant, which known attack or misconfiguration does it fit, and should it become a signal of its own?",
   ],
+  new_host: [
+    "This Windows server had no Security or System log line in the comparison span and then started logging: it was switched on, created, or its log collection began. Which of these do the events show?",
+    "Is anything in the events beyond a normal boot - logons from unexpected accounts or addresses, new services, policy changes?",
+    "What should be checked to confirm that someone started it on purpose?",
+  ],
   other_signal: [
     "This signal is of a kind the app does not know yet (its original name is in the subject). What is it, from the evidence, and is it security-relevant at all?",
     "If it is, which known kind of activity does it resemble, and should it become a rule of its own?",

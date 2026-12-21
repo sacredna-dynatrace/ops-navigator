@@ -1482,6 +1482,15 @@ The Security page and the Security Briefing workflow read logs for security sign
   test:security). my-env: 7 of 7 records the same as the query over both, first search and an hour
   later; the later one read 0.17 GB against 1.52. Tenant D: about 4 GB a search after the first.
   The weekly briefing still reads its week and the week before - it cannot read the page's app state.
+- **A Windows System event id is only unique per `winlog.provider` (1.0.115).** On my-env 16 came from
+  HAL and Kernel-General, 20 from Kernel-Boot and Kernel-General, while the page called 20 "Windows Update failed to
+  install". Patterns are now keyed by id and provider for the System log, and an id is named only
+  for its own program. The Security log has one provider and stays keyed by id.
+- **A Windows host with no line in the comparison span is one finding** (`new_host`): a lab server
+  switched on made 59 of 60 patterns. `newHosts` in new_patterns.dql carries those hosts, the stored
+  hours keep each host's first and last hour. Audit policy, account and firewall changes keep their
+  row. "With update" now needs every line within about an hour after an update event on that host
+  (10-minute steps in `hosts`: `host=count=step,step`), not merely the same window.
 - **A bucket is what Grail can skip.** `fetch logs, bucket: {"x"}` and `filter dt.system.bucket == "x"`
   both prune: a bucket that does not exist reads 0 bytes (and returns nothing, without an error).
   Tenant D keeps the auth logs in `default_logs` with everything else. Setting `authBuckets` (and the

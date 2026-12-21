@@ -2,7 +2,7 @@ import { stateClient } from "@dynatrace-sdk/client-state";
 import { forSecurityWindow, scanOf, type ResolvedSecurityWindow, type SecurityQueryOptions, type SecurityScan } from "./hooks/useSecuritySignals";
 import { SECURITY_QUERIES } from "./securityGenerated";
 import {
-  nextPatternHours, parsePatternHours, patternBaseline, patternSettings, planPatternRead, withPatternBaseline,
+  nextPatternHours, parsePatternHours, patternBaseline, patternHostsSeen, patternSettings, planPatternRead, withPatternBaseline,
   PATTERN_HOURS_CAP, PATTERN_STATE_KEY,
 } from "./securityPatternBaseline";
 
@@ -48,7 +48,7 @@ export const scanPatterns = async (window: ResolvedSecurityWindow, options: Secu
     : false;
   const scans = [currentScan, gapScan].filter((scan): scan is SecurityScan => scan !== null);
   return {
-    records: withPatternBaseline(current.records, baseline),
+    records: withPatternBaseline(current.records, baseline, complete ? patternHostsSeen(read, gap.records) : null),
     scan: scans.length > 0 ? { name: "new_patterns", gb: scans.reduce((sum, scan) => sum + scan.gb, 0), capped: scans.some((scan) => scan.capped) || !complete } : null,
     gapHours: (read.gapTo - read.gapFrom) / 3_600_000,
     reused: read.reuse !== null,

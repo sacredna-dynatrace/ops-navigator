@@ -53,6 +53,34 @@ const kst = (iso: string) => {
 const isClosed = (triage: Triage | null, finding: SecFinding) => triage !== null && (triage.status === "done" || triage.status === "normal") && !(finding.last > triage.at);
 const cameBack = (triage: Triage | null, finding: SecFinding) => triage !== null && (triage.status === "done" || triage.status === "normal") && finding.last > triage.at;
 
+/**
+ * What a tile and an owner group show. open: high and medium not closed yet - the work left, and what
+ * the table lists by default. high/medium/low: everything in the window, handled or not.
+ */
+type Counts = { high: number; medium: number; low: number; open: number; openHigh: number };
+const countFindings = (items: SecFinding[], triageOf: (key: string) => Triage | null): Counts => {
+  const counts: Counts = { high: 0, medium: 0, low: 0, open: 0, openHigh: 0 };
+  for (const finding of items) {
+    counts[finding.severity]++;
+    if (finding.severity === "low" || isClosed(triageOf(finding.key), finding)) continue;
+    counts.open++;
+    if (finding.severity === "high") counts.openHigh++;
+  }
+  return counts;
+};
+
+/** "21 미처리", then what it is out of. Nothing left of some is "모두 처리됨", so it reads apart from nothing found. */
+const CountLines = ({ counts, isLoading }: { counts: Counts; isLoading: boolean }) => (
+  <>
+    <span className="security-open">
+      <strong>{isLoading ? "…" : counts.open}</strong>
+      <span>{counts.open === 0 && counts.high + counts.medium > 0 ? "모두 처리됨" : "미처리"}</span>
+    </span>
+    <span className="security-counts"><span className={counts.openHigh > 0 ? "security-high" : undefined}>높음 {counts.high}</span> · 중간 {counts.medium}</span>
+    <span className="automation-note">낮음 {counts.low}</span>
+  </>
+);
+
 const appLink = (appId: string) => `${getEnvironmentUrl().replace(/\/$/, "")}/ui/apps/${appId}`;
 /** Dynatrace's own security apps - deeper than a log signal: investigations, attacks, vulnerabilities. */
 const RELATED_APPS = [
@@ -352,11 +380,11 @@ type PatternScan =
  * more before it; it stores the hours before the window (securityPatternScan.ts), so the next searches read
  * the window and the hours since. /var/log/messages only when the administrator switched it on.
  */
-const PatternScanButton = ({ window, scan, found, onRun, ready }: { window: ResolvedSecurityWindow; scan: PatternScan; found: number; onRun: () => void; ready: boolean }) => {
+const PatternScanButton = ({ window, scan, found, low, onRun, ready }: { window: ResolvedSecurityWindow; scan: PatternScan; found: number; low: number; onRun: () => void; ready: boolean }) => {
   const tooLong = window.hours > PATTERN_MAX_HOURS;
   const status = tooLong ? "기간이 7일 이하일 때만 찾습니다"
     : scan.kind === "running" ? "이 기간과 앞 기간을 비교하는 중…"
-    : scan.kind === "done" ? `처음 보는 패턴 ${found}건 → 시스템 변경${scan.scan ? ` · ${scan.scan.gb.toFixed(1)} GB${scan.scan.capped ? " (상한에 걸려 일부만 비교)" : ""}` : ""} · ${baseNote(scan, window)}`
+    : scan.kind === "done" ? `처음 보는 패턴 ${found}건 → 시스템 변경${low > 0 ? ` (${low === found ? "모두" : `${low}건은`} '낮음': '낮음 포함'에서 보임)` : ""}${scan.scan ? ` · ${scan.scan.gb.toFixed(1)} GB${scan.scan.capped ? " (상한에 걸려 일부만 비교)" : ""}` : ""} · ${baseNote(scan, window)}`
     : scan.kind === "error" ? `찾지 못했습니다: ${scan.message}`
     : `이 기간을 앞 ${Math.round(window.baseHours / 24)}일과 비교 (누를 때만 실행)`;
   return (
@@ -377,6 +405,9 @@ const baseNote = (scan: PatternScanResult, window: ResolvedSecurityWindow) => {
   if (scan.reused) return `앞 ${span}은 저장된 기준 사용${gap ? `, ${gap}` : ""}`;
   return `앞 ${span}을 읽어 비교${scan.stored ? " (기준으로 저장, 다음부터는 새로 쌓인 시간만 읽음)" : ""}`;
 };
+
+/** What the pattern search adds to the table. */
+const isPattern = (finding: SecFinding) => finding.kind === "new_pattern" || finding.kind === "new_host";
 
 /** "직전 24시간 12" - the span a finding's "before" count covers: new_patterns' 3 days, windows_auth's 24 hours. */
 const beforeLabel = (finding: SecFinding, window: ResolvedSecurityWindow) => `직전 ${spanLabel(finding.kind === "new_pattern" ? window.baseHours : window.prevHours)}`;
@@ -420,7 +451,7 @@ const StatusBar = ({ children, scans, limit, sources, window, messages, buckets,
             웹 접근 로그 파일 {found}개{sources.updatedAt ? ` (${kst(sources.updatedAt)} 확인)` : ""}{found === 0 && sources.sources !== null ? " - access log, IIS W3SVC 파일을 찾지 못해 웹 신호는 읽지 않았습니다" : " - 이 파일들만 이름으로 읽습니다"}{sources.error ? ` (${sources.error})` : ""}.
             {" "}<Button size="condensed" disabled={sources.isRefreshing} onClick={sources.refresh}>{sources.isRefreshing ? "파일 찾는 중…" : "파일 다시 찾기"}</Button>
           </li>
-          <li>처음 보는 패턴 찾기: Linux 인증 로그({files})의 메시지 형태와 Windows 이벤트를 이 기간 앞 {Math.round(window.baseHours / 24)}일과 비교해, 없던 것과 5배 이상 늘어난 것을 '시스템 변경'에 넣습니다. 앞 기간은 시간별로 저장해 두고, 다음 찾기부터는 그 뒤에 쌓인 시간만 읽습니다. Linux 패턴과 업데이트와 함께 일어난 변경은 '낮음'이라 '낮음 포함'에서 보입니다.</li>
+          <li>처음 보는 패턴 찾기: Linux 인증 로그({files})의 메시지 형태와 Windows 이벤트를 이 기간 앞 {Math.round(window.baseHours / 24)}일과 비교해, 없던 것과 5배 이상 늘어난 것을 '시스템 변경'에 넣습니다. 앞 기간은 시간별로 저장해 두고, 다음 찾기부터는 그 뒤에 쌓인 시간만 읽습니다. 앞 기간에 로그가 없던 Windows 서버는 이벤트마다가 아니라 서버 한 줄로 묶습니다. Linux 패턴, 새로 켜진 서버, 업데이트와 함께 일어난 변경은 '낮음'이라 '낮음 포함'에서 보입니다.</li>
           <li>{buckets.length > 0
             ? `인증 로그(Windows·Linux·패턴)는 버킷 ${buckets.join(", ")}만 읽습니다.`
             : "인증 로그(Windows·Linux·패턴)는 모든 버킷에서 찾습니다. Grail은 그 시간의 로그 블록을 함께 읽어서, 인증 로그를 OpenPipeline으로 전용 버킷에 보내고 Settings → Ops Navigator에 버킷 이름을 적으면 읽는 양이 크게 줄어듭니다."}</li>
@@ -534,15 +565,15 @@ export const Security = () => {
   }), [inScope, category, levelFilter, statusFilter, triage]);
 
   const groupRows = useMemo(() => {
-    const rows = new Map<string, { group: string; high: number; medium: number; low: number; open: number }>();
+    const rows = new Map<string, SecFinding[]>();
     for (const finding of inScope) {
       const group = ownerFor(finding);
-      const row = rows.get(group) ?? { group, high: 0, medium: 0, low: 0, open: 0 };
-      row[finding.severity]++;
-      if (!isClosed(triage.triageOf(finding.key), finding) && finding.severity !== "low") row.open++;
-      rows.set(group, row);
+      const items = rows.get(group);
+      if (items) items.push(finding);
+      else rows.set(group, [finding]);
     }
-    return Array.from(rows.values()).sort((a, b) => b.high - a.high || b.open - a.open || b.medium - a.medium || a.group.localeCompare(b.group));
+    return Array.from(rows, ([group, items]) => ({ group, counts: countFindings(items, triage.triageOf) }))
+      .sort((a, b) => b.counts.openHigh - a.counts.openHigh || b.counts.open - a.counts.open || b.counts.high - a.counts.high || b.counts.medium - a.counts.medium || a.group.localeCompare(b.group));
   }, [inScope, ownerFor, triage]);
 
   const columns = useMemo<DataTableColumnDef<SecFinding>[]>(() => [
@@ -588,18 +619,16 @@ export const Security = () => {
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
 
         <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} buckets={settings.authBuckets} posture={posture}>
-          <PatternScanButton window={window} scan={scan} ready={queryOptions !== null} found={findings.filter((finding) => finding.kind === "new_pattern").length} onRun={runPatterns} />
+          <PatternScanButton window={window} scan={scan} ready={queryOptions !== null} found={findings.filter(isPattern).length} low={findings.filter((finding) => isPattern(finding) && finding.severity === "low").length} onRun={runPatterns} />
         </StatusBar>
         <div className="security-tiles">
           {SEC_CATEGORIES.map((item) => {
             const items = inScope.filter((finding) => finding.category === item);
-            const high = items.filter((finding) => finding.severity === "high").length;
-            const open = items.filter((finding) => finding.severity !== "low" && !isClosed(triage.triageOf(finding.key), finding)).length;
+            const counts = countFindings(items, triage.triageOf);
             return (
-              <button key={item} type="button" className={`security-tile${category === item ? " security-tile-active" : ""}${high > 0 ? " security-tile-high" : ""}`} onClick={() => setCategory(category === item ? null : item)} aria-pressed={category === item}>
+              <button key={item} type="button" className={`security-tile${category === item ? " security-tile-active" : ""}${counts.openHigh > 0 ? " security-tile-high" : ""}`} onClick={() => setCategory(category === item ? null : item)} aria-pressed={category === item}>
                 <span className="security-tile-title">{SEC_CATEGORY_TITLES.Korean[item]}</span>
-                <strong>{isLoading && items.length === 0 ? "…" : items.length}</strong>
-                <span className="automation-note">높음 {high} · 미처리 {open}</span>
+                <CountLines counts={counts} isLoading={isLoading && items.length === 0} />
               </button>
             );
           })}
@@ -646,8 +675,7 @@ export const Security = () => {
                     {groupRows.map((row) => (
                       <button key={row.group} type="button" className={`security-group${myGroups.includes(row.group) ? " security-group-mine" : ""}`} onClick={() => update({ groupBy, myGroups: myGroups.includes(row.group) ? myGroups.filter((group) => group !== row.group) : [...myGroups, row.group] })} title="눌러서 내 담당 그룹으로 고르거나 빼기">
                         <strong>{row.group}</strong>
-                        <span>{row.high > 0 && <b className="security-high">높음 {row.high}</b>} 중간 {row.medium} · 낮음 {row.low}</span>
-                        <span className="automation-note">미처리 {row.open}</span>
+                        <CountLines counts={row.counts} isLoading={false} />
                       </button>
                     ))}
                   </div>}
