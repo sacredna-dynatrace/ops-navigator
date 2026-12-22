@@ -1254,6 +1254,34 @@ applications. Checked 2026-12-17 on tenants with classic RUM only, with Kubernet
 - **What cannot be gathered:** services on a Kubernetes host (the service metric has no host there), a
   workload's problems (no classic id), and a classic RUM application's figures (none in Grail).
 - An open problem among the evidence links to Blast radius, which now opens on `?problem=P-…`.
+- **A service without an agent has no spans of its own (1.0.122).** An external web service or a database
+  seen from outside is a `WEB_REQUEST_SERVICE` or database service with no `runs_on` and no `calls`; its
+  failures are its callers' client spans, which carry it in `supportability.external.dt.entity.service`.
+  Filtering on `dt.entity.service` alone gave "0 failed spans" for tenant D's 1 failure of 15, and Assist
+  answered that the cause was unknown. With the caller's client span it was a `SocketException: Connection
+  reset` 9 ms into reading the response on a pooled TLS connection, a POST the client did not retry, which
+  became a 500 two services up - and 6 failures in 7 days, all resets of the same host. The field is set on
+  client spans of Java, Node.js, PHP and nginx agents on tenants A, B and D and on diw85600; span failures
+  match the metric where sampling allows (D: 109 of 116, 3 of 3, 2 of 2). It is a supportability field:
+  if it ever stops being filled, external services drop back to "0 failed spans".
+- **A small count is not a reason to stop.** The prompt used to say a handful of failures is not a meaningful
+  anomaly, and Assist ended there. Significance and cause are now separate: few failures are "not an
+  incident on its own", and each failed case is still explained.
+- **Failed cases, read whole.** Each failed-span group keeps one span (`takeAny(record(...))`, no extra scan);
+  the examples of the largest groups, one per trace, at most 3, are read with their trace and logs:
+  exception type, the message only when `safeMessage` passes it (letters and spaces, 80 characters - "Connection
+  reset", not "Ticket 1234 not found"), the application's own frames of the stack trace (libraries, shaded
+  drivers and CGLIB proxies dropped), the trace as a call tree and the log lines within a minute (by
+  `trace_id`, a string in logs; `trace.id` in spans needs `toUid()`). Picking the latest case per group
+  instead chose a 1-span group over a 455-span one.
+- **A batch trace is long.** One of tenant A's held 176 non-internal spans; read in time order, the failure was
+  not among the first 100. The query ranks failed spans, then server spans, then the rest; the prompt gets
+  the path from the root to the failure, the other failed spans and the server spans, 8 lines at most.
+- **A week of spans is too much per click.** The 7-day count of one external service's failures by exception
+  read 144 GB (2.1 billion spans) on tenant A. Recurrence comes from the metric by day instead; the
+  exceptions are only those of the span window.
+- Cost on a click: the span window of one busy external service read 0.6 GB, a case's trace 0.1-0.3 GB, its
+  logs at most 0.5 GB (tenant D, two minutes); 1.7 s a query, up to 6 queries more.
 
 
 ## Security signals (2026-12-18)

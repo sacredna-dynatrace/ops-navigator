@@ -11,8 +11,12 @@
  *   window, endpoints, failed spans grouped, error-log counts, resources, events, problems - and
  *   Assist spends its calls on the drill-down: one trace, the log lines, the callee.
  * - Assist rejects a whole prompt it suspects of personal data (an IP address, a URL parameter), so
- *   only counts, ids, Kubernetes names and code locations go in - never log lines, span messages or
- *   headers. Assist reads those itself; data it queries is not blocked.
+ *   only counts, ids, Kubernetes names and code locations go in - never log lines or headers, and an
+ *   exception message only when it is a few plain words (`safeMessage`). Assist reads the rest itself;
+ *   data it queries is not blocked.
+ * - A few failures are still explained one by one: the largest failed-span groups' examples go in
+ *   with their exception, application frames, trace and logs. A service without an agent is read
+ *   through its callers' client spans (`supportability.external.dt.entity.service`).
  *
  * No SDK imports: `scripts`-side checks can build the queries and the prompt in Node.
  */
@@ -43,6 +47,10 @@ type Step = { key: string; label: string; query: string };
 export const SPAN_WINDOW_MS = 2 * 60 * 60_000;
 /** Problems are listed for this long, so recurrence is in the evidence rather than a query of Assist's. */
 const PROBLEM_DAYS = 7;
+/** Failures per day are listed for this long, from the metric. */
+const RECURRENCE_DAYS = 7;
+/** Failed spans read one by one, each with its trace and logs: two more queries a case. */
+const CASES = 3;
 
 const iso = (time: number) => new Date(time).toISOString();
 const between = (from: number, to: number) => `from: "${iso(from)}", to: "${iso(to)}"`;
@@ -162,21 +170,56 @@ const calleesQuery = (ids: string[], window: AnalysisWindow) => `timeseries { re
 | limit 10
 | fields service = dt.entity.service, requests, failures`;
 
+/** Failures per day over the last week, from the metric: a scan of spans that long read 144 GB on tenant A. */
+const serviceDaysQuery = (id: string, window: AnalysisWindow) => `timeseries { requests = sum(dt.service.request.count), failures = sum(dt.service.request.failure_count) }, filter: dt.entity.service == ${dqlString(id)}, ${between(window.to - RECURRENCE_DAYS * 86_400_000, window.to)}, interval: 1d`;
+
+/**
+ * The service's spans - or, for a service without an agent (an external web service, a database
+ * seen from outside), its callers' client spans: such a service has no span of its own, and its
+ * callers' client spans carry it in `supportability.external.dt.entity.service`.
+ */
+const spansOf = (id: string) => `dt.entity.service == ${dqlString(id)} or supportability.external.dt.entity.service == ${dqlString(id)}`;
+const FAILED_SPAN = `request.is_failed == true or span.status_code == "error"`;
+const EXCEPTION = `coalesce(ev[\`exception.type\`], if(isNotNull(ev[\`exception.file.full\`]), concat(ev[\`exception.file.full\`], ":", ev[\`exception.line_number\`])))`;
+
 /**
  * Failed spans, grouped - the one raw-record scan here, deliberately: one service, at most two hours,
  * summarized, and only on a click. Grouped over the whole span window rather than sampled: a limited
  * sample missed the 1,547 failed calls that decided P-2611388. Server spans give the status and the
- * exception site; client spans give the downstream address that failed. Exception messages are left
- * out - they carry user data - and the code location stands in for them.
+ * exception site; client spans give the downstream address that failed, and `caller` the service
+ * that made a call to an agentless one. Each group keeps one of its spans whole (`example`): the
+ * largest groups' examples are the failed cases, read with their trace and logs in the third stage.
+ * Messages go into the prompt only where `safeMessage` lets them - they can carry user data.
  */
 const failedSpansQuery = (id: string, window: AnalysisWindow) => `fetch spans, ${between(window.from, window.to)}
-| filter dt.entity.service == ${dqlString(id)}
-| filter request.is_failed == true or span.status_code == "error"
+| filter ${spansOf(id)}
+| filter ${FAILED_SPAN}
 | fieldsAdd ev = span.events[0]
-| fieldsAdd exception = coalesce(ev[\`exception.type\`], if(isNotNull(ev[\`exception.file.full\`]), concat(ev[\`exception.file.full\`], ":", ev[\`exception.line_number\`])))
-| summarize { spans = count(), first = min(start_time), last = max(start_time) }, by: { kind = span.kind, status = http.response.status_code, exception, target = server.address }
+| fieldsAdd exception = ${EXCEPTION}
+| fieldsAdd caller = if(dt.entity.service != ${dqlString(id)}, dt.entity.service)
+| summarize { spans = count(), first = min(start_time), last = max(start_time), example = takeAny(record(start_time, trace = toString(trace.id), span = span.id, service = dt.entity.service, instance = dt.entity.process_group_instance, name = span.name, duration, type = ev[\`exception.type\`], file = ev[\`exception.file.full\`], line = ev[\`exception.line_number\`], message = ev[\`exception.message\`], stack = ev[\`exception.stack_trace\`])) }, by: { kind = span.kind, status = http.response.status_code, exception, target = server.address, caller }
 | sort spans desc
 | limit 15`;
+
+/**
+ * The spans of one case's trace: the call tree the failure sits in. Internal spans only where they
+ * failed - a Java request has dozens of subroutines - and at most 100, which is what a query returns here:
+ * failed spans first, then server spans, so a batch trace of 176 spans still holds its failures.
+ */
+const traceQuery = (trace: string, at: number) => `fetch spans, ${between(at - 2 * 60_000, at + 60_000)}
+| filter trace.id == toUid(${dqlString(trace)})
+| filter span.kind != "internal" or span.status_code == "error"
+| fieldsAdd rank = if(span.status_code == "error", 0, else: if(span.kind == "server", 1, else: 2))
+| sort rank asc, start_time asc
+| limit 100
+| fields start_time, span.id, span.parent_id, service = dt.entity.service, kind = span.kind, name = span.name, status = http.response.status_code, error = span.status_code, duration, target = server.address, exception = span.events[0][\`exception.type\`]`;
+
+/** Log lines of one case's trace, and error lines of its process instance in the two minutes around it. */
+const caseLogsQuery = (trace: string, instance: string, at: number) => `fetch logs, ${between(at - 60_000, at + 60_000)}
+| filter trace_id == ${dqlString(trace)}${instance ? ` or (dt.entity.process_group_instance == ${dqlString(instance)} and (${ERROR_LINES}))` : ""}
+| summarize { lines = count(), traced = countIf(trace_id == ${dqlString(trace)}) }, by: { loglevel }
+| sort lines desc
+| limit 10`;
 
 // ---- Hosts, process groups, workloads, RUM ------------------------------------------------------
 
@@ -303,6 +346,7 @@ export const firstStage = (target: AnalysisTarget, window: AnalysisWindow, calle
     case "service": return [
       { key: "metrics", label: "Service metrics", query: serviceMetricsQuery(target.id, window) },
       { key: "series", label: "Worst moment", query: serviceSeriesQuery(target.id, window) },
+      { key: "days", label: "Failures per day", query: serviceDaysQuery(target.id, window) },
       { key: "endpoints", label: "Endpoints", query: endpointsQuery(target.id, window) },
       { key: "scope", label: "Where it runs", query: serviceScopeQuery(target.id, window) },
       { key: "hosts", label: "Hosts", query: serviceHostsQuery(target.id) },
@@ -366,12 +410,116 @@ export const secondStage = (target: AnalysisTarget, window: AnalysisWindow, foun
   const logScope = target.kind === "rum" ? null : logScopeFilter(found.scope);
   const workload = target.kind === "workload" ? { namespace: target.namespace, workload: target.workload } : undefined;
   return [
-    ...(target.kind === "service" && found.spans ? [{ key: "spans", label: "Failed spans", query: failedSpansQuery(target.id, found.spans) }] : []),
+    ...(target.kind === "service" && found.spans ? [
+      { key: "spans", label: "Failed spans", query: failedSpansQuery(target.id, found.spans) },
+    ] : []),
     ...(logScope ? [{ key: "logs", label: "Error logs", query: logsQuery(logScope, window) }] : []),
     ...((target.kind === "service" || target.kind === "processGroup") && found.scope.hosts.length > 0 ? [{ key: "hostResources", label: "Host resources", query: hostResourcesQuery(found.scope.hosts.slice(0, 10), window) }] : []),
     { key: "events", label: "Davis events", query: eventsQuery(found.ids, window, workload) },
     ...(found.ids.length > 0 ? [{ key: "problems", label: "Problems (7 days)", query: problemsQuery(found.ids, window) }] : []),
   ];
+};
+
+/** One failed span read whole, from the `cases` query. */
+type Case = { at: number; trace: string; service: string; instance: string; record: DqlRecord };
+/** The examples of the largest failed-span groups, one per trace: two server spans of one request are one case. */
+const casesOf = (results: Map<string, DqlRecord[]>): Case[] => {
+  const seen = new Set<string>();
+  return (results.get("spans") ?? []).flatMap((group) => {
+    const example = group.example;
+    if (!example || typeof example !== "object") return [];
+    const record: DqlRecord = { ...(example as DqlRecord), kind: group.kind, status: group.status, target: group.target, exception: group.exception };
+    const at = Date.parse(str(record, "start_time"));
+    const trace = str(record, "trace");
+    if (!Number.isFinite(at) || !trace || seen.has(trace)) return [];
+    seen.add(trace);
+    return [{ at, trace, service: str(record, "service"), instance: str(record, "instance"), record }];
+  }).slice(0, CASES);
+};
+
+/** The third queries: each case's trace and logs, which need the cases. */
+export const thirdStage = (results: Map<string, DqlRecord[]>): Step[] => casesOf(results).flatMap((item, index) => [
+  { key: `trace${index}`, label: `Trace of case ${index + 1}`, query: traceQuery(item.trace, item.at) },
+  { key: `caseLogs${index}`, label: `Logs of case ${index + 1}`, query: caseLogsQuery(item.trace, item.instance, item.at) },
+]);
+
+/**
+ * An exception message is shown only when it cannot hold user data: short, letters and spaces only -
+ * "Connection reset", "read ECONNRESET", "Read timed out". Anything with a digit, quote, slash, @ or =
+ * is withheld; Assist reads it from the trace.
+ */
+export const safeMessage = (message: string): string | null => (message && message.length <= 80 && /^[A-Za-z][A-Za-z .,:()_-]*$/.test(message) ? message : null);
+
+/** Frames of libraries and runtimes; what is left is the application's own code. */
+const LIBRARY_FRAME = /^(java|javax|jakarta|jdk|sun|com\.sun|kotlin|kotlinx|scala|org\.apache|org\.springframework|org\.hibernate|org\.postgresql|org\.mariadb|com\.mysql|com\.zaxxer|io\.netty|reactor|io\.reactivex|io\.micrometer|io\.grpc|okhttp3|okio|feign|retrofit2|com\.fasterxml|net\.bytebuddy|org\.glassfish|org\.eclipse|com\.google|software|com\.amazonaws|org\.mybatis|com\.ibatis|org\.aspectj|org\.slf4j|ch\.qos|io\.opentelemetry|io\.lettuce|redis\.clients|org\.jboss|io\.undertow|com\.mongodb|org\.mongodb|oracle|com\.oracle|com\.microsoft|com\.alibaba|io\.vertx|System|Microsoft)\.|\.(shaded|shading)\.|\$\$|<generated>|node:|node_modules|internal\/|<anonymous>/;
+/** "com.a.b.Service.call (Service.java:143)" → "Service.call (Service.java:143)"; a Node path to its file name. */
+const shortFrame = (frame: string) => {
+  const line = frame.trim().replace(/^at\s+/, "");
+  const match = /^([^\s(]+)\s*\((.*)\)$/.exec(line);
+  if (!match) return line.split(/[\\/]/).pop() ?? line;
+  return `${match[1].split(".").slice(-2).join(".")} (${match[2].split(/[\\/]/).pop() ?? match[2]})`;
+};
+/** The first frames of the application's own code in a stack trace, outermost last. */
+export const applicationFrames = (stack: string, limit = 4): string[] => stack.split("\n")
+  .map((frame) => frame.trim().replace(/^at\s+/, ""))
+  .filter((frame) => frame && !LIBRARY_FRAME.test(frame))
+  .slice(0, limit)
+  .map(shortFrame);
+
+/** Span durations are nanoseconds. */
+const nanos = (value: number | null) => (value === null ? "no data" : ms(value / 1000));
+
+/**
+ * A trace as a call tree, with the case marked. A batch trace ran to 40 spans and more, so the lines are
+ * chosen rather than taken in order: the path from the root to the failure, what the failure called,
+ * the other failed spans, then the server spans - in the trace's own order, at most 8.
+ */
+const TRACE_LINES = 8;
+const traceLines = (read: DqlRecord[], caseSpan: Case): string[] => {
+  const records = [...read].sort((a, b) => str(a, "start_time").localeCompare(str(b, "start_time")));
+  if (records.length === 0) return ["No spans of this trace found around it."];
+  const parent = new Map(records.map((record) => [str(record, "span.id"), str(record, "span.parent_id")]));
+  const depth = (id: string) => { let level = 0; let at = parent.get(id); while (at && parent.has(at) && level < 20) { level += 1; at = parent.get(at); } return level; };
+  const caseId = str(caseSpan.record, "span");
+  const picked = new Set<string>();
+  const add = (id: string) => { if (picked.size < TRACE_LINES && parent.has(id)) picked.add(id); };
+  const path: string[] = [];
+  for (let at: string | undefined = caseId; at && parent.has(at) && path.length < 20; at = parent.get(at)) path.unshift(at);
+  path.forEach(add);
+  records.filter((record) => str(record, "span.parent_id") === caseId).forEach((record) => add(str(record, "span.id")));
+  records.filter((record) => str(record, "error") === "error").forEach((record) => add(str(record, "span.id")));
+  records.filter((record) => str(record, "kind") === "server").forEach((record) => add(str(record, "span.id")));
+  const lines = records.filter((record) => picked.has(str(record, "span.id"))).map((record) => `${"> ".repeat(depth(str(record, "span.id")))}${str(record, "service")} ${str(record, "kind")} "${safeValue(str(record, "name"))}"${str(record, "target") ? ` to ${safeValue(str(record, "target"))}` : ""}, HTTP ${str(record, "status") || "none"}${str(record, "error") === "error" ? ", error" : ""}, ${nanos(num(record, "duration"))}${str(record, "exception") ? `, exception ${str(record, "exception").split(".").pop() ?? ""}` : ""}${str(record, "span.id") === caseId ? " <- this failure" : ""}.`);
+  if (!parent.has(caseId)) lines.push("The failed span itself is not among the spans read for this trace.");
+  return records.length > picked.size ? [...lines, `${count(records.length - picked.size)} more spans of this trace not listed (internal spans are left out unless they failed).`] : lines;
+};
+
+/** One case: what failed, where in the code, what the trace around it did and what was logged. */
+const caseEvidence = (target: AnalysisTarget & { kind: "service" }, item: Case, index: number, results: Map<string, DqlRecord[]>, failed: Map<string, string>): Evidence => {
+  const record = item.record;
+  const type = str(record, "type") || str(record, "exception");
+  const message = str(record, "message");
+  const shown = safeMessage(message);
+  const site = str(record, "file") ? `${str(record, "file")}:${str(record, "line")}` : "";
+  const frames = applicationFrames(str(record, "stack"));
+  const caller = item.service && item.service !== target.id;
+  const lines = [
+    `${str(record, "kind") || "?"} span of ${item.service}${caller ? ` (a caller: ${target.id} has no spans of its own, so this is the call as the caller saw it)` : ""} "${safeValue(str(record, "name"))}"${str(record, "target") ? ` to server.address ${safeValue(str(record, "target"))}` : ""}, HTTP ${str(record, "status") || "none"}, ${nanos(num(record, "duration"))}, trace.id ${item.trace}.`,
+    type ? `Exception ${type}${shown ? ` "${shown}"` : message ? " (message withheld here - it may hold user data; read it from the span)" : ""}${site ? ` thrown at ${site}` : ""}.` : "No exception recorded on the span.",
+    ...(frames.length > 0 ? [`Application code in the stack trace, innermost first: ${frames.join(" <- ")}.`] : []),
+  ];
+  const trace = results.get(`trace${index}`);
+  if (failed.has(`trace${index}`)) lines.push(`Trace not read: ${(failed.get(`trace${index}`) ?? "").slice(0, 120)}`);
+  else if (trace) lines.push("Its trace, as a call tree (\"> \" per level):", ...traceLines(trace, item));
+  const logs = results.get(`caseLogs${index}`);
+  if (failed.has(`caseLogs${index}`)) lines.push(`Logs not read: ${(failed.get(`caseLogs${index}`) ?? "").slice(0, 120)}`);
+  else if (logs) {
+    const total = logs.reduce((sum, row) => sum + (num(row, "lines") ?? 0), 0);
+    const traced = logs.reduce((sum, row) => sum + (num(row, "traced") ?? 0), 0);
+    const levels = logs.filter((row) => (num(row, "lines") ?? 0) > (num(row, "traced") ?? 0)).map((row) => `${str(row, "loglevel") || "no level"} ${count((num(row, "lines") ?? 0) - (num(row, "traced") ?? 0))}`);
+    lines.push(`Logs within a minute of it: ${counted(traced, "line")} with its trace id; ${item.instance ? `${counted(total - traced, "error line")} in the same process instance ${item.instance}${levels.length > 0 ? ` (${levels.join(", ")})` : ""}` : "no process instance to read error lines from"}.`);
+  }
+  return { title: `Failed case ${index + 1}, ${minute(iso(item.at)).replace(" UTC", `:${iso(item.at).slice(17, 19)} UTC`)}`, lines };
 };
 
 // ---- Evidence lines ------------------------------------------------------------------------------
@@ -409,15 +557,23 @@ export const evidenceOf = (target: AnalysisTarget, window: AnalysisWindow, found
     const p95 = series(s, "p95");
     const worstSlow = worstBucket(p95);
     if (worstSlow !== null) lines.push(`Slowest bucket p95 ${ms(p95[worstSlow])} at ${at(worstSlow)}.`);
+    const days = results.get("days")?.[0];
+    const dayFailures = series(days, "failures");
+    if (dayFailures.length > 0) {
+      const total = dayFailures.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+      const requestsWeek = series(days, "requests").reduce<number>((sum, value) => sum + (value ?? 0), 0);
+      lines.push(`Last ${RECURRENCE_DAYS} days: ${counted(total, "failure")} of ${counted(requestsWeek, "request")}, on ${dayFailures.filter((value) => (value ?? 0) > 0).length} of ${dayFailures.length} UTC days (per day: ${dayFailures.map((value) => count(value ?? 0)).join(", ")}).`);
+    }
     push("Service metrics (dt.service.request.*)", lines);
     push("Endpoints by failures", (results.get("endpoints") ?? []).map((record) => `${safeValue(str(record, "endpoint.name")) || "(no endpoint)"}: ${counted(num(record, "requests"), "request")}, ${count(num(record, "failures"))} failed.`));
     push("Callees in the flow (their own requests and failures)", (results.get("callees") ?? []).map((record) => `${str(record, "service")}: ${counted(num(record, "requests"), "request")}, ${count(num(record, "failures"))} failed.`));
     const spans = results.get("spans");
     if (spans && found.spans) {
       push(`Failed spans, ${minute(iso(found.spans.from))} to ${minute(iso(found.spans.to))} (spans are sampled - volumes come from the metrics)`,
-        spans.length === 0 ? ["0 failed spans in this window."] : spans.map((record) => `${str(record, "kind") || "?"} span, status ${str(record, "status") || "none"}${str(record, "exception") ? `, exception at ${safeValue(str(record, "exception"))}` : ""}${str(record, "target") ? `, server.address ${safeValue(str(record, "target"))}` : ""}: ${counted(num(record, "spans"), "span")}, ${minute(str(record, "first"))} to ${minute(str(record, "last"))}.`));
+        spans.length === 0 ? ["0 failed spans in this window, of the service or of calls to it."] : spans.map((record) => `${str(record, "kind") || "?"} span, status ${str(record, "status") || "none"}${str(record, "exception") ? `, exception at ${safeValue(str(record, "exception"))}` : ""}${str(record, "target") ? `, server.address ${safeValue(str(record, "target"))}` : ""}${str(record, "caller") ? `, called by ${str(record, "caller")}` : ""}: ${counted(num(record, "spans"), "span")}, ${minute(str(record, "first"))} to ${minute(str(record, "last"))}.`));
     }
   }
+  if (target.kind === "service") casesOf(results).forEach((item, index) => sections.push(caseEvidence(target, item, index, results, failed)));
   if (target.kind === "host") {
     const s = results.get("hostSeries")?.[0];
     const half = (values: (number | null)[]) => [values.slice(0, Math.floor(values.length / 2)), values.slice(Math.floor(values.length / 2))] as const;
@@ -482,7 +638,7 @@ export const evidenceOf = (target: AnalysisTarget, window: AnalysisWindow, found
   else push("Davis events in the window", (events ?? []).map((record) => `${str(record, "event.type")} "${safeValue(str(record, "event.name"))}": ${count(num(record, "events"))}, ${minute(str(record, "first"))} to ${minute(str(record, "last"))}.`));
   const problems = results.get("problems");
   if (problems) push(`Davis problems on it, last ${PROBLEM_DAYS} days`, problems.length === 0 ? ["None."] : problems.map((record) => `${str(record, "display_id")} "${safeValue(str(record, "name"))}" ${str(record, "status")}, ${minute(str(record, "start"))}${str(record, "end") ? ` to ${minute(str(record, "end"))}` : ""}.`));
-  for (const [key, message] of failed) if (key !== "logs") sections.push({ title: `Not collected: ${key}`, lines: [message.slice(0, 200)] });
+  for (const [key, message] of failed) if (key !== "logs" && !/^(trace|caseLogs)\d/.test(key)) sections.push({ title: `Not collected: ${key}`, lines: [message.slice(0, 200)] });
   return sections;
 };
 
@@ -493,7 +649,7 @@ export const openProblems = (results: Map<string, DqlRecord[]>): string[] => (re
 
 /** The drill-down asked of Assist, by node kind: what the app could not do with counts alone. */
 const DRILL: Record<AnalysisTarget["kind"], string> = {
-  service: "Take the largest failed-span group: fetch a few of those spans (same service, window, status and exception), read their span events and the downstream calls in the same traces, and say where the failure starts.",
+  service: "Explain each failed case above from its exception, its application code, its trace and its logs: where the failure starts - this service's code, a connection (reset, refused, timed out, TLS), or something it calls - and whether the failures of the last days look like the same pattern. To read more, fetch the case's spans with filter trace.id == toUid(\"<trace.id>\") and their span.events (exception message and stack trace), and its log lines with filter trace_id == \"<trace.id>\". If the largest failed-span group is not among the cases, read one of its spans the same way.",
   host: "Find what drove the resource: the process groups above over time, and whether the services here slowed or failed at the same moment.",
   processGroup: "Find whether the process itself or its hosts are the cause: its resources over time, restarts or crashes in the events, and its services' failures at the same moment.",
   workload: "Find whether the containers are short of CPU or memory (throttling, the limit, restarts in the events) and whether the services in the workload failed at the same moment.",
@@ -515,10 +671,11 @@ export const nodePrompt = (target: AnalysisTarget, reason: FlagReason, window: A
     "The app has already run these queries; do not repeat them - query only to verify a figure or to drill down:",
     ...evidence.flatMap((section) => [`${section.title}:`, ...section.lines.map((line) => `- ${line}`)]),
     "Steps, about 8 queries in all; when calls run low, answer with what you have:",
-    "1) Is it significant? Weigh the request volume and the previous window. With only a handful of failures or requests, say it is not a meaningful anomaly unless other evidence agrees.",
+    "1) Is it significant? Weigh the request volume, the previous window and the last days. With only a handful of failures or requests, say it is not an incident on its own unless other evidence agrees - but a small count is never a reason to leave a failure unexplained: step 2 still explains each one.",
     `2) ${DRILL[target.kind]}`,
     "3) If the error-log count above is not 0, or it was not counted, read the error lines in that scope around the worst moment yourself.",
     "4) Decide where the cause is: this node, something it calls (failing client spans, a failing callee), its infrastructure (CPU, memory, disk), or a change (deployment, restart or configuration events).",
+    "Do not call a cause unknown while a failed case above has an exception, a stack trace, a trace or logs you have not read; if after reading them it is still unclear, say what each showed.",
     "Rules: every claim cites the query behind it and its record count, 0 included. A wrong field name returns 0 rows without an error - check the name before treating 0 as evidence. Do not conclude beyond the data; if the evidence disagrees, say so. Entities by their ids as given.",
     "Answer: start with a one-sentence Verdict (is there a real problem, what, where, since when); then significance; timeline from the earliest anomaly; cause with evidence and DQL; impact; what to do now; confidence (high, medium or low) and why.",
     "Write the whole answer as one final message: it is read on its own, so never refer to an earlier message, and add no closing summary after it.",

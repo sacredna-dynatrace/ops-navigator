@@ -5,7 +5,7 @@ import { AiIcon } from "@dynatrace/strato-icons";
 import { queryExecutionClient } from "@dynatrace-sdk/client-query";
 import { sendIntent } from "@dynatrace-sdk/navigation";
 import { ASSIST_INTENT, answerLanguage, browserTimeZone, readAnswerLanguage } from "../assistPrompt";
-import { discover, evidenceOf, firstStage, nodePrompt, openProblems, secondStage, type AnalysisTarget, type AnalysisWindow, type Evidence, type FlagReason, type Neighbour } from "../nodeAnalysis";
+import { discover, evidenceOf, firstStage, nodePrompt, openProblems, secondStage, thirdStage, type AnalysisTarget, type AnalysisWindow, type Evidence, type FlagReason, type Neighbour } from "../nodeAnalysis";
 
 type DqlRecord = Record<string, unknown>;
 
@@ -61,6 +61,10 @@ export const NodeAnalyze = ({ target, reason, window, neighbours = [], callees =
       const found = discover(target, window, results);
       const second = secondStage(target, window, found);
       await stage(second, first.length, first.length + second.length);
+      // A service's failed cases, each read with its trace and logs.
+      const third = thirdStage(results);
+      const before = first.length + second.length;
+      if (third.length > 0) await stage(third, before, before + third.length);
       if (current.current !== mine) return;
       const evidence = evidenceOf(target, window, found, results, failed);
       const prompt = nodePrompt(target, reason, window, evidence, neighbours, answerLanguage(readAnswerLanguage()), browserTimeZone());
@@ -77,7 +81,7 @@ export const NodeAnalyze = ({ target, reason, window, neighbours = [], callees =
       <Button.Prefix><AiIcon /></Button.Prefix>
       {state.kind === "collecting" ? `Collecting evidence… ${state.done}/${state.total}` : state.kind === "sent" ? "Analyze again" : "Analyze with Assist"}
     </Button>
-    {state.kind === "idle" && <p className="flow-detail-sub">Runs about ten queries on its metrics, failed spans, error logs, hosts, events and problems, then asks Assist to explain it from that evidence.</p>}
+    {state.kind === "idle" && <p className="flow-detail-sub">Runs about ten queries on its metrics, failed spans - a few read whole, with their trace and logs - error logs, hosts, events and problems, then asks Assist to explain it from that evidence.</p>}
     {state.kind === "error" && <p className="flow-detail-sub">Could not collect the evidence: {state.message}</p>}
     {state.kind === "sent" && <>
       <p className="flow-detail-sub">Assist is analyzing it. <button type="button" className="node-analyze-resend" onClick={() => send(state.prompt)}>Open Assist again</button></p>
