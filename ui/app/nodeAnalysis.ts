@@ -20,7 +20,7 @@
  *
  * No SDK imports: `scripts`-side checks can build the queries and the prompt in Node.
  */
-import { answerLanguageLine, isoMinute, utcOffset } from "./problemAnalysis";
+import { FOLLOW_CONTEXT, answerLanguageLine, isoMinute, localMinute, utcOffset } from "./problemAnalysis";
 
 type DqlRecord = Record<string, unknown>;
 
@@ -661,13 +661,6 @@ const DRILL: Record<AnalysisTarget["kind"], string> = {
  * answer shape and rules as the problem prompt - significance first, evidence with record counts, a
  * confidence, times in the user's zone, the whole answer as one message.
  */
-/** A time in the user's zone, "12-22 09:00" - for the one line the user sees. */
-const local = (time: number, zone: string | null) => {
-  if (!zone) return isoMinute(time);
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: zone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(time)).map((part) => [part.type, part.value]));
-  return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
-};
-
 /**
  * The question the user sees in the Assist chat: the node, the window and why it is red, in one or two
  * lines. Everything else - the evidence, the steps, the rules and the answer shape (`nodePrompt`) - goes
@@ -677,8 +670,8 @@ const local = (time: number, zone: string | null) => {
 export const nodeQuestion = (target: AnalysisTarget, reason: FlagReason, window: AnalysisWindow, language: string | null, zone: string | null): string => {
   const what = target.kind === "workload" ? `Kubernetes workload ${target.namespace}/${target.workload}` : `${{ service: "service", host: "host", processGroup: "process group", rum: "RUM application" }[target.kind]} ${target.name && safeValue(target.name) === target.name && target.name !== target.id ? `${target.name} (${target.id})` : target.id}`;
   return [
-    `Analyze why ${what} is ${reason.focus ? "red" : "flagged"} on the Ops Navigator topology, ${local(window.from, zone)} to ${local(window.to, zone)}${zone ? ` ${zone}` : ""}: ${reason.text}.`,
-    "The app's evidence and the analysis steps are in the supplementary context - follow them.",
+    `Analyze why ${what} is ${reason.focus ? "red" : "flagged"} on the Ops Navigator topology, ${localMinute(window.from, zone)} to ${localMinute(window.to, zone)}${zone ? ` ${zone}` : ""}: ${reason.text}.`,
+    FOLLOW_CONTEXT,
     language ? `Answer in ${language}.` : "",
   ].filter(Boolean).join(" ");
 };

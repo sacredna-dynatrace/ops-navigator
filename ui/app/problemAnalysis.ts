@@ -181,6 +181,19 @@ export const ANALYSIS_LEAD_MINUTES = 30;
 /** Minute precision in UTC, the way Assist and DQL read timestamps. */
 export const isoMinute = (time: number) => `${new Date(time).toISOString().slice(0, 16)}Z`;
 
+/** A time in the user's zone, "12-22 09:00" - for the one line of a question the user sees in Assist. */
+export const localMinute = (time: number, zone: string | null) => {
+  if (!zone) return isoMinute(time);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: zone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(time)).map((part) => [part.type, part.value]));
+  return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+};
+
+/**
+ * The second sentence of every short question this app sends to Assist: the evidence, steps and answer
+ * shape travel as supplementary context, which Assist reads and the chat does not show.
+ */
+export const FOLLOW_CONTEXT = "The app's evidence and the analysis steps are in the supplementary context - follow them.";
+
 /** "UTC+09:00" for the zone at that moment, so daylight saving is right; null if it cannot be read. */
 export const utcOffset = (time: number, zone: string): string | null => {
   try {

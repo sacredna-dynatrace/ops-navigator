@@ -18,7 +18,7 @@ import { buildClusterListLink, buildDiskLink, buildEntityLink, buildProblemFront
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useBlastRadiusData, useProblemDescription, type BlastProblem, type BlastQueryKey } from "../hooks/useBlastRadiusData";
 import { paletteVars } from "../theme/colors";
-import { ANSWER_LANGUAGES, ASSIST_INTENT, answerLanguage, explainPrompt, followUpPrompt, readAnswerLanguage, storeAnswerLanguage, type AnswerLanguage } from "../assistPrompt";
+import { ANSWER_LANGUAGES, ASSIST_INTENT, answerLanguage, explainPrompt, explainQuestion, followUpPrompt, followUpQuestion, readAnswerLanguage, storeAnswerLanguage, withContext, type AnswerLanguage } from "../assistPrompt";
 import { logScopeOf } from "../problemAnalysis";
 import { AutoAnalysisSheet } from "../components/AutoAnalysisSheet";
 import { useAnalyzeWorkflows, useProblemAgentAnalysis, type ProblemAnalysis } from "../hooks/useAnalyzeWorkflow";
@@ -159,12 +159,13 @@ const matchesSearch = (problem: BlastProblem, needle: string) => {
 /**
  * Assist for this problem. Before the SRE agent has analyzed it: the full Analyze-problem prompt, run
  * at once. After: a follow-up with the agent's verdict, left for the user to finish with a question -
- * one engine analyzes, so the same problem is not analyzed twice.
+ * one engine analyzes, so the same problem is not analyzed twice. The chat shows one line either way;
+ * the prompt goes as supplementary context (`withContext`).
  */
 const AnalyzeButton = ({ problem, language, services, agentReport, variant }: { problem: BlastProblem; language: AnswerLanguage; services: Map<string, ServiceInfo>; agentReport: string | null; variant?: "emphasized" }) =>
   <Button size="condensed" variant={variant} onClick={() => sendIntent(agentReport
-    ? { prompt: followUpPrompt(problem, agentReport, answerLanguage(language)), execute: false }
-    : { prompt: explainPrompt(problem, answerLanguage(language), logScopeOf(problem, (id) => services.get(id)?.hosts)), execute: true }, ASSIST_INTENT)}>
+    ? withContext(followUpQuestion(problem), followUpPrompt(problem, agentReport, answerLanguage(language)), false)
+    : withContext(explainQuestion(problem, answerLanguage(language)), explainPrompt(problem, answerLanguage(language), logScopeOf(problem, (id) => services.get(id)?.hosts))), ASSIST_INTENT)}>
     <Button.Prefix><AiIcon /></Button.Prefix>
     {agentReport ? "Assist에서 이어 묻기" : "Analyze problem"}
   </Button>;

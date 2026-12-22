@@ -1282,8 +1282,11 @@ applications. Checked 2026-12-17 on tenants with classic RUM only, with Kubernet
   `contexts: [{ type, value }]` besides `prompt` and `execute` (also `agent` and `resources`; Assist 1.353.0 on
   tenants A, B, D and diw85600). The chat shows a one-line question; the evidence, steps, rules and answer
   shape go as `{ type: "supplementary" }`, the type documented as hidden for dashboard and notebook tiles.
-  Not documented for the intent: if an answer shows Assist did not read it, the panel's "send it in the
-  message" link sends the whole prompt as before. Knowledge Base skills (`ai-agent-resource` documents,
+  Not documented for the intent, but confirmed on a deployed tenant: the chat showed the one line, and the
+  answer used figures that were only in the context (7-day failures, the previous window). The panel's
+  "send it in the message" link still sends the whole prompt, in case a tenant does not read it.
+  Since 1.0.124 Blast radius (Analyze problem and the SRE-agent follow-up, `withContext` in assistPrompt.ts)
+  and the Security page's "Assist로 분석" do the same; the security question masks the finding's title. Knowledge Base skills (`ai-agent-resource` documents,
   `/skills/<name>/SKILL.md`) were the other option; Assist picks them by description, with no way for an
   app to name one, so the steps stay in the context where they always apply.
 - **A week of spans is too much per click.** The 7-day count of one external service's failures by exception

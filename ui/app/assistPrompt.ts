@@ -1,6 +1,6 @@
 import { getEnvironmentUrl } from "@dynatrace-sdk/app-environment";
 import { getLanguage, getRegionalFormat } from "@dynatrace-sdk/user-preferences";
-import { answerLanguageLine, explainPrompt as buildPrompt, type AnalysisProblem, type LogScope } from "./problemAnalysis";
+import { FOLLOW_CONTEXT, answerLanguageLine, explainPrompt as buildPrompt, localMinute, type AnalysisProblem, type LogScope } from "./problemAnalysis";
 
 export type { LogScope } from "./problemAnalysis";
 
@@ -13,6 +13,28 @@ export type { LogScope } from "./problemAnalysis";
  * documented for dashboard and notebook tiles. The problem prompt still sends everything as the message.
  */
 export const ASSIST_INTENT = { recommendedAppId: "dynatrace.davis.copilot", recommendedIntentId: "ask-question" } as const;
+
+/**
+ * The payload of a question with hidden evidence: the chat shows `question`; `context` - the evidence,
+ * steps and answer shape - goes as supplementary context. Confirmed on a deployed tenant (1.0.123): the
+ * chat showed the one line, and the answer used figures that were only in the context.
+ */
+export const withContext = (question: string, context: string, execute = true) => ({ prompt: question, execute, contexts: [{ type: "supplementary", value: context }] });
+
+const problemWindow = (problem: AnalysisProblem, zone: string | null) => {
+  const start = Date.parse(problem.start);
+  const end = Date.parse(problem.end);
+  if (!Number.isFinite(start)) return "";
+  return `, ${localMinute(start, zone)} to ${problem.active ? "ongoing" : localMinute(Number.isFinite(end) ? end : start, zone)}${zone ? ` ${zone}` : ""}`;
+};
+
+/** The one line the chat shows for Analyze problem; `explainPrompt` goes with it as context. */
+export const explainQuestion = (problem: AnalysisProblem, language: string | null, zone: string | null = browserTimeZone()): string =>
+  [`Analyze Davis problem ${problem.displayId} "${problem.title}"${problemWindow(problem, zone)}.`, FOLLOW_CONTEXT, language ? `Answer in ${language}.` : ""].filter(Boolean).join(" ");
+
+/** The start of a follow-up the user finishes: the agent's verdict and the rules go as context. */
+export const followUpQuestion = (problem: AnalysisProblem): string =>
+  `Follow-up on Davis problem ${problem.displayId} "${problem.title}" - the SRE agent's verdict and how to answer are in the supplementary context. My question: `;
 
 /**
  * The language Assist is asked to answer in, chosen next to the button.

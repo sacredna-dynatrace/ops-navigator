@@ -1,4 +1,5 @@
 import { evidenceLines, investigationQueries, remediationUnits, type EvidenceQuery, type EvidenceWindow } from "./securityEvidence";
+import { FOLLOW_CONTEXT } from "./problemAnalysis";
 import { isInternalIp, type SecFinding } from "./securitySignals";
 
 /**
@@ -274,6 +275,11 @@ const GENERIC_QUESTIONS = [
 export function questionsFor(finding: SecFinding): string[] {
   const own = KIND_QUESTIONS[finding.kind] ?? GENERIC_QUESTIONS;
   return [...own, ...factQuestions(finding), ...CLOSING];
+}
+
+/** The one line the chat shows; `securityPrompt` goes with it as supplementary context. The title is masked like the evidence. */
+export function securityQuestion(finding: SecFinding, mask: Masker, language: string | null): string {
+  return [`Analyze the security signal "${mask.text(finding.title)}" (${finding.severity}, ${finding.kind}) found by Ops Navigator.`, FOLLOW_CONTEXT, language ? `Answer in ${language}.` : ""].filter(Boolean).join(" ");
 }
 
 export function securityPrompt(sections: AnalysisSection[], legend: string[], language: string | null, zone: string | null, questions: string[]): string {

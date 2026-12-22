@@ -12,14 +12,14 @@ import { queryExecutionClient } from "@dynatrace-sdk/client-query";
 import { getIntentLink, sendIntent } from "@dynatrace-sdk/navigation";
 import { useDql } from "@dynatrace-sdk/react-hooks";
 import { Link, useSearchParams } from "react-router-dom";
-import { ASSIST_INTENT, answerLanguage, browserTimeZone, readAnswerLanguage } from "../assistPrompt";
+import { ASSIST_INTENT, answerLanguage, browserTimeZone, readAnswerLanguage, withContext } from "../assistPrompt";
 import { RefreshControl } from "../components/RefreshControl";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useSecuritySettings, useWebSources } from "../hooks/useSecuritySettings";
 import { SECURITY_QUERY_LABELS, securityWindowOf, spanLabel, useSecuritySignals, type ResolvedSecurityWindow, type SecurityQueryOptions, type SecurityScan } from "../hooks/useSecuritySignals";
 import { resolveTimeframe } from "../hooks/useTopologyData";
 import { TRIAGE_EVENT_TYPE, TRIAGE_LABELS, TRIAGE_ORDER, useSecurityPrefs, useSecurityTriage, type Triage, type TriageStatus } from "../hooks/useSecurityTriage";
-import { Masker, analysisQueries, findingSection, questionsFor, sectionOf, securityPrompt, type AnalysisSection } from "../securityAnalysis";
+import { Masker, analysisQueries, findingSection, questionsFor, sectionOf, securityPrompt, securityQuestion, type AnalysisSection } from "../securityAnalysis";
 import { evidenceLines, investigationPayload, investigationQueries, remediationUnits, type EvidenceQuery } from "../securityEvidence";
 import { scanPatterns, type PatternScanResult } from "../securityPatternScan";
 import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
@@ -295,7 +295,7 @@ const TriageHistory = ({ finding, pending, historyError }: { finding: SecFinding
 type AnalyzeState =
   | { kind: "idle" }
   | { kind: "collecting"; done: number; total: number }
-  | { kind: "sent"; sections: AnalysisSection[]; prompt: string }
+  | { kind: "sent"; sections: AnalysisSection[]; question: string; prompt: string }
   | { kind: "error"; message: string };
 
 const runQuery = async (query: string, maxResultRecords: number, maxResultBytes = 5_000_000) => {
@@ -318,7 +318,9 @@ const SecurityAnalyze = ({ finding, owner, window }: { finding: SecFinding; owne
   const [state, setState] = useState<AnalyzeState>({ kind: "idle" });
   const key = `${finding.key}|${window.from}|${window.to}`;
   useEffect(() => { setState({ kind: "idle" }); }, [key]);
-  const send = (prompt: string) => sendIntent({ prompt, execute: true }, ASSIST_INTENT);
+  // The chat shows one line; the evidence goes as supplementary context. `sendWhole` puts it all in the message.
+  const send = (question: string, prompt: string) => sendIntent(withContext(question, prompt), ASSIST_INTENT);
+  const sendWhole = (prompt: string) => sendIntent({ prompt, execute: true }, ASSIST_INTENT);
   const run = async () => {
     const queries = analysisQueries(finding, window);
     let done = 0;
@@ -336,9 +338,11 @@ const SecurityAnalyze = ({ finding, owner, window }: { finding: SecFinding; owne
       }));
       const mask = new Masker(finding.ips);
       const sections = [findingSection(finding, owner, mask), ...results.map(({ item, records, error }) => sectionOf(item, records, error, mask))];
-      const prompt = securityPrompt(sections, mask.legend, answerLanguage(readAnswerLanguage()), browserTimeZone(), questionsFor(finding));
-      setState({ kind: "sent", sections, prompt });
-      send(prompt);
+      const language = answerLanguage(readAnswerLanguage());
+      const prompt = securityPrompt(sections, mask.legend, language, browserTimeZone(), questionsFor(finding));
+      const question = securityQuestion(finding, mask, language);
+      setState({ kind: "sent", sections, question, prompt });
+      send(question, prompt);
     } catch (error) {
       setState({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
@@ -350,7 +354,7 @@ const SecurityAnalyze = ({ finding, owner, window }: { finding: SecFinding; owne
           <Button.Prefix><AiIcon /></Button.Prefix>
           {state.kind === "collecting" ? `근거 수집 중… ${state.done}/${state.total}` : state.kind === "sent" ? "다시 분석" : "Assist로 분석"}
         </Button>
-        {state.kind === "sent" && <Button size="condensed" onClick={() => send(state.prompt)}>Assist 다시 열기</Button>}
+        {state.kind === "sent" && <Button size="condensed" onClick={() => send(state.question, state.prompt)}>Assist 다시 열기</Button>}
       </div>
       {state.kind === "idle" && <p className="automation-note">아래 근거 쿼리를 실행해 요약하고, IP·URL 쿼리 문자열·이메일을 가린 뒤 Assist에 판정(공격·스캔·오탐), 성공 여부, 조치를 묻습니다.</p>}
       {state.kind === "error" && <p className="automation-note">근거를 모으지 못했습니다: {state.message}</p>}
@@ -360,6 +364,7 @@ const SecurityAnalyze = ({ finding, owner, window }: { finding: SecFinding; owne
           <pre className="security-analyze-prompt">{state.prompt}</pre>
         </details>
       )}
+      {state.kind === "sent" && <p className="automation-note">근거는 채팅에 보이지 않게 Assist에 전달됩니다. 답변이 근거를 쓰지 않았다면 <button type="button" className="node-analyze-resend" onClick={() => sendWhole(state.prompt)}>메시지에 넣어 보내기</button>.</p>}
     </div>
   );
 };
