@@ -15,7 +15,7 @@
  */
 import type { SecFinding, SecLanguage, SecRecord, SecSeverity } from "./securitySignals";
 
-/** When the table below was taken from endoflife.date. */
+/** When the table below was taken from endoflife.date: the bundled fallback for a tenant that cannot reach it. */
 export const LIFECYCLE_AS_OF = "2026-12-22";
 
 /**
@@ -23,7 +23,8 @@ export const LIFECYCLE_AS_OF = "2026-12-22";
  * eol null: no end announced (or, for .NET Framework 4.7+, the Windows it runs on). extended: paid
  * support after it (Oracle Extended, RHEL ELS, Ubuntu Pro, Windows ESU, Debian LTS).
  */
-export const LIFECYCLE_TABLE: Record<string, Record<string, [string | null, string?]>> = {
+export type LifecycleTable = Record<string, Record<string, [string | null, string?]>>;
+export const LIFECYCLE_TABLE: LifecycleTable = {
   "nodejs": { "26": ["2029-04-30"], "25": ["2026-06-01"], "24": ["2028-04-30"], "23": ["2025-06-01"], "22": ["2027-04-30"], "21": ["2024-06-01"], "20": ["2026-04-30"], "19": ["2023-06-01"], "18": ["2025-04-30"], "17": ["2022-06-01"], "16": ["2023-09-11"], "15": ["2021-06-01"], "14": ["2023-04-30"], "13": ["2020-06-01"], "12": ["2022-04-30"], "11": ["2019-06-30"], "10": ["2021-04-30"], "9": ["2018-06-30"], "8": ["2019-12-31"], "7": ["2017-06-30"], "6": ["2019-04-30"], "5": ["2016-06-30"], "4": ["2018-04-30"] },
   "php": { "8.6": ["2030-12-31"], "8.5": ["2029-12-31"], "8.4": ["2028-12-31"], "8.3": ["2027-12-31"], "8.2": ["2026-12-31"], "8.1": ["2025-12-31"], "8.0": ["2023-11-26"], "7.4": ["2022-11-28"], "7.3": ["2021-12-06"], "7.2": ["2020-11-30"], "7.1": ["2019-12-01"], "7.0": ["2019-01-10"], "5.6": ["2018-12-31"], "5.5": ["2016-07-21"], "5.4": ["2015-09-14"], "5.3": ["2014-08-14"], "5.2": ["2011-01-06"], "5.1": ["2006-08-24"], "4.4": ["2008-08-07"], "5.0": ["2005-09-05"], "4.3": ["2005-03-31"], "4.2": ["2002-09-06"], "4.1": ["2002-03-12"], "4.0": ["2001-06-23"] },
   "nginx": { "1.31": [null], "1.30": [null], "1.29": ["2026-05-13"], "1.28": ["2026-04-14"], "1.27": ["2025-06-24"], "1.26": ["2025-04-23"], "1.25": ["2024-05-29"], "1.24": ["2024-04-23"], "1.23": ["2023-05-23"], "1.22": ["2023-04-11"], "1.21": ["2022-06-21"], "1.20": ["2022-05-24"], "1.19": ["2021-05-25"], "1.18": ["2021-04-20"], "1.17": ["2020-05-26"], "1.16": ["2020-04-20"], "1.15": ["2019-05-21"], "1.14": ["2019-04-23"], "1.13": ["2018-06-05"], "1.12": ["2018-04-17"], "1.11": ["2017-04-25"], "1.10": ["2017-04-12"], "1.9": ["2016-05-24"], "1.8": ["2016-04-26"], "1.7": ["2015-04-28"], "1.6": ["2015-04-21"], "1.5": ["2014-04-24"], "1.4": ["2014-04-24"], "1.3": ["2013-05-07"], "1.2": ["2013-04-24"], "1.1": ["2012-05-15"], "1.0": ["2012-04-23"] },
@@ -78,6 +79,54 @@ const PRODUCTS: Record<string, Product> = {
   sles: { label: "SLES {v}", basis: "SUSE", os: true, extended: { Korean: "LTSS(유료)", English: "LTSS (paid)" } },
   "windows-server": { label: "Windows Server {v}", basis: "Microsoft lifecycle", os: true, extended: { Korean: "ESU(유료 보안 업데이트)", English: "Extended Security Updates (paid)" } },
 };
+
+/** The table a judgment uses and where it came from: the bundled one, or endoflife.date fetched by the app function. */
+export type LifecycleReference = { asOf: string; source: "bundled" | "endoflife.date"; table: LifecycleTable; failed: string[] };
+export const LIFECYCLE_BUNDLED: LifecycleReference = { asOf: LIFECYCLE_AS_OF, source: "bundled", table: LIFECYCLE_TABLE, failed: [] };
+/** The endoflife.date products the table holds: the app function fetches each one. */
+export const LIFECYCLE_PRODUCTS = Object.keys(LIFECYCLE_TABLE);
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * One product's endoflife.date answer (https://endoflife.date/api/<product>.json) as the table's rows:
+ * eol false is "not announced" (null), eol true without a date is left out (ended, date unknown),
+ * extendedSupport a date is kept. Null when the answer does not look like that API: the bundled rows stay.
+ */
+export function tableFromEndoflife(rows: unknown): Record<string, [string | null, string?]> | null {
+  if (!Array.isArray(rows)) return null;
+  const table: Record<string, [string | null, string?]> = {};
+  for (const row of rows) {
+    if (!isObject(row)) return null;
+    const cycle = str(row.cycle);
+    const eol = row.eol;
+    const extended = row.extendedSupport;
+    if (!cycle || eol === true) continue;
+    if (eol !== false && !(typeof eol === "string" && DATE.test(eol))) return null;
+    table[cycle] = typeof extended === "string" && DATE.test(extended) ? [eol === false ? null : eol, extended] : [eol === false ? null : eol];
+  }
+  return Object.keys(table).length > 0 ? table : null;
+}
+
+/** Stored rows (the app function's answer, kept in app state) when every one is [date|null, date?]. */
+const storedRows = (rows: unknown): Record<string, [string | null, string?]> | null => {
+  if (!isObject(rows) || Object.keys(rows).length === 0) return null;
+  const ok = Object.values(rows).every((value) => Array.isArray(value) && value.length >= 1 && value.length <= 2
+    && (value[0] === null || (typeof value[0] === "string" && DATE.test(value[0])))
+    && (value.length === 1 || (typeof value[1] === "string" && DATE.test(value[1]))));
+  return ok ? (rows as Record<string, [string | null, string?]>) : null;
+};
+
+/** The fetched products over the bundled ones: a product missing or malformed keeps the bundled rows and is listed. */
+export function mergeReference(asOf: string, tables: unknown): LifecycleReference {
+  const table: LifecycleTable = { ...LIFECYCLE_TABLE };
+  const failed: string[] = [];
+  for (const product of LIFECYCLE_PRODUCTS) {
+    const rows = storedRows(isObject(tables) ? tables[product] : undefined);
+    if (rows) table[product] = rows;
+    else failed.push(product);
+  }
+  return { asOf, source: "endoflife.date", table, failed };
+}
 
 /** The runtimes judged, as OneAgent names them. CLR is left out: the DOTNET entry carries the same version. */
 const RUNTIMES = ["JAVA", "NODE_JS", "PHP", "NGINX", "PYTHON", "APACHE_TOMCAT", "DOTNET", "APACHE_HTTP_SERVER"];
@@ -135,10 +184,10 @@ export function productOf(type: string, edition: string, version: string): { pro
 }
 
 /** The table's cycle for a version: "1.8.0_392" is Java 8, "10.1.31.0" Tomcat 10.1, ".NET 8.0.11" cycle 8. */
-export function cycleOf(product: string, version: string): { cycle: string; listed: boolean } | null {
+export function cycleOf(product: string, version: string, reference: LifecycleTable = LIFECYCLE_TABLE): { cycle: string; listed: boolean } | null {
   const p = parts(version);
   if (p.length === 0 || !/^\d+$/.test(p[0])) return null;
-  const table = LIFECYCLE_TABLE[product] ?? {};
+  const table = reference[product] ?? {};
   const candidates =
     product === "amazon-corretto" || product === "oracle-jdk" || product === "eclipse-temurin" ? [p[0] === "1" && p[1] ? p[1] : p[0]]
     : product === "nodejs" ? [p[0]]
@@ -185,8 +234,8 @@ const label = (product: string, cycle: string) => (PRODUCTS[product]?.label ?? p
 const daysTo = (date: string, now: number) => Math.floor((Date.parse(date + "T00:00:00Z") - now) / DAY);
 
 /** The cycles still supported for more than a year: the upgrade targets, newest first. */
-const supportedCycles = (product: string, now: number): string[] => {
-  const table = LIFECYCLE_TABLE[product] ?? {};
+const supportedCycles = (product: string, now: number, reference: LifecycleTable): string[] => {
+  const table = reference[product] ?? {};
   const numeric = (cycle: string) => cycle.split(/[.-]/).map((part) => Number(part) || 0);
   const newer = (a: string, b: string) => {
     const x = numeric(a);
@@ -202,11 +251,11 @@ const TEXT = {
     software: "OneAgent 기술 감지",
     os: "호스트 OS",
     eolTitle: "지원이 끝난 S/W",
-    dueTitle: "지원 종료가 다가오는 S/W",
+    dueTitle: "지원 종료 임박 S/W",
     osEolTitle: "지원이 끝난 OS",
-    osDueTitle: "지원 종료가 다가오는 OS",
+    osDueTitle: "지원 종료 임박 OS",
     unlistedTitle: "기준표에 없는 버전",
-    unknownTitle: "버전을 알 수 없는 런타임",
+    unknownTitle: "버전 미확인 런타임",
     eolWhy: (what: string, basis: string, date: string) => `${basis} 기준으로 ${what}의 지원은 ${date}에 끝났습니다. 지원이 끝난 버전에는 보안 패치가 나오지 않아, 새 취약점이 알려져도 고칠 수 없습니다.`,
     dueWhy: (what: string, basis: string, date: string, days: number) => `${basis} 기준으로 ${what}의 지원이 ${date}에 끝납니다(${days}일 남음).`,
     extended: (name: string, date: string) => ` 유료 연장 지원(${name})은 ${date}까지입니다.`,
@@ -214,7 +263,7 @@ const TEXT = {
     targets: (cycles: string[]) => (cycles.length > 0 ? ` 1년 넘게 지원되는 버전: ${cycles.join(", ")}.` : ""),
     eolAction: (targets: string) => `지원되는 버전으로 올리세요.${targets} 당장 못 올리면 연장 지원 계약이나 대체 통제(접근 제한, WAF)를 확인하고, 처리 상태에 예외 사유와 예정일을 남기세요.`,
     dueAction: (targets: string) => `지원 종료일 전에 업그레이드 일정을 잡으세요.${targets} 일정이 정해지면 처리 상태 메모에 남기세요.`,
-    unlistedWhy: (what: string) => `기준표(endoflife.date, ${LIFECYCLE_AS_OF})에 ${what}이(가) 없습니다. 표가 만들어진 뒤에 나온 새 버전이거나, 표에 없는 아주 오래된 버전입니다.`,
+    unlistedWhy: (what: string, asOf: string) => `기준표(endoflife.date, ${asOf})에 ${what}이(가) 없습니다. 표가 만들어진 뒤에 나온 새 버전이거나, 표에 없는 아주 오래된 버전입니다.`,
     unlistedAction: "공급사의 수명주기 페이지에서 지원 종료일을 확인하세요. 아주 오래된 버전이면 지원이 끝난 것으로 보고 올리세요.",
     unknownWhy: (tech: string) => `OneAgent가 ${tech} 프로세스를 감지했지만 버전을 알려 주지 않았습니다(Smartscape와 classic 엔티티 모두). 컨테이너 안의 앱이면 이미지에 든 런타임의 버전입니다.`,
     unknownAction: "서버나 컨테이너 이미지에서 버전을 확인하세요(python --version, dotnet --list-runtimes, java -version). 지원이 끝난 버전이면 올리세요. 해당 기술의 OneAgent deep monitoring을 켜면 버전이 잡힐 수 있습니다.",
@@ -239,7 +288,7 @@ const TEXT = {
     targets: (cycles: string[]) => (cycles.length > 0 ? ` Supported for more than a year: ${cycles.join(", ")}.` : ""),
     eolAction: (targets: string) => `Upgrade to a supported version.${targets} If that cannot happen now, check for an extended support contract or compensating controls (restricted access, WAF), and record the exception and its date in the triage note.`,
     dueAction: (targets: string) => `Plan the upgrade before the end date.${targets} Record the date in the triage note once set.`,
-    unlistedWhy: (what: string) => `The lifecycle table (endoflife.date, ${LIFECYCLE_AS_OF}) has no ${what}: newer than the table, or older than anything it lists.`,
+    unlistedWhy: (what: string, asOf: string) => `The lifecycle table (endoflife.date, ${asOf}) has no ${what}: newer than the table, or older than anything it lists.`,
     unlistedAction: "Check the end date on the vendor's lifecycle page. A very old version is out of support: upgrade it.",
     unknownWhy: (tech: string) => `OneAgent detected ${tech} processes but reported no version (neither Smartscape nor the classic entity). For an app in a container, it is the runtime in its image.`,
     unknownAction: "Check the version on the server or in the image (python --version, dotnet --list-runtimes, java -version) and upgrade one out of support. Deep monitoring for the technology may let OneAgent report it.",
@@ -267,15 +316,16 @@ const runtimesOf = (record: SecRecord): { type: string; edition: string; version
 
 type Entry = { kind: string; product: string; cycle: string; type: string; group: string; fallback: boolean; hosts: Set<string>; versions: Map<string, Set<string>>; processes: string[] };
 
-export type LifecycleStats = { processes: number; hosts: number; osPython: number };
+export type LifecycleStats = { processes: number; hosts: number; osPython: number; asOf: string; source: LifecycleReference["source"]; failed: string[] };
 
 /**
  * The lifecycle findings of the inventory: one per product cycle and host group (one upgrade), plus
  * one per runtime of unknown version and group. Supported ones beyond a year are not findings.
  * `now` decides what is past and what is due, so the same records read the same on the same day.
  */
-export function buildLifecycleFindings(records: SecRecord[], now: number, language: SecLanguage): { findings: SecFinding[]; stats: LifecycleStats } {
+export function buildLifecycleFindings(records: SecRecord[], now: number, language: SecLanguage, reference: LifecycleReference = LIFECYCLE_BUNDLED): { findings: SecFinding[]; stats: LifecycleStats } {
   const text = TEXT[language];
+  const table = reference.table;
   const hostRows = new Map<string, SecRecord>();
   for (const record of records) if (str(record.row) === "host" && str(record.host)) hostRows.set(str(record.host), record);
   const groupOf = (record: SecRecord) => str(record.group) || str(hostRows.get(str(record.host))?.group) || "-";
@@ -305,7 +355,7 @@ export function buildLifecycleFindings(records: SecRecord[], now: number, langua
         continue;
       }
       const product = productOf(runtime.type, runtime.edition, runtime.version);
-      const cycle = product ? cycleOf(product.product, runtime.version) : null;
+      const cycle = product ? cycleOf(product.product, runtime.version, table) : null;
       if (!product || !cycle) continue;
       add(cycle.listed ? "lifecycle_software" : "lifecycle_unlisted", product.product, cycle.cycle, runtime.type, group, product.fallback, host, displayVersion(runtime.version), str(record.name));
     }
@@ -316,7 +366,7 @@ export function buildLifecycleFindings(records: SecRecord[], now: number, langua
     const os = osOf(osVersion);
     const version = osVersion.replace(/\s*\(kernel[^)]*\)/, "").trim();
     if (!os) add("lifecycle_unlisted", "os", version, "OS", groupOf(record), false, host, version, "");
-    else add(os.cycle in (LIFECYCLE_TABLE[os.product] ?? {}) ? "lifecycle_os" : "lifecycle_unlisted", os.product, os.cycle, "OS", groupOf(record), false, host, version, "");
+    else add(os.cycle in (table[os.product] ?? {}) ? "lifecycle_os" : "lifecycle_unlisted", os.product, os.cycle, "OS", groupOf(record), false, host, version, "");
   }
 
   const findings: SecFinding[] = [];
@@ -338,10 +388,10 @@ export function buildLifecycleFindings(records: SecRecord[], now: number, langua
     }
     const what = entry.product === "os" ? entry.cycle : label(entry.product, entry.cycle);
     if (entry.kind === "lifecycle_unlisted") {
-      findings.push({ ...base, severity: "low", title: text.unlistedTitle, subject: what, statuses: versionList, last: "", why: text.unlistedWhy(what), action: text.unlistedAction });
+      findings.push({ ...base, severity: "low", title: text.unlistedTitle, subject: what, statuses: versionList, last: "", why: text.unlistedWhy(what, reference.asOf), action: text.unlistedAction });
       continue;
     }
-    const [eol, extended] = LIFECYCLE_TABLE[entry.product][entry.cycle];
+    const [eol, extended] = table[entry.product][entry.cycle];
     if (eol === null) continue;
     const days = daysTo(eol, now);
     if (days > DUE_DAYS) continue;
@@ -353,7 +403,7 @@ export function buildLifecycleFindings(records: SecRecord[], now: number, langua
       entry.fallback ? " " + text.fallback : "",
     ].join("");
     const why = (days < 0 ? text.eolWhy(what, product.basis, eol) : text.dueWhy(what, product.basis, eol, days)) + notes;
-    const targets = text.targets(supportedCycles(entry.product, now).map((cycle) => label(entry.product, cycle)));
+    const targets = text.targets(supportedCycles(entry.product, now, table).map((cycle) => label(entry.product, cycle)));
     findings.push({
       ...base,
       severity,
@@ -368,5 +418,5 @@ export function buildLifecycleFindings(records: SecRecord[], now: number, langua
     });
   }
   findings.sort((a, b) => ["high", "medium", "low"].indexOf(a.severity) - ["high", "medium", "low"].indexOf(b.severity) || b.hosts.length - a.hosts.length || a.key.localeCompare(b.key));
-  return { findings, stats: { processes, hosts: hostRows.size, osPython } };
+  return { findings, stats: { processes, hosts: hostRows.size, osPython, asOf: reference.asOf, source: reference.source, failed: reference.failed } };
 }

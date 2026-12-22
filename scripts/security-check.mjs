@@ -15,6 +15,8 @@
 // 5. The pattern search's stored hours (securityPatternBaseline.ts): what is reused, read, stored.
 // 6. The software lifecycle (securityLifecycle.ts): synthetic sets (security-tests/lifecycle/*.json)
 //    and each saved set's lifecycle.json (--live saves it: lifecycle.dql reads entities, no window).
+//    The reference table: endoflife.date answers converted (api/lifecycle-table.function.ts), a bad
+//    answer refused, and a fetched table judged over the bundled one with the rest kept.
 //    --live also takes --buckets "a, b" (the auth log buckets) and skips pattern_hours.dql, which only
 //    the page runs, over the gap before its window.
 import { build } from "esbuild";
@@ -359,6 +361,40 @@ for (const file of existsSync(join(root, "security-tests", "lifecycle")) ? readd
   for (const subject of set.absent ?? []) if (findings.some((finding) => finding.subject === subject)) fail(`${file}: ${subject} is a finding, expected none`);
   if (set.count !== undefined && findings.length !== set.count) fail(`${file}: ${findings.length} findings, expected ${set.count}: ${findings.map((finding) => finding.subject).join(", ")}`);
   for (const [field, value] of Object.entries(set.stats ?? {})) if (stats[field] !== value) fail(`${file}: stats.${field} ${stats[field]}, expected ${value}`);
+}
+
+// 3c. The reference table the app function fetches.
+console.log("Lifecycle table");
+{
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const converted = lifecycle.tableFromEndoflife([
+    { cycle: "25", eol: "2030-09-30", extendedSupport: "2033-09-30", lts: true },
+    { cycle: "1.31", eol: false, extendedSupport: false },
+    { cycle: 26, eol: "2026-09-18" },
+    { cycle: "4", eol: true },
+  ]);
+  if (!same(converted, { "25": ["2030-09-30", "2033-09-30"], "1.31": [null], "26": ["2026-09-18"] })) fail(`endoflife.date rows converted wrong: ${JSON.stringify(converted)}`);
+  else ok("endoflife.date rows: dates, not announced, number cycles, ended without a date");
+  for (const [label, answer] of [["an object", { message: "Not found" }], ["no rows", []], ["a word for a date", [{ cycle: "1", eol: "soon" }]], ["a row that is not an object", ["1.0"]]]) {
+    if (lifecycle.tableFromEndoflife(answer) !== null) fail(`endoflife.date answer with ${label} was accepted`);
+    else ok(`refused: ${label}`);
+  }
+  // Every bundled product survives a round trip through the converter (the function and the bundle agree on the shape).
+  const drift = lifecycle.LIFECYCLE_PRODUCTS.filter((product) => !same(lifecycle.tableFromEndoflife(Object.entries(lifecycle.LIFECYCLE_TABLE[product]).map(([cycle, [eol, extended]]) => ({ cycle, eol: eol ?? false, extendedSupport: extended ?? false }))), lifecycle.LIFECYCLE_TABLE[product]));
+  if (drift.length > 0) fail(`bundled table does not round-trip: ${drift.join(", ")}`);
+  else ok(`bundled table round-trips (${lifecycle.LIFECYCLE_PRODUCTS.length} products)`);
+
+  const set = JSON.parse(readFileSync(join(root, "security-tests", "lifecycle", "runtimes-and-os.json"), "utf8"));
+  const reference = lifecycle.mergeReference("2027-01-05", { nodejs: { ...lifecycle.LIFECYCLE_TABLE.nodejs, "22": ["2026-12-01"] }, php: { "8.2": ["someday"] } });
+  if (reference.table.nodejs["22"][0] !== "2026-12-01" || !reference.failed.includes("php") || reference.failed.includes("nodejs") || reference.table.php !== lifecycle.LIFECYCLE_TABLE.php) fail("mergeReference: fetched product not used, or a bad one not kept from the bundle");
+  else ok(`merge: fetched nodejs used, bad php and ${reference.failed.length - 1} missing products kept from the bundle`);
+  const { findings, stats } = lifecycle.buildLifecycleFindings(set.records, Date.parse(set.now), "Korean", reference);
+  const node22 = findings.find((finding) => finding.subject === "Node.js 22");
+  if (node22?.severity !== "high" || node22.eos !== "2026-12-01") fail(`Node.js 22 under the fetched table: ${node22?.severity} ${node22?.eos}`);
+  else ok("judged by the fetched table: Node.js 22 past its new date is high");
+  const unlisted = findings.find((finding) => finding.subject === "PHP 8.9");
+  if (!unlisted?.why.includes("2027-01-05") || stats.asOf !== "2027-01-05" || stats.source !== "endoflife.date") fail("the fetched table's date is not what the page and the unlisted row say");
+  else ok("the fetched table's date reaches the stats and the unlisted row");
 }
 
 // 4. Saved tenant sets.

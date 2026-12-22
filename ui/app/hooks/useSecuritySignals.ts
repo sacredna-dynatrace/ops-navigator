@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useDql } from "@dynatrace-sdk/react-hooks";
 import { LIFECYCLE_QUERY, SECURITY_QUERIES, type SecurityQueryName } from "../securityGenerated";
 import { buildLifecycleFindings, type LifecycleStats } from "../securityLifecycle";
+import { useLifecycleReference } from "./useLifecycleReference";
 import { buildSecurityFindings, postureSummary, hostIndex, tagKeys, type SecFinding, type SecHostIndex, type SecRecord } from "../securitySignals";
 
 /**
@@ -100,6 +101,8 @@ export type SecuritySignals = {
   truncated: SecurityPageQuery[];
   /** What the lifecycle query saw; null until it answered. */
   lifecycle: LifecycleStats | null;
+  /** The lifecycle table's refresh from endoflife.date: running, why it failed, and the button's call. */
+  lifecycleTable: { isRefreshing: boolean; error: string | null; refresh: () => void };
   /** What each query read this time, for the page's cost line and the scan-limit notice. */
   scans: SecurityScan[];
   refetch: () => void;
@@ -130,10 +133,11 @@ export const useSecuritySignals = (window: ResolvedSecurityWindow, patterns: Sec
   const hosts = useDql({ query: SECURITY_QUERIES.hosts, ...HOST_LIMITS, filterSegments: [] });
   // Not the window's: what runs now. Judged against today, so a version's end date passing shows on the next refresh.
   const lifecycleResult = useDql({ query: LIFECYCLE_QUERY, ...LIFECYCLE_LIMITS });
+  const lifecycleTable = useLifecycleReference();
   const lifecycle = useMemo(() => {
     const records = recordsOf(lifecycleResult.data);
-    return records ? buildLifecycleFindings(records, Date.now(), "Korean") : null;
-  }, [lifecycleResult.data]);
+    return records && !lifecycleTable.isLoading ? buildLifecycleFindings(records, Date.now(), "Korean", lifecycleTable.reference) : null;
+  }, [lifecycleResult.data, lifecycleTable.isLoading, lifecycleTable.reference]);
 
   const findings = useMemo(() => buildSecurityFindings({
     web: hasWeb ? recordsOf(web.data) ?? [] : [],
@@ -170,10 +174,11 @@ export const useSecuritySignals = (window: ResolvedSecurityWindow, patterns: Sec
     posture,
     index,
     tagOptions,
-    isLoading: !ready || (hasWeb && web.isLoading) || windows.isLoading || linux.isLoading || appsec.isLoading || lifecycleResult.isLoading,
+    isLoading: !ready || (hasWeb && web.isLoading) || windows.isLoading || linux.isLoading || appsec.isLoading || lifecycleResult.isLoading || lifecycleTable.isLoading,
     errors,
     truncated,
     lifecycle: lifecycle?.stats ?? null,
+    lifecycleTable: { isRefreshing: lifecycleTable.isRefreshing, error: lifecycleTable.error, refresh: lifecycleTable.refresh },
     scans,
     refetch: () => {
       if (hasWeb) void web.refetch();

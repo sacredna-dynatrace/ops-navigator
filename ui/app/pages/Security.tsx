@@ -24,6 +24,7 @@ import { evidenceLines, investigationPayload, investigationQueries, remediationU
 import { scanPatterns, type PatternScanResult } from "../securityPatternScan";
 import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
 import { LIFECYCLE_AS_OF, type LifecycleStats } from "../securityLifecycle";
+import type { SecuritySignals } from "../hooks/useSecuritySignals";
 import { paletteVars } from "../theme/colors";
 
 const SEVERITY_LABELS: Record<SecSeverity, string> = { high: "높음", medium: "중간", low: "낮음" };
@@ -437,9 +438,9 @@ const CappedNotice = ({ scans, limit }: { scans: SecurityScan[]; limit: number }
  * notes that used to stack up as banners (sampling, access log files, Security Posture Management,
  * how the pattern search works) folded under "자세히" - the data starts right below.
  */
-const StatusBar = ({ children, scans, limit, sources, window, messages, buckets, posture, lifecycle }: {
+const StatusBar = ({ children, scans, limit, sources, window, messages, buckets, posture, lifecycle, lifecycleTable }: {
   children: React.ReactNode; scans: SecurityScan[]; limit: number; sources: ReturnType<typeof useWebSources>; window: ResolvedSecurityWindow; messages: boolean; buckets: string[];
-  posture: { rules: number; clusters: string[] } | null; lifecycle: LifecycleStats | null;
+  posture: { rules: number; clusters: string[] } | null; lifecycle: LifecycleStats | null; lifecycleTable: SecuritySignals["lifecycleTable"];
 }) => {
   const total = scans.reduce((sum, scan) => sum + scan.gb, 0);
   const found = sources.sources?.length ?? 0;
@@ -452,6 +453,7 @@ const StatusBar = ({ children, scans, limit, sources, window, messages, buckets,
           {window.webSampling > 1 && <Chip size="condensed" color="warning">웹 로그 1/{window.webSampling} 표본</Chip>}
           {sources.sources !== null && found === 0 && <Chip size="condensed" color="neutral">웹 로그 파일 없음</Chip>}
           {posture && <Chip size="condensed" color="neutral">SPM 실패 규칙 {posture.rules}</Chip>}
+          {lifecycleTable.error && lifecycle?.source === "bundled" && <Chip size="condensed" color="neutral">수명주기 기준표 내장({LIFECYCLE_AS_OF})</Chip>}
           <span className="security-status-text">읽은 양 {total.toFixed(1)} GB · 쿼리당 상한 {limit} GB</span>
         </div>
       </div>
@@ -468,7 +470,10 @@ const StatusBar = ({ children, scans, limit, sources, window, messages, buckets,
           <li>{buckets.length > 0
             ? `인증 로그(Windows·Linux·패턴)는 버킷 ${buckets.join(", ")}만 읽습니다.`
             : "인증 로그(Windows·Linux·패턴)는 모든 버킷에서 찾습니다. Grail은 그 시간의 로그 블록을 함께 읽어서, 인증 로그를 OpenPipeline으로 전용 버킷에 보내고 Settings → Ops Navigator에 버킷 이름을 적으면 읽는 양이 크게 줄어듭니다."}</li>
-          <li>S/W 수명주기: 지금(최근 2시간) 실행 중인 런타임 프로세스{lifecycle ? ` ${lifecycle.processes.toLocaleString()}개와 호스트 ${lifecycle.hosts.toLocaleString()}대의 OS` : "와 호스트 OS"}를 endoflife.date 기준표({LIFECYCLE_AS_OF})로 판정합니다. 지원이 끝났으면 높음, 6개월 안에 끝나면 중간, 1년 안이면 낮음입니다. 기간 선택과 상관없고 로그를 읽지 않습니다.{lifecycle && lifecycle.osPython > 0 ? ` OS에 포함된 Python(/usr/bin/python) ${lifecycle.osPython}개는 OS의 지원 기간을 따르므로 따로 보지 않습니다.` : ""}</li>
+          <li>S/W 수명주기: 지금(최근 2시간) 실행 중인 런타임 프로세스{lifecycle ? ` ${lifecycle.processes.toLocaleString()}개와 호스트 ${lifecycle.hosts.toLocaleString()}대의 OS` : "와 호스트 OS"}를 endoflife.date 기준표로 판정합니다. 지원이 끝났으면 높음, 6개월 안에 끝나면 중간, 1년 안이면 낮음입니다. 기간 선택과 상관없고 로그를 읽지 않습니다.{lifecycle && lifecycle.osPython > 0 ? ` OS에 포함된 Python(/usr/bin/python) ${lifecycle.osPython}개는 OS의 지원 기간을 따르므로 따로 보지 않습니다.` : ""}
+            {" "}기준표: {!lifecycle ? "-" : lifecycle.source === "bundled" ? `앱에 내장된 ${lifecycle.asOf} 표` : `endoflife.date에서 ${lifecycle.asOf}에 받은 표 (일주일마다 다시 받음${lifecycle.failed.length > 0 ? `, ${lifecycle.failed.join(", ")}는 내장 표` : ""})`}{lifecycleTable.error ? ` - 받지 못했습니다(${lifecycleTable.error}). 테넌트가 외부 연결을 제한하면 Settings → General → External requests에 endoflife.date를 추가하세요` : ""}.
+            {" "}<Button size="condensed" disabled={lifecycleTable.isRefreshing} onClick={lifecycleTable.refresh}>{lifecycleTable.isRefreshing ? "기준표 받는 중…" : "기준표 다시 받기"}</Button>
+          </li>
           {posture && <li>Security Posture Management: 실패한 설정 규칙 {posture.rules}개 ({posture.clusters.join(", ") || "-"}, 기간 끝 2시간). 설정 점검은 이 페이지의 신호가 아닙니다. <NewTab href={appLink("dynatrace.security.posturemanagement")}>Security Posture Management에서 보기</NewTab></li>}
         </ul>
       </details>
@@ -539,7 +544,7 @@ export const Security = () => {
     () => (settings.isLoading || webSources.sources === null ? null : { scanLimitGB: settings.scanLimitGB, patternMessages: settings.patternMessages, webSources: webSources.sources, authBuckets: settings.authBuckets }),
     [settings.isLoading, settings.scanLimitGB, settings.patternMessages, settings.authBuckets, webSources.sources],
   );
-  const { findings, posture, index, tagOptions, isLoading, errors, truncated, scans, refetch, lifecycle } = useSecuritySignals(window, patterns, queryOptions);
+  const { findings, posture, index, tagOptions, isLoading, errors, truncated, scans, refetch, lifecycle, lifecycleTable } = useSecuritySignals(window, patterns, queryOptions);
   const runPatterns = useCallback(() => {
     if (!queryOptions) return;
     setScan({ kind: "running" });
@@ -634,7 +639,7 @@ export const Security = () => {
         {truncated.some((name) => name !== "lifecycle") && <div className="query-message" role="status">{truncated.filter((name) => name !== "lifecycle").map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다{truncated.includes("web_access") ? "(웹 접근 로그는 접근 거부가 먼저 빠지고 공격 신호는 남습니다)" : ""}. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
 
-        <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} buckets={settings.authBuckets} posture={posture} lifecycle={lifecycle}>
+        <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} buckets={settings.authBuckets} posture={posture} lifecycle={lifecycle} lifecycleTable={lifecycleTable}>
           <PatternScanButton window={window} scan={scan} ready={queryOptions !== null} found={findings.filter(isPattern).length} low={findings.filter((finding) => isPattern(finding) && finding.severity === "low").length} onRun={runPatterns} />
         </StatusBar>
         <div className="security-tiles">

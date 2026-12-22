@@ -1630,3 +1630,17 @@ host OS running now, `securityLifecycle.ts` judges them against one table taken 
   `10.1.31`; the masker keeps `version:a.b.c.d` as `a.b.c+d`.
 - **Not in the briefing yet.** `LIFECYCLE_QUERY` is generated beside `SECURITY_QUERIES`, not in it, and "lifecycle" is
   only a type in securitySignals.ts: the weekly template, which carries both whole, stays as it was (v8).
+
+### Lifecycle table refresh (1.0.133, 2026-12-22)
+
+- The S/W 수명주기 dates come from endoflife.date through the app function `lifecycle-table`
+  (`api/lifecycle-table.function.ts`): a browser page may not call an outside address. The page
+  keeps the answer in app state (`security-lifecycle-table`, shared by every user) and asks again
+  when it is a week old; "기준표 다시 받기" under 자세히 asks now.
+- The function's fetch obeys the tenant's outbound list
+  (`builtin:dt-javascript-runtime.allowed-outbound-connections`). It is enforced on the dev tenant
+  (endoflife.date added 2026-12-22). Where it is missing every product fails, the page judges by the bundled table
+  (`LIFECYCLE_AS_OF`) and shows a chip saying so. Add `endoflife.date` to the list to use it.
+- The converter (`tableFromEndoflife`) is the page's own code: on 2026-12-22 the saved answers of
+  all 22 products converted to exactly the bundled table, and a live fetch converted all 22.
+  An answer that is not that API's shape is refused per product; that product keeps the bundled rows.
