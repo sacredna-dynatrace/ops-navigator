@@ -7,8 +7,10 @@ export type { LogScope } from "./problemAnalysis";
 /**
  * "Analyze problem" - the Problems app's "Explain problem", asking for more: Dynatrace Assist declares an `ask-question`
  * intent (manifest of `dynatrace.davis.copilot` on tenant A) that opens as an overlay panel and,
- * with `execute`, runs the prompt straight away. No `contexts` are sent: the accepted context types
- * are not documented, and the prompt names the problem and its entities outright.
+ * with `execute`, runs the prompt straight away. The intent also takes `contexts` ({ type, value }),
+ * `agent` ({ custom | readyMade }) and `resources` (Assist 1.353.0 on tenants A, B and D). Node analysis
+ * sends its evidence as `{ type: "supplementary" }` context, which the chat does not show - the type
+ * documented for dashboard and notebook tiles. The problem prompt still sends everything as the message.
  */
 export const ASSIST_INTENT = { recommendedAppId: "dynatrace.davis.copilot", recommendedIntentId: "ask-question" } as const;
 

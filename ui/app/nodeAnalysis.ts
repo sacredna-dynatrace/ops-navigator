@@ -661,6 +661,29 @@ const DRILL: Record<AnalysisTarget["kind"], string> = {
  * answer shape and rules as the problem prompt - significance first, evidence with record counts, a
  * confidence, times in the user's zone, the whole answer as one message.
  */
+/** A time in the user's zone, "12-22 09:00" - for the one line the user sees. */
+const local = (time: number, zone: string | null) => {
+  if (!zone) return isoMinute(time);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: zone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(time)).map((part) => [part.type, part.value]));
+  return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+};
+
+/**
+ * The question the user sees in the Assist chat: the node, the window and why it is red, in one or two
+ * lines. Everything else - the evidence, the steps, the rules and the answer shape (`nodePrompt`) - goes
+ * in the intent's `contexts` as supplementary context, which Assist reads but does not show: the whole
+ * prompt ran to 11,000 characters on a busy external service and filled the chat.
+ */
+export const nodeQuestion = (target: AnalysisTarget, reason: FlagReason, window: AnalysisWindow, language: string | null, zone: string | null): string => {
+  const what = target.kind === "workload" ? `Kubernetes workload ${target.namespace}/${target.workload}` : `${{ service: "service", host: "host", processGroup: "process group", rum: "RUM application" }[target.kind]} ${target.name && safeValue(target.name) === target.name && target.name !== target.id ? `${target.name} (${target.id})` : target.id}`;
+  return [
+    `Analyze why ${what} is ${reason.focus ? "red" : "flagged"} on the Ops Navigator topology, ${local(window.from, zone)} to ${local(window.to, zone)}${zone ? ` ${zone}` : ""}: ${reason.text}.`,
+    "The app's evidence and the analysis steps are in the supplementary context - follow them.",
+    language ? `Answer in ${language}.` : "",
+  ].filter(Boolean).join(" ");
+};
+
+/** The whole analysis request: sent as supplementary context, or as the message itself when the user asks for that. */
 export const nodePrompt = (target: AnalysisTarget, reason: FlagReason, window: AnalysisWindow, evidence: Evidence[], neighbours: Neighbour[], language: string | null, zone: string | null): string => {
   const offset = zone ? utcOffset(window.from, zone) : null;
   const around = neighbours.slice(0, 8).map((neighbour) => `${neighbour.relation} ${neighbour.id} (${neighbour.state})`);

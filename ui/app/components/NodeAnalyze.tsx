@@ -5,7 +5,7 @@ import { AiIcon } from "@dynatrace/strato-icons";
 import { queryExecutionClient } from "@dynatrace-sdk/client-query";
 import { sendIntent } from "@dynatrace-sdk/navigation";
 import { ASSIST_INTENT, answerLanguage, browserTimeZone, readAnswerLanguage } from "../assistPrompt";
-import { discover, evidenceOf, firstStage, nodePrompt, openProblems, secondStage, thirdStage, type AnalysisTarget, type AnalysisWindow, type Evidence, type FlagReason, type Neighbour } from "../nodeAnalysis";
+import { discover, evidenceOf, firstStage, nodePrompt, nodeQuestion, openProblems, secondStage, thirdStage, type AnalysisTarget, type AnalysisWindow, type Evidence, type FlagReason, type Neighbour } from "../nodeAnalysis";
 
 type DqlRecord = Record<string, unknown>;
 
@@ -21,7 +21,7 @@ const runQuery = async (query: string): Promise<DqlRecord[]> => {
 type State =
   | { kind: "idle" }
   | { kind: "collecting"; done: number; total: number }
-  | { kind: "sent"; evidence: Evidence[]; open: string[]; prompt: string }
+  | { kind: "sent"; evidence: Evidence[]; open: string[]; question: string; prompt: string }
   | { kind: "error"; message: string };
 
 /**
@@ -40,7 +40,13 @@ export const NodeAnalyze = ({ target, reason, window, neighbours = [], callees =
   const current = useRef(key);
   useEffect(() => { current.current = key; setState({ kind: "idle" }); }, [key]);
 
-  const send = (prompt: string) => sendIntent({ prompt, execute: true }, ASSIST_INTENT);
+  /**
+   * The chat shows only the short question; the evidence and the steps go as supplementary context,
+   * which Assist reads and does not show. `sendWhole` puts all of it in the message instead - for a
+   * tenant where the context is not used.
+   */
+  const send = (question: string, prompt: string) => sendIntent({ prompt: question, execute: true, contexts: [{ type: "supplementary", value: prompt }] }, ASSIST_INTENT);
+  const sendWhole = (prompt: string) => sendIntent({ prompt, execute: true }, ASSIST_INTENT);
   const run = async () => {
     const mine = key;
     const results = new Map<string, DqlRecord[]>();
@@ -67,9 +73,12 @@ export const NodeAnalyze = ({ target, reason, window, neighbours = [], callees =
       if (third.length > 0) await stage(third, before, before + third.length);
       if (current.current !== mine) return;
       const evidence = evidenceOf(target, window, found, results, failed);
-      const prompt = nodePrompt(target, reason, window, evidence, neighbours, answerLanguage(readAnswerLanguage()), browserTimeZone());
-      setState({ kind: "sent", evidence, open: openProblems(results), prompt });
-      send(prompt);
+      const language = answerLanguage(readAnswerLanguage());
+      const zone = browserTimeZone();
+      const prompt = nodePrompt(target, reason, window, evidence, neighbours, language, zone);
+      const question = nodeQuestion(target, reason, window, language, zone);
+      setState({ kind: "sent", evidence, open: openProblems(results), question, prompt });
+      send(question, prompt);
     } catch (error) {
       if (current.current === mine) setState({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
@@ -84,7 +93,8 @@ export const NodeAnalyze = ({ target, reason, window, neighbours = [], callees =
     {state.kind === "idle" && <p className="flow-detail-sub">Runs about ten queries on its metrics, failed spans - a few read whole, with their trace and logs - error logs, hosts, events and problems, then asks Assist to explain it from that evidence.</p>}
     {state.kind === "error" && <p className="flow-detail-sub">Could not collect the evidence: {state.message}</p>}
     {state.kind === "sent" && <>
-      <p className="flow-detail-sub">Assist is analyzing it. <button type="button" className="node-analyze-resend" onClick={() => send(state.prompt)}>Open Assist again</button></p>
+      <p className="flow-detail-sub">Assist is analyzing it. <button type="button" className="node-analyze-resend" onClick={() => send(state.question, state.prompt)}>Open Assist again</button></p>
+      <p className="flow-detail-sub">The evidence goes to Assist without showing in the chat. If the answer ignores it, <button type="button" className="node-analyze-resend" onClick={() => sendWhole(state.prompt)}>send it in the message</button>.</p>
       {state.open.length > 0 && <p className="flow-detail-sub">Open problem{state.open.length === 1 ? "" : "s"}: {state.open.map((id) => <button key={id} type="button" className="node-analyze-resend" onClick={() => { void navigate(`/blast-radius?problem=${encodeURIComponent(id)}`); }}>{id} in Blast radius</button>)}</p>}
       <details className="node-analyze-evidence">
         <summary>Evidence sent to Assist ({state.evidence.length} sections)</summary>

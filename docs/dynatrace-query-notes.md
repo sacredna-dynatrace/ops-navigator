@@ -1277,6 +1277,15 @@ applications. Checked 2026-12-17 on tenants with classic RUM only, with Kubernet
 - **A batch trace is long.** One of tenant A's held 176 non-internal spans; read in time order, the failure was
   not among the first 100. The query ranks failed spans, then server spans, then the rest; the prompt gets
   the path from the root to the failure, the other failed spans and the server spans, 8 lines at most.
+- **The evidence goes as hidden context (1.0.123).** The whole prompt ran to 11,000 characters on a busy
+  external service and filled the chat as the user's message. Assist's `ask-question` intent takes
+  `contexts: [{ type, value }]` besides `prompt` and `execute` (also `agent` and `resources`; Assist 1.353.0 on
+  tenants A, B, D and diw85600). The chat shows a one-line question; the evidence, steps, rules and answer
+  shape go as `{ type: "supplementary" }`, the type documented as hidden for dashboard and notebook tiles.
+  Not documented for the intent: if an answer shows Assist did not read it, the panel's "send it in the
+  message" link sends the whole prompt as before. Knowledge Base skills (`ai-agent-resource` documents,
+  `/skills/<name>/SKILL.md`) were the other option; Assist picks them by description, with no way for an
+  app to name one, so the steps stay in the context where they always apply.
 - **A week of spans is too much per click.** The 7-day count of one external service's failures by exception
   read 144 GB (2.1 billion spans) on tenant A. Recurrence comes from the metric by day instead; the
   exceptions are only those of the span window.
