@@ -197,7 +197,7 @@ const failedSpansQuery = (id: string, window: AnalysisWindow) => `fetch spans, $
 | fieldsAdd ev = span.events[0]
 | fieldsAdd exception = ${EXCEPTION}
 | fieldsAdd caller = if(dt.entity.service != ${dqlString(id)}, dt.entity.service)
-| summarize { spans = count(), first = min(start_time), last = max(start_time), example = takeAny(record(start_time, trace = toString(trace.id), span = span.id, service = dt.entity.service, instance = dt.entity.process_group_instance, name = span.name, duration, type = ev[\`exception.type\`], file = ev[\`exception.file.full\`], line = ev[\`exception.line_number\`], message = ev[\`exception.message\`], stack = ev[\`exception.stack_trace\`])) }, by: { kind = span.kind, status = http.response.status_code, exception, target = server.address, caller }
+| summarize { spans = count(), database = countIf(isNotNull(db.system)), first = min(start_time), last = max(start_time), example = takeAny(record(start_time, trace = toString(trace.id), span = span.id, service = dt.entity.service, instance = dt.entity.process_group_instance, name = span.name, duration, type = ev[\`exception.type\`], file = ev[\`exception.file.full\`], line = ev[\`exception.line_number\`], message = ev[\`exception.message\`], stack = ev[\`exception.stack_trace\`])) }, by: { kind = span.kind, status = http.response.status_code, exception, target = server.address, caller }
 | sort spans desc
 | limit 15`;
 
@@ -220,6 +220,40 @@ const caseLogsQuery = (trace: string, instance: string, at: number) => `fetch lo
 | summarize { lines = count(), traced = countIf(trace_id == ${dqlString(trace)}) }, by: { loglevel }
 | sort lines desc
 | limit 10`;
+
+/**
+ * Who answered the calls to an agentless service's address. Its callers' client spans name it in
+ * `supportability.external.dt.entity.service` only when no server span answered them; the same
+ * address and port can also reach a monitored service, whose server spans are the calls' children. On
+ * my-env one caller sent 6,186 calls to one address and port: 57 were the agentless service's (the
+ * metric's 58), 6,129 were a monitored Tomcat service's - and Assist, counting by server.address,
+ * took 1,573 of those for the agentless service's failures. Three minutes around the last failure: the
+ * server spans of that span are the join's left side - five minutes read 0.14 GB on my-env and 1.03 GB
+ * on tenant B - and the callers' calls its right.
+ */
+const SHARED_MS = 3 * 60_000;
+const sharedAddressQuery = (callers: string[], addresses: string[], at: number) => {
+  const window = between(at - SHARED_MS + 60_000, at + 60_000);
+  const calls = `fetch spans, ${window}
+    | filter span.kind == "client" and in(dt.entity.service, ${dqlArray(callers)}) and in(server.address, ${dqlArray(addresses)})`;
+  return `fetch spans, ${window}
+| filter span.kind == "server" and isNotNull(span.parent_id)
+| fields trace.id, span.parent_id, service = dt.entity.service, answerFailed = ${FAILED_SPAN}
+| join [
+    ${calls}
+    | fields trace.id, span.id, callFailed = ${FAILED_SPAN}
+    | limit ${SHARED_CALLS}
+  ], on: { trace.id, left[span.parent_id] == right[span.id] }, fields: { callFailed }
+| summarize { calls = count(), failed = countIf(callFailed), answerFailed = countIf(answerFailed) }, by: { service }
+| fieldsAdd part = "answered"
+| append [
+    ${calls}
+    | summarize { calls = count(), failed = countIf(${FAILED_SPAN}) }, by: { service = supportability.external.dt.entity.service }
+    | fieldsAdd part = "sent"
+  ]
+| sort part asc, calls desc
+| limit 20`;
+};
 
 // ---- Hosts, process groups, workloads, RUM ------------------------------------------------------
 
@@ -437,11 +471,30 @@ const casesOf = (results: Map<string, DqlRecord[]>): Case[] => {
   }).slice(0, CASES);
 };
 
-/** The third queries: each case's trace and logs, which need the cases. */
-export const thirdStage = (results: Map<string, DqlRecord[]>): Step[] => casesOf(results).flatMap((item, index) => [
-  { key: `trace${index}`, label: `Trace of case ${index + 1}`, query: traceQuery(item.trace, item.at) },
-  { key: `caseLogs${index}`, label: `Logs of case ${index + 1}`, query: caseLogsQuery(item.trace, item.instance, item.at) },
-]);
+/**
+ * An agentless service's failed calls: their callers, the addresses they went to and the last of them.
+ * Not for database calls: no server span answers them, and tenant A's database read 2.75 GB for nothing.
+ */
+const SHARED_CALLS = 20_000;
+const sharedOf = (results: Map<string, DqlRecord[]>): { callers: string[]; addresses: string[]; at: number } | null => {
+  const groups = (results.get("spans") ?? []).filter((group) => str(group, "caller") && str(group, "target") && !num(group, "database"));
+  const at = Math.max(...groups.map((group) => Date.parse(str(group, "last"))).filter(Number.isFinite));
+  if (groups.length === 0 || !Number.isFinite(at)) return null;
+  const unique = (field: string) => [...new Set(groups.map((group) => str(group, field)))].slice(0, 10);
+  return { callers: unique("caller"), addresses: unique("target").slice(0, 5), at };
+};
+
+/** The third queries: each case's trace and logs, which need the cases; for an agentless service, who answered its address. */
+export const thirdStage = (results: Map<string, DqlRecord[]>): Step[] => {
+  const shared = sharedOf(results);
+  return [
+    ...casesOf(results).flatMap((item, index) => [
+      { key: `trace${index}`, label: `Trace of case ${index + 1}`, query: traceQuery(item.trace, item.at) },
+      { key: `caseLogs${index}`, label: `Logs of case ${index + 1}`, query: caseLogsQuery(item.trace, item.instance, item.at) },
+    ]),
+    ...(shared ? [{ key: "shared", label: "Calls to the same address", query: sharedAddressQuery(shared.callers, shared.addresses, shared.at) }] : []),
+  ];
+};
 
 /**
  * An exception message is shown only when it cannot hold user data: short, letters and spaces only -
@@ -573,7 +626,26 @@ export const evidenceOf = (target: AnalysisTarget, window: AnalysisWindow, found
         spans.length === 0 ? ["0 failed spans in this window, of the service or of calls to it."] : spans.map((record) => `${str(record, "kind") || "?"} span, status ${str(record, "status") || "none"}${str(record, "exception") ? `, exception at ${safeValue(str(record, "exception"))}` : ""}${str(record, "target") ? `, server.address ${safeValue(str(record, "target"))}` : ""}${str(record, "caller") ? `, called by ${str(record, "caller")}` : ""}: ${counted(num(record, "spans"), "span")}, ${minute(str(record, "first"))} to ${minute(str(record, "last"))}.`));
     }
   }
-  if (target.kind === "service") casesOf(results).forEach((item, index) => sections.push(caseEvidence(target, item, index, results, failed)));
+  if (target.kind === "service") {
+    const shared = results.get("shared");
+    const span = sharedOf(results);
+    if (shared && span) {
+      const sent = shared.filter((record) => str(record, "part") === "sent");
+      const own = sent.find((record) => str(record, "service") === target.id);
+      const answered = shared.filter((record) => str(record, "part") === "answered" && str(record, "service"));
+      const total = sent.reduce((sum, record) => sum + (num(record, "calls") ?? 0), 0);
+      const others = answered.reduce((sum, record) => sum + (num(record, "calls") ?? 0), 0);
+      const lines = [
+        `${span.callers.slice(0, 3).join(", ")}${span.callers.length > 3 ? ` and ${span.callers.length - 3} more callers` : ""} sent ${counted(total, "call")} to the address${span.addresses.length > 1 ? "es" : ""} of these failures (${span.addresses.map(safeValue).join(", ")}), ${minute(iso(span.at - SHARED_MS + 60_000))} to ${minute(iso(span.at + 60_000))}: ${count(num(own, "calls") ?? 0)} (${count(num(own, "failed") ?? 0)} failed) were ${target.id}'s - no server span answered them.`,
+        ...sent.filter((record) => str(record, "service") && str(record, "service") !== target.id).map((record) => `${count(num(record, "calls"))} (${count(num(record, "failed"))} failed) were another agentless service's, ${str(record, "service")}, on the same address.`),
+        ...answered.map((record) => `${count(num(record, "calls"))} were answered by the monitored service ${str(record, "service")} (${count(num(record, "failed"))} failed as the caller saw them, ${count(num(record, "answerFailed"))} failed on its side) - its requests, not ${target.id}'s.`),
+      ];
+      if (total > SHARED_CALLS) lines.push(`Only the first ${count(SHARED_CALLS)} of these calls were followed to the service that answered them.`);
+      if (others > 0) lines.push(`Count ${target.id}'s calls in callers' spans with supportability.external.dt.entity.service == "${target.id}", never by server.address or server.port alone: those mix in the monitored service's calls.`);
+      push("Calls to the same address (who answered them)", lines);
+    }
+    casesOf(results).forEach((item, index) => sections.push(caseEvidence(target, item, index, results, failed)));
+  }
   if (target.kind === "host") {
     const s = results.get("hostSeries")?.[0];
     const half = (values: (number | null)[]) => [values.slice(0, Math.floor(values.length / 2)), values.slice(Math.floor(values.length / 2))] as const;
@@ -638,7 +710,7 @@ export const evidenceOf = (target: AnalysisTarget, window: AnalysisWindow, found
   else push("Davis events in the window", (events ?? []).map((record) => `${str(record, "event.type")} "${safeValue(str(record, "event.name"))}": ${count(num(record, "events"))}, ${minute(str(record, "first"))} to ${minute(str(record, "last"))}.`));
   const problems = results.get("problems");
   if (problems) push(`Davis problems on it, last ${PROBLEM_DAYS} days`, problems.length === 0 ? ["None."] : problems.map((record) => `${str(record, "display_id")} "${safeValue(str(record, "name"))}" ${str(record, "status")}, ${minute(str(record, "start"))}${str(record, "end") ? ` to ${minute(str(record, "end"))}` : ""}.`));
-  for (const [key, message] of failed) if (key !== "logs" && !/^(trace|caseLogs)\d/.test(key)) sections.push({ title: `Not collected: ${key}`, lines: [message.slice(0, 200)] });
+  for (const [key, message] of failed) if (key !== "logs" && key !== "shared" && !/^(trace|caseLogs)\d/.test(key)) sections.push({ title: `Not collected: ${key}`, lines: [message.slice(0, 200)] });
   return sections;
 };
 

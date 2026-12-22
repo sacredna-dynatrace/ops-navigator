@@ -1294,6 +1294,17 @@ applications. Checked 2026-12-17 on tenants with classic RUM only, with Kubernet
   exceptions are only those of the span window.
 - Cost on a click: the span window of one busy external service read 0.6 GB, a case's trace 0.1-0.3 GB, its
   logs at most 0.5 GB (tenant D, two minutes); 1.7 s a query, up to 6 queries more.
+- **One address, two services (1.0.126).** A caller's client spans name an agentless service in
+  `supportability.external.dt.entity.service` only when no server span answered the call. On my-env one caller
+  sent 6,186 calls to one address and port in half an hour: 57 were the agentless "tomcat frontend-*" (its metric
+  said 58), 6,129 were answered by the monitored Tomcat service on the same port. Assist counted by
+  `server.address` and port, found 1,573 failures against a metric of 58, and blamed the metric or sampling. It was
+  neither: no sampling (`sampling.threshold` empty) - and sampling only ever leaves spans out, so spans can never
+  outnumber the metric. Server spans do not carry the address they were called on (`server.address` is empty), so
+  the third stage joins the callers' calls to their child server spans (`sharedAddressQuery`), three minutes
+  around the last failure, and the evidence says who answered and how to count. The window barely changes the read
+  (0.14 GB on my-env, 1 GB on tenant B for three or five minutes); database calls skip it - no server span answers
+  them, and tenant A's database read 2.75 GB for nothing.
 
 
 ## Security signals (2026-12-18)
