@@ -3,8 +3,9 @@
   "environmentUrl": "https://diw85600.apps.dynatrace.com/",
   "app": {
     "name": "Ops Navigator",
-    "version": "1.0.118",
+    "version": "1.0.119",
     "description": "See how your system connects, where problems spread, and let AI explain why",
+    "icon": "./ui/assets/app-icon.svg",
     "id": "my.ops.navigator",
     "scopes": [
       { "name": "storage:buckets:read", "comment": "Required for every Grail query - without it queries succeed but return zero records" },
