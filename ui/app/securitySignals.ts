@@ -213,8 +213,8 @@ export const SEC_KINDS: Record<string, Kind> = {
   },
   appsec_vulnerability: {
     category: "appsec", severity: "medium",
-    Korean: { title: "취약한 라이브러리", why: "Runtime Vulnerability Analytics가 실행 중인 이 라이브러리에서 취약점을 찾았습니다. 건수는 취약점 수입니다.", action: "Vulnerabilities 앱에서 수정된 버전을 확인하고 라이브러리를 올리세요. CRITICAL부터 처리하세요." },
-    English: { title: "Vulnerable library", why: "Runtime Vulnerability Analytics found vulnerabilities in this library in running code. The count is the number of vulnerabilities.", action: "Check the fixed version in Vulnerabilities and upgrade the library, critical ones first." },
+    Korean: { title: "취약한 라이브러리", why: "Runtime Vulnerability Analytics가 실행 중인 이 라이브러리에서 취약점을 찾았습니다. 건수는 취약점 수입니다.", action: "Vulnerabilities 앱에서 수정된 버전을 확인하고 라이브러리를 올리세요. 높음부터 처리하세요." },
+    English: { title: "Vulnerable library", why: "Runtime Vulnerability Analytics found vulnerabilities in this library in running code. The count is the number of vulnerabilities.", action: "Check the fixed version in Vulnerabilities and upgrade the library, high ones first." },
   },
 };
 
@@ -648,6 +648,16 @@ const appsecDrafts = (records: SecRecord[]): Draft[] => {
   return [...attacks, ...vulnerabilities];
 };
 
+/** A library judged above or below its risk (vulnerabilityLevel): the action says why, for the briefing. */
+const VULN_RAISED_ACTION: Record<SecLanguage, string> = {
+  Korean: "공개된 공격 코드가 있거나, 취약 함수가 실제로 쓰이면서 노출·데이터 접근이 있습니다. 위험도와 상관없이 이 라이브러리부터 Vulnerabilities 앱의 수정 버전으로 올리세요.",
+  English: "A public exploit is known, or the vulnerable function is in use where it is exposed or reaches data. Whatever its risk, upgrade this library first, to the fixed version in Vulnerabilities.",
+};
+const VULN_LOWERED_ACTION: Record<SecLanguage, string> = {
+  Korean: "어느 프로세스도 취약 함수를 쓰지 않고 공개된 공격 코드도 없습니다. 급하지 않으니 다음 정기 업그레이드 때 Vulnerabilities 앱의 수정 버전으로 올리세요.",
+  English: "No process uses the vulnerable function and no public exploit is known. Not urgent: upgrade to the fixed version in Vulnerabilities at the next regular upgrade.",
+};
+
 /** Probes and injections: the kind's action is about 2xx answers; these replace it when there were none that mattered. */
 const NOT_SERVED_ACTION: Record<SecLanguage, string> = {
   Korean: "내용은 나가지 않았습니다. 같은 출발지가 반복되거나 다른 사이트로 번지면 WAF·보안 그룹에서 출발지 차단을 검토하세요. 리다이렉트라면 그 대상(로그인 페이지 등)이 맞는지만 확인하세요.",
@@ -727,7 +737,9 @@ export function buildSecurityFindings(input: SecInput, language: SecLanguage): {
     if (notes.includes("with_update")) rest.subject += language === "Korean" ? " (업데이트와 함께)" : " (with update)";
     const why = [text.why, ...notes.map((note) => NOTES[language][note]).filter(Boolean)].join(" ");
     const served = notes.includes("refused") || notes.includes("redirected") ? NOT_SERVED_ACTION[language] : notes.includes("default_page") ? DEFAULT_PAGE_ACTION[language] : null;
-    return { ...rest, title: text.title, why, action: served ?? text.action };
+    // The briefing shows the action, not the why: a library moved by Davis's assessment says so there.
+    const vulnerability = notes.includes("vuln_raised") ? VULN_RAISED_ACTION[language] : notes.includes("vuln_lowered") ? VULN_LOWERED_ACTION[language] : null;
+    return { ...rest, title: text.title, why, action: served ?? vulnerability ?? text.action };
   });
   findings.sort((a, b) => SEC_SEVERITY_ORDER[a.severity] - SEC_SEVERITY_ORDER[b.severity] || b.count - a.count || a.key.localeCompare(b.key));
   return { findings, failed };

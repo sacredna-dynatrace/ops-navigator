@@ -262,6 +262,7 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
     else if (expected.hosts !== undefined && match.hosts.length !== expected.hosts) fail(`${file}: ${expected.kind} ${match.subject} on ${match.hosts.length} hosts, expected ${expected.hosts}`);
     else if (["requests", "served"].some((field) => expected[field] !== undefined && match[field] !== expected[field])) fail(`${file}: ${expected.kind} ${match.subject} has ${match.requests} requests, ${match.served} served`);
     else if (expected.whyHas !== undefined && !match.why.includes(expected.whyHas)) fail(`${file}: ${expected.kind} ${match.subject} does not say "${expected.whyHas}"`);
+    else if (expected.actionHas !== undefined && !match.action.includes(expected.actionHas)) fail(`${file}: ${expected.kind} ${match.subject} action does not say "${expected.actionHas}"`);
     else ok(`${file}: ${expected.kind} ${match.subject} ${match.severity}`);
   }
   if (set.count !== undefined && findings.length !== set.count) fail(`${file}: ${findings.length} findings, expected ${set.count}`);

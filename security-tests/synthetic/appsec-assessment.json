@@ -229,7 +229,8 @@
    "subject": "org.example:unused-lib",
    "severity": "medium",
    "whyHas": "한 단계 낮게",
-   "why": "critical, but no process uses the function and no exploit"
+   "why": "critical, but no process uses the function and no exploit",
+   "actionHas": "다음 정기 업그레이드"
   },
   {
    "kind": "appsec_vulnerability",
@@ -242,7 +243,8 @@
    "subject": "org.example:public-in-use",
    "severity": "high",
    "whyHas": "한 단계 높게",
-   "why": "high, in use and public"
+   "why": "high, in use and public",
+   "actionHas": "이 라이브러리부터"
   },
   {
    "kind": "appsec_vulnerability",
