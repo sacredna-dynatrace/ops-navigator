@@ -1,0 +1,282 @@
+{
+ "about": "Davis assessment on top of the risk (tenant E, 2026-12-22): a critical vulnerability no process calls goes one level down unless an exploit is known; a public exploit, or the function in use where it is exposed or reaches data, goes one level up. Data reachable alone (154 of 161 on the dev tenant) moves nothing. Rows without an assessment keep the CVSS level and say so.",
+ "window": {
+  "from": "2026-12-15T15:00:00Z",
+  "to": "2026-12-16T15:00:00Z",
+  "label": "day",
+  "webSampling": 10
+ },
+ "input": {
+  "web": [],
+  "windows": [],
+  "linux": [],
+  "appsec": [
+   {
+    "type": "vulnerability",
+    "id": "DTV-0001",
+    "risk": "CRITICAL",
+    "group": "shop",
+    "component": "org.example:unused-lib",
+    "cve": "CVE-2020-0001",
+    "title": "Vuln DTV-0001",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "1",
+    "exploit": "0",
+    "inUse": "0",
+    "unused": "1",
+    "data": "1"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0002",
+    "risk": "CRITICAL",
+    "group": "shop",
+    "component": "org.example:unused-exploit",
+    "cve": "CVE-2020-0002",
+    "title": "Vuln DTV-0002",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "0",
+    "exploit": "1",
+    "inUse": "0",
+    "unused": "1",
+    "data": "0"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0003",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "org.example:public-in-use",
+    "cve": "CVE-2020-0003",
+    "title": "Vuln DTV-0003",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "1",
+    "exploit": "0",
+    "inUse": "1",
+    "unused": "0",
+    "data": "1"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0004",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "org.example:public-only",
+    "cve": "CVE-2020-0004",
+    "title": "Vuln DTV-0004",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "1",
+    "exploit": "0",
+    "inUse": "0",
+    "unused": "0",
+    "data": "1"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0005",
+    "risk": "MEDIUM",
+    "group": "shop",
+    "component": "org.example:exploit-lib",
+    "cve": "CVE-2020-0005",
+    "title": "Vuln DTV-0005",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "0",
+    "exploit": "1",
+    "inUse": "0",
+    "unused": "0",
+    "data": "0"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0006",
+    "risk": "LOW",
+    "group": "shop",
+    "component": "org.example:exploit-lib",
+    "cve": "CVE-2020-0006",
+    "title": "Vuln DTV-0006",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "0",
+    "exploit": "0",
+    "inUse": "0",
+    "unused": "0",
+    "data": "0"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0007",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "org.example:no-assessment",
+    "cve": "CVE-2020-0007",
+    "title": "Vuln DTV-0007",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "0",
+    "public": "0",
+    "exploit": "0",
+    "inUse": "0",
+    "unused": "0",
+    "data": "0"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0008",
+    "risk": "CRITICAL",
+    "group": "shop",
+    "component": "org.example:mixed",
+    "cve": "CVE-2020-0008",
+    "title": "Vuln DTV-0008",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "0",
+    "exploit": "0",
+    "inUse": "0",
+    "unused": "1",
+    "data": "0"
+   },
+   {
+    "type": "vulnerability",
+    "id": "DTV-0009",
+    "risk": "HIGH",
+    "group": "shop",
+    "component": "org.example:mixed",
+    "cve": "CVE-2020-0009",
+    "title": "Vuln DTV-0009",
+    "count": "2",
+    "hosts": [
+     "app-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "0",
+    "exploit": "0",
+    "inUse": "1",
+    "unused": "0",
+    "data": "1"
+   },
+   {
+    "type": "kubernetes",
+    "id": "S-901",
+    "risk": "MEDIUM",
+    "group": "shop",
+    "component": "Kubernetes v1.36.1",
+    "cve": "CVE-2026-0901",
+    "title": "K8s exploit",
+    "count": "3",
+    "hosts": [
+     "node-1"
+    ],
+    "first": "2026-12-10T15:00:00Z",
+    "last": "2026-12-17T14:00:00Z",
+    "assessed": "1",
+    "public": "0",
+    "exploit": "1",
+    "inUse": "0",
+    "unused": "0",
+    "data": "0"
+   }
+  ]
+ },
+ "expect": [
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:unused-lib",
+   "severity": "medium",
+   "whyHas": "한 단계 낮게",
+   "why": "critical, but no process uses the function and no exploit"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:unused-exploit",
+   "severity": "high",
+   "why": "a known exploit keeps a critical one high even with the function unused"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:public-in-use",
+   "severity": "high",
+   "whyHas": "한 단계 높게",
+   "why": "high, in use and public"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:public-only",
+   "severity": "medium",
+   "why": "public and data reachable without the function in use move nothing"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:exploit-lib",
+   "severity": "medium",
+   "whyHas": "한 단계 높게",
+   "why": "medium with a public exploit"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:no-assessment",
+   "severity": "medium",
+   "whyHas": "CVSS 위험도로만",
+   "why": "no assessment: CVSS level, said so"
+  },
+  {
+   "kind": "appsec_vulnerability",
+   "subject": "org.example:mixed",
+   "severity": "high",
+   "why": "its critical is unused (medium) but its high is in use and reaches data (high): the library is as urgent as its most urgent vulnerability"
+  },
+  {
+   "kind": "appsec_kubernetes",
+   "subject": "Kubernetes v1.36.1",
+   "severity": "medium",
+   "whyHas": "한 단계 높게",
+   "why": "node vulnerability with a public exploit"
+  }
+ ],
+ "count": 8
+}

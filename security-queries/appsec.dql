@@ -7,17 +7,42 @@
 fetch security.events, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
 | filter event.type != "VULNERABILITY_STATE_REPORT_EVENT"
 | filter event.type == "VULNERABILITY_FINDING" or isNotNull(finding.title)
+| fieldsAdd akey = concat(vulnerability.id, "|", dt.entity.process_group)
 // A finding with a title from someone other than Dynatrace (an integration, a pipeline rule) is not a
 // Runtime Application Protection attack: it is shown as an external finding under its own product name.
 // The vendor is in event.provider or product.vendor depending on the source.
 | fieldsAdd vendor = coalesce(event.provider, product.vendor), product = coalesce(event.provider_product, product.name)
 | fieldsAdd type = if(event.type == "VULNERABILITY_FINDING", "vulnerability", else: if(vendor == "Dynatrace" or isNull(vendor), "attack", else: "external"))
+// A vulnerability finding carries the CVSS level only (9.1 CRITICAL where the Vulnerabilities app says
+// HIGH 7). Davis's assessment of each process group - its own level, public exposure, a public exploit,
+// whether the vulnerable function is in use, reachable data - is in the state reports: the window's
+// last hour is the current state, matched by DTV id and process group (95% of the rows on tenant E;
+// the rest keep the CVSS level and no assessment). The flags are per row: one process group with the
+// function in use makes the vulnerability "in use"; "not in use" needs every row to say so.
+| lookup [
+    fetch security.events, from: toTimestamp("{TO}") - 1h, to: "{TO}"
+    | filter event.type == "VULNERABILITY_STATE_REPORT_EVENT" and event.level == "ENTITY" and isNotNull(vulnerability.external_id)
+    | filter vulnerability.resolution.status == "OPEN" and vulnerability.mute.status != "MUTED"
+    | dedup { vulnerability.external_id, affected_entity.id }, sort: { timestamp desc }
+    | fields akey = concat(vulnerability.external_id, "|", affected_entity.id), davis = vulnerability.risk.level,
+        exposure = vulnerability.davis_assessment.exposure_status, exploit = vulnerability.davis_assessment.exploit_status,
+        fn = vulnerability.davis_assessment.vulnerable_function_status, data = vulnerability.davis_assessment.data_assets_status
+  ], sourceField: akey, lookupField: akey, fields: { a.davis = davis, a.exposure = exposure, a.exploit = exploit, a.fn = fn, a.data = data }
+| fieldsAdd riskLevel = coalesce(a.davis, vulnerability.risk.level, dt.security.risk.level, finding.severity)
+| fieldsAdd riskRank = if(riskLevel == "CRITICAL", 0, else: if(riskLevel == "HIGH", 1, else: if(riskLevel == "MEDIUM", 2, else: if(riskLevel == "LOW", 3, else: 4))))
 // One vulnerability can sit in several libraries (DTV-2020-JAVA-0000042 in three jstl artifacts,
 // one Tomcat CVE in tomcat-catalina and tomcat-embed-core): the library is part of the row, or all
 // but one of them disappear (24 findings where the tenant had 27).
 | summarize { count = countDistinct(object.id), hosts = collectDistinct(host.name, maxLength: 10), title = takeMax(coalesce(vulnerability.title, finding.title)),
-    cve = takeMax(arrayFirst(vulnerability.references.cve)), first = min(timestamp), last = max(timestamp), product = takeMax(product) },
-    by: { type, id = coalesce(vulnerability.id, finding.title), risk = coalesce(vulnerability.risk.level, dt.security.risk.level, finding.severity), group = dt.host_group.id, component = component.name }
+    cve = takeMax(arrayFirst(vulnerability.references.cve)), first = min(timestamp), last = max(timestamp), product = takeMax(product),
+    riskRank = min(riskRank), riskText = takeMax(riskLevel), assessed = max(if(isNotNull(a.fn), 1, else: 0)),
+    public = max(if(a.exposure == "PUBLIC_NETWORK", 1, else: 0)), exploit = max(if(a.exploit == "AVAILABLE", 1, else: 0)),
+    inUse = max(if(a.fn == "IN_USE", 1, else: 0)), unused = min(if(a.fn == "NOT_IN_USE", 1, else: 0)), data = max(if(a.data == "REACHABLE", 1, else: 0)) },
+    by: { type, id = coalesce(vulnerability.id, finding.title), group = dt.host_group.id, component = component.name }
+// The worst level of its process groups; a level outside the four (an external product's own words)
+// is kept as it came.
+| fieldsAdd risk = if(riskRank == 0, "CRITICAL", else: if(riskRank == 1, "HIGH", else: if(riskRank == 2, "MEDIUM", else: if(riskRank == 3, "LOW", else: riskText))))
+| fieldsRemove riskRank, riskText
 // Kubernetes vulnerabilities have no VULNERABILITY_FINDING events: they come only as state reports per
 // node, every few minutes - the window's last hour is the current state (15 MB on the dev tenant).
 // Nodes get the host group of the host of the same short name; unmonitored nodes have none ("-").
@@ -29,8 +54,13 @@ fetch security.events, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
     | fieldsAdd node = affected_entity.name
     | lookup [fetch dt.entity.host | fieldsAdd node = arrayFirst(splitString(entity.name, ".")) | fields node, hostGroupName], sourceField: node, lookupField: node, fields: { hostGroupName }
     | summarize { count = countDistinct(affected_entity.id), hosts = collectDistinct(node, maxLength: 10), title = takeMax(vulnerability.title),
-        cve = takeMax(arrayFirst(vulnerability.references.cve)), first = toTimestamp(min(vulnerability.parent.first_seen)), last = max(timestamp) },
+        cve = takeMax(arrayFirst(vulnerability.references.cve)), first = toTimestamp(min(vulnerability.parent.first_seen)), last = max(timestamp),
+        public = max(if(vulnerability.davis_assessment.exposure_status == "PUBLIC_NETWORK", 1, else: 0)),
+        exploit = max(if(vulnerability.davis_assessment.exploit_status == "AVAILABLE", 1, else: 0)),
+        data = max(if(vulnerability.davis_assessment.data_assets_status == "REACHABLE", 1, else: 0)) },
         by: { type = "kubernetes", id = vulnerability.display_id, risk = vulnerability.risk.level, group = hostGroupName, component = concat("Kubernetes ", arrayElement(splitString(affected_entity.vulnerable_component.name, " "), 1)) }
+    // Node vulnerabilities have no vulnerable function to be in use or not.
+    | fieldsAdd assessed = 1, inUse = 0, unused = 0
   ]
 // Security Posture Management (KSPM) results are not signals here - its own app has them - but the page
 // says they exist: one summary row of the failed rules in the window's last two hours (checks run hourly;
@@ -42,6 +72,13 @@ fetch security.events, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}
     | filter count > 0
     | fieldsAdd type = "posture"
   ]
-| fieldsAdd rank = if(risk == "CRITICAL", 0, else: if(risk == "HIGH", 1, else: if(risk == "MEDIUM", 2, else: 3)))
+// The order the page judges them in (securitySignals.ts, appsecDrafts): a public exploit, or the
+// vulnerable function in use where it is exposed or reaches data, counts one level up; the function in
+// use nowhere (and no exploit) one level down. 980 rows for a day on tenant E: what the row limit cuts
+// is the least urgent.
+| fieldsAdd urgent = coalesce(exploit, 0) == 1 or (coalesce(inUse, 0) == 1 and (coalesce(public, 0) == 1 or coalesce(data, 0) == 1)),
+    lowered = coalesce(unused, 0) == 1 and coalesce(exploit, 0) == 0
+| fieldsAdd rank = if(risk == "CRITICAL", 0, else: if(risk == "HIGH", 1, else: if(risk == "MEDIUM", 2, else: 3))) - if(urgent, 1, else: 0) + if(lowered, 1, else: 0)
+| fieldsRemove urgent, lowered
 | sort rank asc, count desc
 | limit 1000

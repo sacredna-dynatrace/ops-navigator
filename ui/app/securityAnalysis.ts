@@ -203,7 +203,7 @@ export const KIND_QUESTIONS: Record<string, string[]> = {
   appsec_vulnerability: [
     "This is a vulnerable component found by Runtime Vulnerability Analytics in running processes, not an attack event. The count is the number of vulnerabilities; S-numbers are the Vulnerabilities app's ids.",
     "Priority: which of these vulnerabilities matter most here and why (risk level, CVE, processes and hosts, whether a fix exists)? Group the ones one upgrade clears.",
-    "Exposure: what in the evidence says how reachable they are, and what would show whether one is actually exploitable (public exposure, vulnerable function in use, reachable data) - where to look in the Vulnerabilities app.",
+    "Exposure: the evidence rows carry Davis's assessment per vulnerability (davis.score, exploit, function in use or not, exposure, data assets; a list holds every process group's value). Which ones are exploitable here as they stand, which can wait because no process uses the function, and where the assessment is missing (NOT_AVAILABLE) what in the Vulnerabilities app would settle it?",
     "Fix plan: the upgrade per remediation unit (version x application), in order, and what to watch for (a framework that pins the version, a major version jump).",
   ],
   external_finding: [

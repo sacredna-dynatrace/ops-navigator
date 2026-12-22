@@ -571,12 +571,32 @@ const WINDOWS_EVENT_NAMES: Record<SecLanguage, Record<string, string>> = {
 
 const RISK_ORDER: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
+/** Davis's assessment of a vulnerability row (appsec.dql), as Dynatrace's Vulnerabilities app words it. */
+const ASSESSMENT_TAGS: [string, string][] = [["exploit", "Exploit available"], ["inUse", "Vulnerable function in use"], ["public", "Public network"], ["data", "Data assets reachable"], ["unused", "Vulnerable function not in use"]];
+const flag = (record: SecRecord, name: string): boolean => str(record[name]) === "1" || record[name] === true;
+
+/**
+ * A vulnerability's level, 0 high to 2 low: its Davis level (critical high, high medium, the rest low),
+ * one up with a public exploit, or with the vulnerable function in use where it is exposed or reaches
+ * data; one down when no process uses the function and no exploit is known. Davis's level already
+ * weighs exposure, but not whether the code runs: a day on tenant E had 86 critical vulnerabilities, 12
+ * of them in functions no process calls, and 4 high ones public, reaching data and in use. Data reachable alone
+ * raises nothing - 154 of 161 vulnerabilities on the dev tenant.
+ */
+const vulnerabilityLevel = (record: SecRecord): { level: number; base: number } => {
+  const risk = str(record.risk);
+  const base = risk === "CRITICAL" ? 0 : risk === "HIGH" ? 1 : 2;
+  const urgent = flag(record, "exploit") || (flag(record, "inUse") && (flag(record, "public") || flag(record, "data")));
+  const lowered = flag(record, "unused") && !flag(record, "exploit");
+  return { level: Math.max(0, Math.min(2, base - (urgent ? 1 : 0) + (lowered ? 1 : 0))), base };
+};
+const LEVELS: SecSeverity[] = ["high", "medium", "low"];
+
 /**
  * Vulnerabilities fold into one finding per library and host group: the developer's action is one
- * upgrade, and the dev tenant had 155 vulnerabilities in a week, 36 of them critical, mostly a few
- * libraries (jackson-databind alone a dozen). The level follows the worst: critical is high, high is
- * medium, the rest low - Runtime Vulnerability Analytics has already weighed exposure into its risk.
- * Attacks stay one finding each, high.
+ * upgrade, and the dev tenant had 155 vulnerabilities in a week, mostly a few libraries
+ * (jackson-databind alone a dozen). The level follows the worst vulnerability (vulnerabilityLevel);
+ * the finding says when Davis's assessment moved it from its risk. Attacks stay one finding each, high.
  */
 const appsecDrafts = (records: SecRecord[]): Draft[] => {
   const attacks: Draft[] = [];
@@ -602,21 +622,26 @@ const appsecDrafts = (records: SecRecord[]): Draft[] => {
     libraries.set(id, entry);
   }
   const vulnerabilities = Array.from(libraries.values()).map(({ records: items, group, component, kind }) => {
-    const sorted = items.slice().sort((a, b) => (RISK_ORDER[str(a.risk)] ?? 4) - (RISK_ORDER[str(b.risk)] ?? 4) || num(b.count) - num(a.count));
-    const worst = str(sorted[0].risk);
-    const severity: SecSeverity = worst === "CRITICAL" ? "high" : worst === "HIGH" ? "medium" : "low";
-    const risks = Array.from(new Set(sorted.map((item) => str(item.risk))));
+    const sorted = items.slice().sort((a, b) => vulnerabilityLevel(a).level - vulnerabilityLevel(b).level || (RISK_ORDER[str(a.risk)] ?? 4) - (RISK_ORDER[str(b.risk)] ?? 4) || num(b.count) - num(a.count));
+    const level = vulnerabilityLevel(sorted[0]).level;
+    const base = Math.min(...items.map((item) => vulnerabilityLevel(item).base));
+    const risks = Array.from(new Set(sorted.map((item) => str(item.risk)))).sort((a, b) => (RISK_ORDER[a] ?? 4) - (RISK_ORDER[b] ?? 4));
+    const tags = (item: SecRecord): string[] => ASSESSMENT_TAGS.filter(([name]) => flag(item, name)).map(([, label]) => label);
+    const tagCounts = ASSESSMENT_TAGS.map(([name, label]) => [label, items.filter((item) => flag(item, name)).length] as const).filter(([, n]) => n > 0).map(([label, n]) => label + " " + String(n));
+    const notes = level < base ? ["vuln_raised"] : level > base ? ["vuln_lowered"] : [];
+    if (kind === "appsec_vulnerability" && !items.some((item) => flag(item, "assessed"))) notes.push("vuln_unassessed");
     return draft(kind, {
-      severity,
+      severity: LEVELS[level],
+      notes,
       subject: component,
       group,
       hosts: unique(items.flatMap((item) => list(item.hosts))),
       source: "Dynatrace Application Security",
       count: items.length,
-      statuses: [...risks.map((risk) => risk + " " + String(sorted.filter((item) => str(item.risk) === risk).length)), ...sorted.slice(0, 5).map((item) => str(item.cve) || str(item.id))].filter(Boolean),
+      statuses: [...risks.map((risk) => risk + " " + String(sorted.filter((item) => str(item.risk) === risk).length)), ...tagCounts, ...sorted.slice(0, 5).map((item) => str(item.cve) || str(item.id))].filter(Boolean),
       first: items.reduce((value, item) => minIso(value, str(item.first)), ""),
       last: items.reduce((value, item) => maxIso(value, str(item.last)), ""),
-      sample: sorted.slice(0, 5).map((item) => "[" + str(item.risk) + "] " + str(item.title) + (str(item.cve) ? " (" + str(item.cve) + ")" : "")).join("\n"),
+      sample: sorted.slice(0, 5).map((item) => "[" + str(item.risk) + "] " + str(item.title) + (str(item.cve) ? " (" + str(item.cve) + ")" : "") + (tags(item).length > 0 ? " - " + tags(item).join(", ") : "")).join("\n"),
       key: [kind, component, group].join("|"),
     });
   });
@@ -649,6 +674,9 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     pattern_new: "비교 기간에는 한 번도 없던 형태입니다.",
     pattern_surged: "비교 기간의 시간당 평균보다 5배 이상 많습니다.",
     with_update: "이 호스트들에서 Windows Update 이벤트(19/43/44) 뒤 약 1시간 안에만 나왔습니다. 업데이트가 함께 바꾼 것일 가능성이 큽니다.",
+    vuln_raised: "위험도보다 한 단계 높게 봅니다. 공개된 공격 코드(Exploit available)가 있거나, 취약 함수가 실제로 쓰이면서(Vulnerable function in use) 외부에 노출되었거나 데이터 자산에 닿습니다. 이 라이브러리부터 올리세요.",
+    vuln_lowered: "위험도보다 한 단계 낮게 봅니다. 어느 프로세스도 취약 함수를 쓰지 않고(Vulnerable function not in use) 공개된 공격 코드도 없습니다. 업그레이드는 필요하지만 급하지 않으며, 코드가 바뀌면 다시 판단됩니다.",
+    vuln_unassessed: "Davis 평가(노출, 공격 코드, 함수 사용)를 찾지 못해 CVSS 위험도로만 판단했습니다.",
   },
   English: {
     internal: "An internal IP - most likely git clients negotiating credentials or an internal tool.",
@@ -665,6 +693,9 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     pattern_new: "Not once in the comparison span.",
     pattern_surged: "Five times or more its hourly rate in the comparison span.",
     with_update: "On these hosts it came only within about an hour after a Windows Update event (19/43/44): most likely the update's change.",
+    vuln_raised: "Judged one level above its risk: a public exploit is known, or the vulnerable function is in use where it is exposed or reaches data assets. Upgrade this library first.",
+    vuln_lowered: "Judged one level below its risk: no process uses the vulnerable function and no public exploit is known. The upgrade is still due, not urgent; Davis judges again when the code changes.",
+    vuln_unassessed: "No Davis assessment (exposure, exploit, function in use) was found: judged by the CVSS level alone.",
   },
 };
 

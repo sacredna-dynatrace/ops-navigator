@@ -165,8 +165,11 @@ ${RANK}
 | lookup [
     fetch security.events, from: ${q(iso(Math.max(ms(window.from, 0), ms(window.to, Date.now()) - HOUR)))}, to: ${q(window.to)}
     | filter event.type == "VULNERABILITY_STATE_REPORT_EVENT" and affected_entity.vulnerable_component.package_name == ${q(finding.subject)}
-    | summarize { app.id = takeLast(vulnerability.id), app.display_id = takeLast(vulnerability.display_id) }, by: { vulnerability.external_id }
-  ], sourceField: vulnerability.id, lookupField: vulnerability.external_id, fields: { app.id, app.display_id }
+    // Davis's score (the highest of its process groups; the finding's level above is CVSS) and assessment
+    | summarize { app.id = takeLast(vulnerability.id), app.display_id = takeLast(vulnerability.display_id), davis.score = max(vulnerability.risk.score),
+        exploit = collectDistinct(vulnerability.davis_assessment.exploit_status), function = collectDistinct(vulnerability.davis_assessment.vulnerable_function_status),
+        exposure = collectDistinct(vulnerability.davis_assessment.exposure_status), data = collectDistinct(vulnerability.davis_assessment.data_assets_status) }, by: { vulnerability.external_id }
+  ], sourceField: vulnerability.id, lookupField: vulnerability.external_id, fields: { app.id, app.display_id, davis.score, exploit, function, exposure, data }
 | fieldsAdd rank = if(vulnerability.risk.level == "CRITICAL", 1, else: if(vulnerability.risk.level == "HIGH", 2, else: if(vulnerability.risk.level == "MEDIUM", 3, else: 4)))
 | sort rank asc, processes desc
 | fieldsRemove rank`;
