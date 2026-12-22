@@ -3,7 +3,8 @@
  *
  * The map draws with them directly, and `paletteVars` hands the same values to the stylesheet as
  * custom properties, so an edge in CSS and a node in SVG cannot drift apart. Page chrome (panels,
- * text, borders) is not here - it belongs to the Strato design tokens.
+ * text, borders) is not here - it is dashboard.css's light and dark variables. Colours that must follow
+ * the theme are those variables here too (`var(--…)`): SVG fill and stroke attributes take them.
  */
 
 /**
@@ -26,13 +27,16 @@ export const CONTAINER_TASK = "#0f766e";
 export const STATUS = { ok: "#16a36d", problem: "#c9143c" } as const;
 
 /** The external-callers stand-in: grey and dashed, so nobody mistakes it for a monitored entity. */
-export const VIRTUAL = { stroke: "#94a3b8", fill: "#f8fafc", text: "#475569" } as const;
+export const VIRTUAL = { stroke: "#94a3b8", fill: "var(--ops-subtle)", text: "var(--ops-virtual-text)" } as const;
 
 /** A selected node or the edges touching it. */
 export const ACTIVE = "#0284c7";
 
 /** Canvas dot grid. */
-export const GRID = "#cbd5e1";
+export const GRID = "var(--ops-edge-soft)";
+
+/** A node's body: white in light theme, the dark surface in dark theme (dashboard.css). */
+export const SURFACE = "var(--dashboard-surface)";
 
 /** The palette as CSS custom properties, set once on the page root. */
 export const paletteVars = {

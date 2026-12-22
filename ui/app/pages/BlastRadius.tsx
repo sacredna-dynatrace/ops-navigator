@@ -429,11 +429,11 @@ export const BlastRadius = () => {
           <BlastRadiusGraph key={selected.displayId} problem={selected} layout={layout} linkOf={linkOf} />
           <div className="topology-legend">
             <span><StatusIcon problem /> Root cause / confirmed affected</span>
-            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="#fff" stroke="var(--tier-service)" strokeWidth="1.6" /></svg> Depends on the problem, not flagged</span>
+            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="var(--dashboard-surface)" stroke="var(--tier-service)" strokeWidth="1.6" /></svg> Depends on the problem, not flagged</span>
             {layout.shared.length > 0 && <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4.4" fill="none" stroke="var(--status-problem)" strokeWidth="1.2" strokeDasharray="2 1.6" /></svg> Failing dependency the root shares</span>}
-            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="#fff" stroke="var(--tier-rum)" strokeWidth="1.6" /></svg> RUM application</span>
+            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="var(--dashboard-surface)" stroke="var(--tier-rum)" strokeWidth="1.6" /></svg> RUM application</span>
             <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><path d="M1,5 H33" stroke="var(--tier-infrastructure)" strokeWidth="1.4" strokeDasharray="3 3" /></svg> Runs on</span>
-            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="#fff" stroke="var(--virtual-text)" strokeWidth="1.4" /><circle cx="17" cy="5" r="1.6" fill="var(--virtual-text)" /></svg> Concurrent event, no causal link</span>
+            <span><svg className="legend-edge" viewBox="0 0 34 10" aria-hidden="true"><circle cx="17" cy="5" r="4" fill="var(--dashboard-surface)" stroke="var(--virtual-text)" strokeWidth="1.4" /><circle cx="17" cy="5" r="1.6" fill="var(--virtual-text)" /></svg> Concurrent event, no causal link</span>
           </div>
         </> : <div className="path-detail">{isLoading ? <p>Loading…</p>
           // The landing page on a quiet tenant: say so, and offer the map instead of an empty canvas.

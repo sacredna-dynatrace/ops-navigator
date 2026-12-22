@@ -1,16 +1,97 @@
+/*
+ * The page's colours, light and dark. App.tsx sets data-ops-theme from Strato's useCurrentTheme, so the
+ * page follows the user's Appearance setting as the Strato controls on it do. The dark values are the
+ * Strato dark tokens where one fits (base #19192c, surface #112, text #ebecff/#b1b2d2, border #3b3b52).
+ */
 :root {
   --dashboard-ink: #162433;
   --dashboard-muted: #64748b;
   --dashboard-line: #dbe4ec;
   --dashboard-surface: #ffffff;
   --dashboard-background: #f4f7fa;
+  --ops-glow: #e1f5f3;
+  --ops-hover: #f8fbfd;
+  --ops-subtle: #f8fafc;
+  --ops-link: #0369a1;
+  --ops-info-ink: #075985;
+  --ops-info-bg: #f0f9ff;
+  --ops-info-bg-strong: #e0f2fe;
+  --ops-info-border: #bae6fd;
+  --ops-info-border-strong: #7dd3fc;
+  --ops-info-panel: #f8fcff;
+  --ops-teal: #087f80;
+  --ops-teal-ink: #0b6e6b;
+  --ops-teal-bg: #effcfb;
+  --ops-teal-border: #99e6e2;
+  --ops-green: #16805b;
+  --ops-live-ring: #dcfce7;
+  --ops-error-ink: #991b1b;
+  --ops-error-bg: #fff7f7;
+  --ops-error-border: #fecaca;
+  --ops-warning-ink: #92400e;
+  --ops-code-ink: #334155;
+  --ops-canvas-border: #edf2f7;
+  --ops-row-line: #eef2f6;
+  --ops-edge-soft: #cbd5e1;
+  --ops-edge-mid: #b6c2cf;
+  --ops-edge-quiet: #94a3b8;
+  --ops-virtual-text: #475569;
+  --ops-sunken: #f3f5f7;
+  --ops-critical-ink: #c4233b;
+  --ops-success-ink: #166534;
+  --ops-success-bg: #f0fdf4;
+  --ops-success-border: #86efac;
+  --ops-warning-bg: #fffbeb;
+  --ops-warning-border: #fcd34d;
+}
+:root[data-ops-theme="dark"] {
+  color-scheme: dark;
+  --dashboard-ink: #ebecff;
+  --dashboard-muted: #b1b2d2;
+  --dashboard-line: #3b3b52;
+  --dashboard-surface: #111122;
+  --dashboard-background: #19192c;
+  --ops-glow: rgb(95 211 207 / 7%);
+  --ops-hover: #212135;
+  --ops-subtle: #1c1c31;
+  --ops-link: #8cc8f5;
+  --ops-info-ink: #8cc8f5;
+  --ops-info-bg: #17243a;
+  --ops-info-bg-strong: #1d3250;
+  --ops-info-border: #2b4a6b;
+  --ops-info-border-strong: #3c6690;
+  --ops-info-panel: #141f33;
+  --ops-teal: #5fd3cf;
+  --ops-teal-ink: #5fd3cf;
+  --ops-teal-bg: #12302f;
+  --ops-teal-border: #1f5856;
+  --ops-green: #6fc3ba;
+  --ops-live-ring: rgb(22 163 109 / 30%);
+  --ops-error-ink: #ff999c;
+  --ops-error-bg: #251c2e;
+  --ops-error-border: #482332;
+  --ops-warning-ink: #eea83f;
+  --ops-code-ink: #d6d8f0;
+  --ops-canvas-border: #2a2a40;
+  --ops-row-line: #2a2a40;
+  --ops-edge-soft: #4a4b66;
+  --ops-edge-mid: #565878;
+  --ops-edge-quiet: #6b6d8c;
+  --ops-virtual-text: #a3a6c4;
+  --ops-sunken: #1c1c31;
+  --ops-critical-ink: #ff8a92;
+  --ops-success-ink: #6fc3ba;
+  --ops-success-bg: #1e2234;
+  --ops-success-border: #2b5a4c;
+  --ops-warning-bg: #252230;
+  --ops-warning-border: #6b5230;
 }
 
-.dashboard-page { min-height: calc(100vh - 56px); padding: 32px 40px 48px; color: var(--dashboard-ink); background: radial-gradient(circle at 82% 2%, #e1f5f3 0, transparent 28%), var(--dashboard-background); font-family: "Segoe UI", sans-serif; }
+.dashboard-page { min-height: calc(100vh - 56px); padding: 32px 40px 48px; color: var(--dashboard-ink); background: radial-gradient(circle at 82% 2%, var(--ops-glow) 0, transparent 28%), var(--dashboard-background); font-family: "Segoe UI", sans-serif; }
 .dashboard-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 32px; align-items: end; max-width: 1440px; margin: 0 auto 28px; }
-.eyebrow { margin: 0 0 10px; color: #087f80; font-size: 11px; font-weight: 700; letter-spacing: 1.4px; }
+.eyebrow { margin: 0 0 10px; color: var(--ops-teal); font-size: 11px; font-weight: 700; letter-spacing: 1.4px; }
 .dashboard-heading h1 { margin: 0; font-size: 32px; letter-spacing: 0; }
-.version-badge { display: inline-block; margin-left: 10px; padding: 4px 7px; border: 1px solid #bae6fd; border-radius: 4px; color: #0369a1; background: #f0f9ff; vertical-align: middle; font-size: 11px; font-weight: 700; letter-spacing: .5px; }
+.version-badge { display: inline-block; margin-left: 10px; padding: 4px 7px; border: 1px solid var(--ops-info-border); border-radius: 4px; color: var(--ops-link); background: var(--ops-info-bg); vertical-align: middle; font-size: 11px; font-weight: 700; letter-spacing: .5px; }
 .dashboard-description { max-width: 620px; margin: 10px 0 0; color: var(--dashboard-muted); font-size: 14px; }
 .dashboard-actions { flex: none; display: flex; align-items: center; gap: 10px; color: var(--dashboard-muted); font-size: 12px; font-weight: 600; }
 /* Digits of one width and a fixed slot, so a ticking second never moves the buttons beside it. */
@@ -20,35 +101,35 @@
 .refresh-updated { position: absolute; top: calc(100% + 4px); right: 0; font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 400; line-height: 14px; white-space: nowrap; }
 /* The description gives way first, so turning auto-refresh on does not push the controls to a line of their own. */
 .topology-heading > :first-child { flex: 1 1 420px; }
-.query-message { display: flex; align-items: center; gap: 12px; max-width: 1440px; margin: 0 auto 18px; padding: 13px 16px; border: 1px solid #bae6fd; border-radius: 6px; background: #f0f9ff; color: #075985; font-size: 12px; }
+.query-message { display: flex; align-items: center; gap: 12px; max-width: 1440px; margin: 0 auto 18px; padding: 13px 16px; border: 1px solid var(--ops-info-border); border-radius: 6px; background: var(--ops-info-bg); color: var(--ops-info-ink); font-size: 12px; }
 .query-message span { flex: 1; }
-.query-error { border-color: #fecaca; background: #fff7f7; color: #991b1b; align-items: start; }
+.query-error { border-color: var(--ops-error-border); background: var(--ops-error-bg); color: var(--ops-error-ink); align-items: start; }
 .query-error-list { display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .query-error-list span { display: block; line-height: 1.5; }
 .query-message button { border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; padding: 5px 9px; font-size: 11px; }
 .metric-strip { display: grid; grid-template-columns: repeat(5, 1fr); max-width: 1440px; margin: 0 auto 20px; border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); box-shadow: 0 8px 24px rgb(30 58 80 / 5%); }
 .metric-tile { display: flex; flex-direction: column; align-items: start; min-height: 104px; padding: 18px 22px; border-right: 1px solid var(--dashboard-line); background: var(--dashboard-surface); }
 .metric-tile:last-child { border-right: 0; }
-.metric-tile:hover { background: #f8fbfd; }
+.metric-tile:hover { background: var(--ops-hover); }
 .metric-strip span { display: block; color: var(--dashboard-muted); font-size: 12px; }
 /* The count doubles as the deep link into the owning Dynatrace app. */
 /* The icon is the cue that the count is a link; colour alone was not read as one. */
 .metric-value { display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 4px; color: var(--dashboard-ink); font-size: 27px; font-weight: 700; text-decoration: none; }
-.metric-value svg { width: 15px; height: 15px; color: #64748b; }
-.metric-value:hover svg, .metric-value:focus-visible svg { color: #0369a1; }
-.metric-value:hover, .metric-value:focus-visible { color: #0369a1; text-decoration: underline; text-underline-offset: 4px; }
-.metric-tile > button { padding: 0; border: 0; background: transparent; color: #16805b; cursor: pointer; font-size: 11px; text-align: left; }
+.metric-value svg { width: 15px; height: 15px; color: var(--dashboard-muted); }
+.metric-value:hover svg, .metric-value:focus-visible svg { color: var(--ops-link); }
+.metric-value:hover, .metric-value:focus-visible { color: var(--ops-link); text-decoration: underline; text-underline-offset: 4px; }
+.metric-tile > button { padding: 0; border: 0; background: transparent; color: var(--ops-green); cursor: pointer; font-size: 11px; text-align: left; }
 .metric-tile > button:hover { text-decoration: underline; }
 /* Outranks the generic `.metric-strip span` rule, which would otherwise force block/muted/12px. */
 .metric-value .metric-critical { display: inline; color: var(--status-problem); font-size: inherit; }
-.query-inspector { max-width: 1440px; margin: -4px auto 20px; border: 1px solid #7dd3fc; border-radius: 7px; background: #f8fcff; overflow: hidden; }
-.query-inspector-heading { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #bae6fd; color: #075985; }
+.query-inspector { max-width: 1440px; margin: -4px auto 20px; border: 1px solid var(--ops-info-border-strong); border-radius: 7px; background: var(--ops-info-panel); overflow: hidden; }
+.query-inspector-heading { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--ops-info-border); color: var(--ops-info-ink); }
 .query-inspector-heading strong, .query-inspector-heading span { display: block; }
 .query-inspector-heading span { margin-top: 3px; color: var(--dashboard-muted); font-size: 11px; font-weight: 400; }
 .query-inspector-actions { display: flex; gap: 6px; }
 .query-inspector-heading button svg { width: 12px; height: 12px; }
-.query-inspector-heading button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #7dd3fc; border-radius: 4px; background: white; color: #075985; cursor: pointer; padding: 5px 10px; font-size: 11px; }
-.query-inspector pre { margin: 0; padding: 16px; overflow: auto; color: #334155; font: 12px/1.55 Consolas, monospace; white-space: pre-wrap; }
+.query-inspector-heading button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ops-info-border-strong); border-radius: 4px; background: var(--dashboard-surface); color: var(--ops-info-ink); cursor: pointer; padding: 5px 10px; font-size: 11px; }
+.query-inspector pre { margin: 0; padding: 16px; overflow: auto; color: var(--ops-code-ink); font: 12px/1.55 Consolas, monospace; white-space: pre-wrap; }
 .content-grid { display: grid; grid-template-columns: minmax(0, 1fr) 294px; gap: 20px; max-width: 1440px; margin: 0 auto; }
 /* The traffic map: the whole width, its details inside it as in the service flow. Full screen over the whole app frame. */
 .traffic-section { max-width: 1440px; margin: 0 auto; }
@@ -59,24 +140,24 @@
 .panel-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px 20px; padding: 20px 22px 12px; }
 .panel-heading h2 { margin: 0; font-size: 16px; }
 .panel-heading p { margin: 5px 0 0; color: var(--dashboard-muted); font-size: 12px; }
-.panel-badge { display: inline-block; margin-left: 8px; padding: 3px 7px; border: 1px solid #99e6e2; border-radius: 4px; background: #effcfb; color: #0b6e6b; vertical-align: middle; font-size: 10px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
+.panel-badge { display: inline-block; margin-left: 8px; padding: 3px 7px; border: 1px solid var(--ops-teal-border); border-radius: 4px; background: var(--ops-teal-bg); color: var(--ops-teal-ink); vertical-align: middle; font-size: 10px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
 .panel-links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; }
-.panel-links button { padding: 0; border: 0; background: transparent; color: #0369a1; cursor: pointer; font-size: 11px; white-space: nowrap; }
+.panel-links button { padding: 0; border: 0; background: transparent; color: var(--ops-link); cursor: pointer; font-size: 11px; white-space: nowrap; }
 .map-state { margin: 0 22px 16px; padding: 28px 16px; border: 1px dashed var(--dashboard-line); border-radius: 6px; color: var(--dashboard-muted); font-size: 13px; text-align: center; }
 .filter-note { margin: 0 22px 8px; color: var(--dashboard-muted); font-size: 12px; }
-.filter-note button { padding: 0; border: 0; background: transparent; color: #0369a1; cursor: pointer; font-size: 12px; }
+.filter-note button { padding: 0; border: 0; background: transparent; color: var(--ops-link); cursor: pointer; font-size: 12px; }
 .panel-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 14px; margin-left: auto; }
-.live-indicator { display: flex; align-items: center; gap: 6px; color: #16805b; font-size: 11px; font-weight: 700; }
-.live-indicator i { width: 7px; height: 7px; border-radius: 50%; background: var(--status-ok); box-shadow: 0 0 0 4px #dcfce7; }
+.live-indicator { display: flex; align-items: center; gap: 6px; color: var(--ops-green); font-size: 11px; font-weight: 700; }
+.live-indicator i { width: 7px; height: 7px; border-radius: 50%; background: var(--status-ok); box-shadow: 0 0 0 4px var(--ops-live-ring); }
 .topology-shell { position: relative; min-height: 480px; padding: 22px 20px 16px; overflow-x: auto; }
 .topology-fit { width: 100%; max-width: 1000px; margin: 0 auto; }
 .topology-column-labels { position: relative; height: 20px; color: var(--dashboard-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; }
 .topology-column-labels span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; text-align: center; }
-.topology-canvas { display: block; width: 100%; height: auto; margin: 0; border: 1px solid #edf2f7; border-radius: 5px; }
+.topology-canvas { display: block; width: 100%; height: auto; margin: 0; border: 1px solid var(--ops-canvas-border); border-radius: 5px; }
 .topology-node { cursor: pointer; outline: none; }
 .topology-node:focus rect, .topology-node:hover rect { filter: drop-shadow(0 3px 5px rgb(15 23 42 / 14%)); }
 .topology-node-name { fill: var(--dashboard-ink); font-size: 10.5px; font-weight: 700; }
-.topology-edge-pipe { fill: none; stroke: #dbe4ec; stroke-linecap: round; }
+.topology-edge-pipe { fill: none; stroke: var(--dashboard-line); stroke-linecap: round; }
 .topology-edge-flow { fill: none; stroke: var(--tier-service); stroke-linecap: round; stroke-dasharray: 9 15; animation: topology-flow 1.3s linear infinite; }
 .topology-edge-flow.is-active { stroke: var(--active); }
 /* Hosting edges carry the infrastructure colour, so the map reads "this host carries that load". */
@@ -94,7 +175,7 @@
 .workload-pod a.workload-process-host { color: var(--dashboard-muted); font-weight: 600; text-align: right; }
 .workload-pods-more { color: var(--dashboard-muted); font-size: 11px; }
 .topology-node-meta, .topology-edge-label { fill: var(--dashboard-muted); font-size: 10px; }
-.topology-edge-label { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.topology-edge-label { paint-order: stroke; stroke: var(--dashboard-surface); stroke-width: 4px; stroke-linejoin: round; }
 .topology-overflow-label { fill: var(--dashboard-muted); font-size: 11px; font-style: italic; }
 .topology-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; margin-top: 12px; color: var(--dashboard-muted); font-size: 11px; }
 .topology-legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -103,20 +184,20 @@
 .topology-legend .legend-swatch { width: 12px; height: 12px; }
 .traffic-legend { justify-content: center; margin-top: 10px; }
 .topology-legend-divider { width: 1px; height: 12px; background: var(--dashboard-line); }
-.clear-selection { display: block; margin: 10px auto 0; border: 0; background: transparent; color: #0369a1; cursor: pointer; font-size: 11px; }
+.clear-selection { display: block; margin: 10px auto 0; border: 0; background: transparent; color: var(--ops-link); cursor: pointer; font-size: 11px; }
 .details-panel { min-height: 300px; }
 .path-detail, .selected-detail { display: flex; flex-direction: column; padding: 20px 22px; }
-.path-kicker, .detail-type { color: #087f80; font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+.path-kicker, .detail-type { color: var(--ops-teal); font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
 .path-detail strong { margin-top: 10px; font-size: 16px; }
-.path-rate { margin-top: 26px; color: #075985; font-size: 30px; font-weight: 700; }
+.path-rate { margin-top: 26px; color: var(--ops-info-ink); font-size: 30px; font-weight: 700; }
 .path-rate small { color: var(--dashboard-muted); font-size: 12px; font-weight: 500; }
 .path-detail p { margin: 26px 0 0; color: var(--dashboard-muted); font-size: 12px; line-height: 1.5; }
 .selected-detail > strong { margin-top: 14px; font-size: 28px; }
 /* Mirrors the summary tiles: the value itself is the deep link into the owning Dynatrace app. */
 .selected-detail > span { color: var(--dashboard-muted); font-size: 12px; }
 /* A labelled action, not a styled number: a bare coloured value did not read as clickable. */
-.entity-link { display: inline-flex; align-items: center; gap: 6px; align-self: start; margin-top: 12px; padding: 6px 10px; border: 1px solid #bae6fd; border-radius: 5px; background: #f0f9ff; color: #0369a1; font-size: 12px; font-weight: 600; text-decoration: none; }
-.entity-link:hover, .entity-link:focus-visible { border-color: #7dd3fc; background: #e0f2fe; }
+.entity-link { display: inline-flex; align-items: center; gap: 6px; align-self: start; margin-top: 12px; padding: 6px 10px; border: 1px solid var(--ops-info-border); border-radius: 5px; background: var(--ops-info-bg); color: var(--ops-link); font-size: 12px; font-weight: 600; text-decoration: none; }
+.entity-link:hover, .entity-link:focus-visible { border-color: var(--ops-info-border-strong); background: var(--ops-info-bg-strong); }
 .entity-link svg { width: 14px; height: 14px; }
 /* The same look as a button: it switches the Topology page to its service flow view. */
 .entity-link.flow-open { cursor: pointer; font-family: inherit; }
@@ -125,10 +206,10 @@
 .health-grid span { display: block; color: var(--dashboard-muted); font-size: 11px; }
 .health-grid b { display: block; margin-top: 2px; color: var(--dashboard-ink); font-size: 15px; }
 .health-grid b.is-critical { color: var(--status-problem); }
-.health-link { align-self: start; padding: 0; border: 0; background: transparent; color: #0369a1; cursor: pointer; font-size: 11px; }
+.health-link { align-self: start; padding: 0; border: 0; background: transparent; color: var(--ops-link); cursor: pointer; font-size: 11px; }
 .health-link:hover { text-decoration: underline; }
-.connection-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #eef2f6; font-size: 12px; }
-.connection-row b { color: #075985; }
+.connection-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--ops-row-line); font-size: 12px; }
+.connection-row b { color: var(--ops-info-ink); }
 
 @media (prefers-reduced-motion: reduce) {
   .topology-edge-flow { animation: none; stroke-dasharray: none; }
@@ -156,7 +237,7 @@
 
 /* Davis forecast: a prediction sits between the measured numbers and the relationship list. */
 .forecast-row { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 2px; }
-.forecast-row b { color: #075985; font-size: 18px; }
+.forecast-row b { color: var(--ops-info-ink); font-size: 18px; }
 .forecast-row span { color: var(--dashboard-muted); font-size: 11px; }
 .forecast-pending { margin: 6px 0 2px; color: var(--dashboard-muted); font-size: 12px; }
 .topology-band path { fill: none; stroke-opacity: 0.32; stroke-linecap: butt; transition: stroke-opacity 0.15s; }
@@ -167,7 +248,7 @@
 .virtual-note { margin: 12px 0 0; color: var(--dashboard-muted); font-size: 12px; line-height: 1.5; }
 .topology-particle { pointer-events: none; opacity: 0.85; }
 /* A white rim keeps a failed particle legible on a band of any colour. */
-.topology-particle.is-failed { opacity: 1; stroke: #fff; stroke-width: 0.8; }
+.topology-particle.is-failed { opacity: 1; stroke: var(--dashboard-surface); stroke-width: 0.8; }
 .status-icon { flex: none; vertical-align: -1px; }
 /* Blast radius page */
 .problem-trend { max-width: 1440px; margin: 0 auto 20px; padding: 14px 20px 10px; }
@@ -185,23 +266,23 @@
 .blast-filters button.is-active { border-color: var(--active); color: var(--active); font-weight: 700; }
 .blast-problems { flex: 1; margin: 0; padding: 0 10px 12px; overflow-y: auto; list-style: none; }
 .blast-problems button { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--dashboard-ink); cursor: pointer; text-align: left; }
-.blast-problems button:hover { background: #f4f8fb; }
-.blast-problems button.is-selected { border-color: var(--active); background: #f0f9ff; }
+.blast-problems button:hover { background: var(--ops-hover); }
+.blast-problems button.is-selected { border-color: var(--active); background: var(--ops-info-bg); }
 .blast-problem-top { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .blast-problem-meta { color: var(--dashboard-muted); font-size: 11px; }
 .blast-empty { padding: 16px; color: var(--dashboard-muted); font-size: 12px; }
 .blast-graph { min-height: 560px; }
 .blast-canvas { display: block; width: 100%; max-width: 760px; margin: 0 auto; }
 .blast-ring-guide { fill: none; stroke: var(--dashboard-line); stroke-dasharray: 2 5; animation: blast-reveal 0.5s ease-out both; }
-.blast-edge path { fill: none; stroke: #cbd5e1; stroke-width: 1.4; }
+.blast-edge path { fill: none; stroke: var(--ops-edge-soft); stroke-width: 1.4; }
 .blast-edge.is-hot path { stroke: var(--status-problem); stroke-width: 2.2; }
 .blast-edge.is-placement path { stroke: var(--tier-infrastructure); stroke-dasharray: 3 3; }
 .blast-edge { animation: blast-reveal 0.5s ease-out both; }
-.blast-particle { fill: #94a3b8; }
+.blast-particle { fill: var(--ops-edge-quiet); }
 .blast-edge.is-hot .blast-particle { fill: var(--status-problem); }
 .blast-node { animation: blast-pop 0.45s ease-out both; }
 .blast-node.is-exposed { opacity: 0.72; }
-.blast-label { fill: var(--dashboard-ink); font-size: 10px; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.blast-label { fill: var(--dashboard-ink); font-size: 10px; text-anchor: middle; paint-order: stroke; stroke: var(--dashboard-surface); stroke-width: 3px; stroke-linejoin: round; }
 .blast-node.is-root .blast-label { font-size: 11.5px; font-weight: 700; }
 /* A failing dependency the root shares with other flagged services: dashed halo, no motion. */
 .blast-shared { fill: none; stroke: var(--status-problem); stroke-width: 1.4; stroke-dasharray: 3 2.5; }
@@ -230,9 +311,9 @@
 .blast-description details { margin-top: 6px; }
 .blast-description summary { color: var(--active); cursor: pointer; font-size: 11px; }
 .blast-description :is(h1, h2, h3, h4) { margin: 10px 0 4px; font-size: 12.5px; }
-.panel-links a { display: inline-flex; align-items: center; gap: 4px; color: #0369a1; font-size: 11px; text-decoration: none; }
+.panel-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--ops-link); font-size: 11px; text-decoration: none; }
 .panel-links a svg { width: 12px; height: 12px; }
-.blast-edge.is-event path { stroke: #94a3b8; stroke-dasharray: 2 4; }
+.blast-edge.is-event path { stroke: var(--ops-edge-quiet); stroke-dasharray: 2 4; }
 .blast-root em { color: var(--dashboard-muted); font-size: 11px; font-style: normal; }
 .blast-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .blast-analysis-heading { flex-wrap: wrap; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; color: var(--dashboard-muted); font-size: 12px; }
@@ -252,20 +333,20 @@
 .auto-analysis-facts dt { color: var(--dashboard-muted); }
 .auto-analysis-facts dd { margin: 0; overflow-wrap: anywhere; }
 .auto-analysis-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.auto-analysis-actions a { display: inline-flex; align-items: center; gap: 4px; color: #0369a1; font-size: 12px; text-decoration: none; }
+.auto-analysis-actions a { display: inline-flex; align-items: center; gap: 4px; color: var(--ops-link); font-size: 12px; text-decoration: none; }
 .auto-analysis-actions a svg { width: 12px; height: 12px; }
 .auto-analysis-row { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-top: 1px solid var(--dashboard-line); }
-.auto-analysis-link { display: inline-flex; align-items: center; gap: 4px; color: #0369a1; font-size: 12px; text-decoration: none; }
+.auto-analysis-link { display: inline-flex; align-items: center; gap: 4px; color: var(--ops-link); font-size: 12px; text-decoration: none; }
 .auto-analysis-link svg { width: 12px; height: 12px; }
 .auto-analysis-note { color: var(--dashboard-muted); font-size: 12px; }
-.auto-analysis-warning { color: #92400e; font-size: 12px; }
+.auto-analysis-warning { color: var(--ops-warning-ink); font-size: 12px; }
 .blast-controls { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 10px; }
 .blast-controls-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 /* Map search: results drop below the input and float over the map. */
 .map-search { position: relative; width: 280px; }
 .map-search-results { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: 380px; max-height: 360px; margin: 0; padding: 4px; overflow-y: auto; list-style: none; border: 1px solid var(--dashboard-line); border-radius: 6px; background: var(--dashboard-surface); box-shadow: 0 8px 24px rgb(30 58 80 / 14%); }
 .map-search-results button { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--dashboard-ink); cursor: pointer; text-align: left; font-size: 12px; }
-.map-search-results button:hover, .map-search-results button:focus-visible { background: #f0f9ff; }
+.map-search-results button:hover, .map-search-results button:focus-visible { background: var(--ops-info-bg); }
 .map-search-kind { color: var(--dashboard-muted); font-size: 10.5px; font-weight: 700; text-transform: uppercase; }
 .map-search-name { display: flex; flex-direction: column; min-width: 0; }
 .map-search-name b, .map-search-name em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -277,8 +358,7 @@
 .starfield-panel { max-width: 1440px; margin: 0 auto 20px; }
 .starfield-note { margin: 0 22px 12px; color: var(--dashboard-muted); font-size: 12px; }
 .starfield-chart { padding: 0 16px 16px; }
-/* The table follows the Dynatrace theme, the page does not: its own surface colour behind the column
-   settings and pagination keeps them readable on a dark-theme table. */
+/* The table sits on its own Strato surface, so its column settings and pagination match the table in either theme. */
 .starfield-table { margin: 0 16px 16px; padding: 8px; border-radius: 8px; }
 .star-failed { color: var(--status-problem); }
 .star-trace-link { display: inline-flex; align-items: center; gap: 4px; color: inherit; font-weight: 600; text-decoration: none; }
@@ -317,23 +397,23 @@
 .ov-p95, .ov-avg { display: inline-block; width: 16px; height: 0; margin-left: 6px; outline: 3px solid #0d1838; }
 .ov-p95 { border-top: 2px solid #fcd34d; }
 .ov-avg { border-top: 2px solid #67e8f9; }
-.starfield-ratio { margin-top: -6px; color: #0369a1; }
-.starfield-hidden { color: #0369a1; font-weight: 600; }
-.starfield-live { color: #0369a1; font-weight: 600; }
+.starfield-ratio { margin-top: -6px; color: var(--ops-link); }
+.starfield-hidden { color: var(--ops-link); font-weight: 600; }
+.starfield-live { color: var(--ops-link); font-weight: 600; }
 .starfield-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--dashboard-muted); font-size: 13px; }
 /* Automation page: one card per ready-made workflow. */
 .automation-list { display: flex; flex-direction: column; gap: 20px; max-width: 1440px; margin: 0 auto; }
 .automation-card { display: flex; flex-direction: column; gap: 18px; max-width: 860px; padding: 22px 24px; border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); box-shadow: 0 8px 24px rgb(30 58 80 / 5%); }
 .automation-card-header { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
 .automation-card-header h2 { margin: 0 0 6px; font-size: 18px; }
-.automation-tag { flex: none; padding: 3px 7px; border: 1px solid #bae6fd; border-radius: 4px; color: #0369a1; background: #f0f9ff; font-size: 11px; font-weight: 700; }
+.automation-tag { flex: none; padding: 3px 7px; border: 1px solid var(--ops-info-border); border-radius: 4px; color: var(--ops-link); background: var(--ops-info-bg); font-size: 11px; font-weight: 700; }
 .automation-note { color: var(--dashboard-muted); font-size: 12px; margin: 0; }
 .automation-form { display: flex; flex-direction: column; gap: 16px; }
 .automation-scope { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; }
 .automation-scope > div { display: flex; flex-direction: column; gap: 2px; }
 .automation-emails { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; }
 .automation-emails > :last-child { grid-column: 1 / -1; }
-.automation-problems { margin: 0; padding-left: 18px; color: #991b1b; font-size: 12px; }
+.automation-problems { margin: 0; padding-left: 18px; color: var(--ops-error-ink); font-size: 12px; }
 .automation-actions { display: flex; gap: 10px; }
 .automation-details { font-size: 12px; color: var(--dashboard-muted); }
 .automation-details summary { cursor: pointer; color: var(--dashboard-ink); font-weight: 600; }
@@ -341,17 +421,17 @@
 .automation-details code { overflow-wrap: anywhere; }
 @media (max-width: 760px) { .automation-scope, .automation-emails { grid-template-columns: 1fr; } }
 /* Whether the workflow exists - the first thing the card says. */
-.automation-banner { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--dashboard-line); border-radius: 6px; background: #f8fafc; font-size: 13px; }
-.automation-banner-ok { border-color: #86efac; background: #f0fdf4; }
-.automation-banner-old { border-color: #fcd34d; background: #fffbeb; }
-.automation-banner-title { color: #166534; font-size: 14px; }
+.automation-banner { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--dashboard-line); border-radius: 6px; background: var(--ops-subtle); font-size: 13px; }
+.automation-banner-ok { border-color: var(--ops-success-border); background: var(--ops-success-bg); }
+.automation-banner-old { border-color: var(--ops-warning-border); background: var(--ops-warning-bg); }
+.automation-banner-title { color: var(--ops-success-ink); font-size: 14px; }
 .automation-banner-footer { display: flex; justify-content: flex-end; }
 .automation-created { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--dashboard-line); border-radius: 6px; background: var(--dashboard-surface); }
 .automation-created-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .automation-created-old { opacity: .85; }
-.automation-warning { color: #92400e; font-size: 12px; }
+.automation-warning { color: var(--ops-warning-ink); font-size: 12px; }
 .automation-run { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.automation-run a { display: inline-flex; align-items: center; gap: 4px; color: #0369a1; font-size: 12px; text-decoration: none; }
+.automation-run a { display: inline-flex; align-items: center; gap: 4px; color: var(--ops-link); font-size: 12px; text-decoration: none; }
 .automation-run a svg { width: 12px; height: 12px; }
 .automation-actions { align-items: center; flex-wrap: wrap; }
 .automation-more > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--dashboard-ink); margin-bottom: 14px; }
@@ -418,12 +498,12 @@
 .flow-scroll.is-pannable:active { cursor: grabbing; }
 .flow-column-label { fill: var(--dashboard-muted); font-size: 10.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
 .flow-hidden { fill: var(--dashboard-muted); font-size: 10.5px; }
-.flow-box { fill: #fff; stroke: var(--dashboard-line); stroke-width: 1.2; }
+.flow-box { fill: var(--dashboard-surface); stroke: var(--dashboard-line); stroke-width: 1.2; }
 .flow-node { cursor: pointer; transition: opacity .2s; }
 .flow-node:hover .flow-box { filter: drop-shadow(0 2px 4px rgb(15 23 42 / 18%)); }
 .flow-node.is-selected .flow-box { stroke-width: 2.2; }
 .flow-node.is-failing .flow-box { stroke-width: 1.8; }
-.flow-node.is-unknown .flow-box { stroke-dasharray: 4 3; fill: #f8fafc; }
+.flow-node.is-unknown .flow-box { stroke-dasharray: 4 3; fill: var(--ops-subtle); }
 .flow-node.is-dimmed, .flow-edge.is-dimmed { opacity: .22; }
 .flow-node:focus-visible { outline: none; }
 .flow-node:focus-visible .flow-box { stroke: var(--active); stroke-width: 2.2; }
@@ -431,10 +511,10 @@
 .flow-meta { fill: var(--dashboard-muted); font-size: 10px; }
 .flow-more { fill: var(--dashboard-muted); font-size: 10px; font-weight: 700; text-anchor: end; }
 .flow-edge { transition: opacity .2s; }
-.flow-edge path { fill: none; stroke: #b6c2cf; stroke-width: 1.4; }
+.flow-edge path { fill: none; stroke: var(--ops-edge-mid); stroke-width: 1.4; }
 .flow-edge.is-back path { stroke-dasharray: 4 4; }
 /* Many calls: thin, faint and still until a node's path is lit; calls into a red service stay readable. */
-.flow-edge.is-quiet path { stroke: #94a3b8; stroke-width: .9; opacity: .3; }
+.flow-edge.is-quiet path { stroke: var(--ops-edge-quiet); stroke-width: .9; opacity: .3; }
 .flow-edge.is-quiet.is-failing path { stroke: var(--status-problem); stroke-width: 1.2; opacity: .5; }
 .flow-edge.is-failing path { stroke: #f2a3b3; }
 .flow-edge.is-active path { stroke: var(--active); stroke-width: 2; }
@@ -451,7 +531,7 @@
 .flow-legend span { display: inline-flex; align-items: center; gap: 5px; }
 /* Swatches copy the canvas: a node's left bar, and a call line with its streaming dashes. */
 /* Overview: every service as a small block, calls faint until a path is lit. */
-.flow-overview-edges path { fill: none; vector-effect: non-scaling-stroke; stroke: #94a3b8; stroke-width: .7; opacity: .2; }
+.flow-overview-edges path { fill: none; vector-effect: non-scaling-stroke; stroke: var(--ops-edge-quiet); stroke-width: .7; opacity: .2; }
 .flow-overview-edges.is-lit path { stroke: var(--active); stroke-width: 1.3; opacity: .85; }
 .flow-overview-edges.is-lit path.is-failing { stroke: var(--status-problem); }
 .flow-overview-edges.is-lit path.is-back { stroke-dasharray: 4 3; opacity: .6; }
@@ -463,14 +543,14 @@
 .flow-block-name { fill: #fff; font-size: 9.5px; font-weight: 600; pointer-events: none; }
 .flow-overview-count { fill: var(--dashboard-muted); }
 /* Infra map: servers as blocks inside a box per cluster, host group, zone or tag. */
-.infra-box { fill: #f8fafc; stroke: var(--dashboard-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.infra-box { fill: var(--ops-subtle); stroke: var(--dashboard-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .infra-heading { fill: var(--dashboard-ink); font-weight: 600; }
 .infra-count { fill: var(--dashboard-muted); font-weight: 400; }
 .infra-count.is-red { fill: var(--status-problem); font-weight: 600; }
 /* Two pickers beside the title here, so neither takes the width the start picker needs. */
 .infra-title > h2 + * { min-width: 0; max-width: none; }
 .infra-container-use { display: block; color: var(--dashboard-muted); font-size: 11px; }
-.infra-container-use a { color: #0369a1; }
+.infra-container-use a { color: var(--ops-link); }
 .infra-container-use svg { width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; }
 .infra-track { fill: #fff; opacity: .3; }
 .infra-fill { fill: #fff; opacity: .95; }
@@ -483,22 +563,22 @@
 .flow-legend .flow-swatch { display: inline-block; width: 4px; height: 13px; border-radius: 2px; }
 .flow-legend .flow-swatch.is-unknown { outline: 1px dashed var(--dashboard-muted); outline-offset: 1px; }
 .flow-legend-divider { width: 1px; height: 12px; background: var(--dashboard-line); }
-.flow-legend i { display: inline-block; width: 22px; height: 2px; background: repeating-linear-gradient(90deg, var(--tier-service) 0 6px, transparent 6px 10px), #b6c2cf; }
-.flow-legend i.is-idle { background: #b6c2cf; }
-.flow-legend i.is-failing { background: repeating-linear-gradient(90deg, var(--status-problem) 0 6px, transparent 6px 10px), #b6c2cf; }
+.flow-legend i { display: inline-block; width: 22px; height: 2px; background: repeating-linear-gradient(90deg, var(--tier-service) 0 6px, transparent 6px 10px), var(--ops-edge-mid); }
+.flow-legend i.is-idle { background: var(--ops-edge-mid); }
+.flow-legend i.is-failing { background: repeating-linear-gradient(90deg, var(--status-problem) 0 6px, transparent 6px 10px), var(--ops-edge-mid); }
 .flow-legend i.is-quiet-failing { background: var(--status-problem); opacity: .6; }
-.flow-legend i.is-lit { background: repeating-linear-gradient(90deg, var(--active) 0 6px, transparent 6px 10px), #b6c2cf; }
-.flow-legend i.is-back { height: 0; background: none; border-top: 2px dashed #b6c2cf; }
+.flow-legend i.is-lit { background: repeating-linear-gradient(90deg, var(--active) 0 6px, transparent 6px 10px), var(--ops-edge-mid); }
+.flow-legend i.is-back { height: 0; background: none; border-top: 2px dashed var(--ops-edge-mid); }
 .flow-restart { margin-top: 10px; }
 .flow-relations { margin: 6px 0 14px; padding: 0; list-style: none; font-size: 12px; }
 .flow-relations li { padding: 2px 0; }
-.flow-relations button { padding: 0; border: 0; background: none; color: #0369a1; cursor: pointer; font-size: 12px; text-align: left; }
+.flow-relations button { padding: 0; border: 0; background: none; color: var(--ops-link); cursor: pointer; font-size: 12px; text-align: left; }
 .flow-relations button:hover { text-decoration: underline; }
 @media (max-width: 1100px) { .flow-detail-body { grid-template-columns: 1fr; } }
 /* "Analyze with Assist" in a details panel: why the node is red, the button, then what was sent. */
-.node-analyze { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 0 4px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
+.node-analyze { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--dashboard-line); }
 .node-analyze-reason { font-size: 12px; line-height: 1.5; }
-.node-analyze-reason > span { display: block; margin-bottom: 2px; color: #087f80; font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+.node-analyze-reason > span { display: block; margin-bottom: 2px; color: var(--ops-teal); font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
 .node-analyze .flow-detail-sub { margin-top: 0; line-height: 1.5; }
 .node-analyze-resend { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; margin-right: 8px; }
 .node-analyze-evidence { width: 100%; font-size: 12px; line-height: 1.5; }
@@ -516,8 +596,8 @@
 .security-group .security-open strong { font-size: 17px; }
 .security-counts { font-size: 12px; }
 .security-tile-title { font-size: 12px; font-weight: 700; color: var(--dashboard-muted); }
-.security-tile-high { border-left: 4px solid #c4233b; }
-.security-tile-active { outline: 2px solid #087f80; }
+.security-tile-high { border-left: 4px solid var(--ops-critical-ink); }
+.security-tile-active { outline: 2px solid var(--ops-teal); }
 .security-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .security-body { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 16px; align-items: start; }
 .security-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -525,8 +605,8 @@
 .security-groups h2, .security-related h2 { margin: 0 0 10px; font-size: 15px; }
 .security-group-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .security-group { display: flex; flex-direction: column; gap: 2px; min-width: 130px; padding: 8px 12px; border: 1px solid var(--dashboard-line); border-radius: 6px; background: var(--dashboard-surface); color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.security-group-mine { border-color: #087f80; background: #e1f5f3; }
-.security-high { color: #c4233b; }
+.security-group-mine { border-color: var(--ops-teal); background: var(--ops-glow); }
+.security-high { color: var(--ops-critical-ink); }
 .security-details { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); }
 .security-details-empty p { margin: 0; color: var(--dashboard-muted); font-size: 13px; }
 .security-details-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -535,37 +615,37 @@
 .security-facts { display: grid; grid-template-columns: 90px 1fr; gap: 6px 10px; margin: 0; font-size: 13px; }
 .security-facts dt { font-weight: 700; color: var(--dashboard-muted); }
 .security-facts dd { margin: 0; word-break: break-word; }
-.security-sample { max-height: 140px; overflow: auto; margin: 0; padding: 10px; border-radius: 5px; background: #f3f5f7; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+.security-sample { max-height: 140px; overflow: auto; margin: 0; padding: 10px; border-radius: 5px; background: var(--ops-sunken); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 .security-links, .security-triage-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .security-triage { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--dashboard-line); }
 .security-triage-label { font-weight: 700; font-size: 13px; }
 .security-related { display: flex; flex-direction: column; gap: 8px; padding: 18px; border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); }
 .security-related-app { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 5px; color: inherit; text-decoration: none; font-size: 12px; }
-.security-related-app:hover { background: #f3f5f7; }
+.security-related-app:hover { background: var(--ops-sunken); }
 .security-related-app strong { font-size: 13px; }
 @media (max-width: 1100px) { .security-body { grid-template-columns: 1fr; } .security-side { position: static; } }
 .security-evidence { display: flex; flex-direction: column; gap: 6px; }
 .security-evidence-title { margin: 0; font-size: 13px; }
-.security-evidence-lines { max-height: 320px; overflow: auto; margin: 0; padding: 0; list-style: none; border-radius: 5px; background: #f3f5f7; font-size: 11px; }
+.security-evidence-lines { max-height: 320px; overflow: auto; margin: 0; padding: 0; list-style: none; border-radius: 5px; background: var(--ops-sunken); font-size: 11px; }
 .security-evidence-lines li { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--dashboard-line); }
-.security-evidence-meta { color: #5b6470; font-weight: 600; }
+.security-evidence-meta { color: var(--dashboard-muted); font-weight: 600; }
 /* One row above the tiles: the pattern search, what was read, the notes folded under "자세히". */
 .security-status { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; padding: 10px 14px; border: 1px solid var(--dashboard-line); border-radius: 7px; background: var(--dashboard-surface); }
 .security-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .security-status-facts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .security-status-text { color: var(--dashboard-muted); font-size: 12px; }
-.security-status-text.is-error { color: #b91c1c; }
+.security-status-text.is-error { color: var(--ops-error-ink); }
 .security-status-details { font-size: 12px; color: var(--dashboard-muted); }
 .security-status-details summary { cursor: pointer; width: fit-content; color: var(--dashboard-ink); font-weight: 600; }
 .security-status-details ul { margin: 6px 0 2px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
 .security-patterns { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 
 .security-analyze { display: flex; flex-direction: column; gap: 6px; }
-.security-analyze-prompt { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 5px; background: #f3f5f7; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
-.security-remediation { margin: 0; padding: 8px 10px 8px 26px; border-radius: 5px; background: #f3f5f7; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+.security-analyze-prompt { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 5px; background: var(--ops-sunken); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+.security-remediation { margin: 0; padding: 8px 10px 8px 26px; border-radius: 5px; background: var(--ops-sunken); font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
 .security-remediation li span { display: block; }
 .security-evidence-content { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
 .security-investigation { display: flex; flex-direction: column; gap: 8px; }
 .security-history { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
 .security-history-list { margin: 0; padding: 0 0 0 2px; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; max-height: 220px; overflow: auto; }
-.security-history-error { color: #b4232c; }
+.security-history-error { color: var(--ops-error-ink); }

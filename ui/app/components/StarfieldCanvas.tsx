@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useCurrentTheme } from "@dynatrace/strato-components/core";
 import type { StarPoint } from "../hooks/useStarfieldData";
 
 /** A region of the chart in data terms: end-time range (epoch ms) and response-time range (ms). */
@@ -46,7 +47,8 @@ const BUCKET_PX = 3;
 /** The log axis starts at 1 ms; faster requests sit on its floor. */
 const LOG_MIN = 1;
 
-const AXIS_TEXT = "#64748b";
+/** The axis labels sit on the page, not the sky, so they follow the theme; the sky is dark in both. */
+const AXIS_TEXT = { light: "#64748b", dark: "#b1b2d2" } as const;
 const SKY_TOP = "#0a1330";
 const SKY_BOTTOM = "#132250";
 const BAND_SKY = "#070d22";
@@ -164,6 +166,7 @@ export const StarfieldCanvas = ({ points, from, to, ceiling, floor = 0, scale, s
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [width, setWidth] = useState(0);
+  const axisText = AXIS_TEXT[useCurrentTheme()];
   const guides = useMemo(() => weightedGuides(points, avgLabel), [avgLabel, points]);
 
   useEffect(() => {
@@ -264,7 +267,7 @@ export const StarfieldCanvas = ({ points, from, to, ceiling, floor = 0, scale, s
     }
 
     context.font = "11px 'Segoe UI', sans-serif";
-    context.fillStyle = AXIS_TEXT;
+    context.fillStyle = axisText;
     context.strokeStyle = SKY_GRID;
     context.lineWidth = 1;
 
@@ -432,7 +435,7 @@ export const StarfieldCanvas = ({ points, from, to, ceiling, floor = 0, scale, s
     drawOverlay();
     // Every value the drawing reads is listed; the helpers above are derived from them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, guides, from, to, ceiling, floor, scale, settlingMs, selection, width, height]);
+  }, [points, guides, from, to, ceiling, floor, scale, settlingMs, selection, width, height, axisText]);
 
   const position = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const box = event.currentTarget.getBoundingClientRect();

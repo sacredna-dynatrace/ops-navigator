@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useCurrentTheme } from "@dynatrace/strato-components/core";
 import type { OverviewBucket } from "../hooks/useStarfieldOverview";
 
 /** A stretch of time, epoch ms. */
@@ -21,7 +22,9 @@ type StarfieldOverviewProps = {
 /** Same side margins as the field, so the two strips line up on the page. */
 const MARGIN = { top: 6, right: 102, bottom: 22, left: 58 };
 const SKY = "#0d1838";
-const AXIS_TEXT = "#64748b";
+/** Labels on the page beside the sky: they follow the theme. */
+const AXIS_TEXT = { light: "#64748b", dark: "#b1b2d2" } as const;
+const PEAK_TEXT = { light: "#b45309", dark: "#eea83f" } as const;
 const REQUESTS_FILL = "rgba(156, 196, 255, 0.35)";
 const P95_LINE = "#fcd34d";
 const AVG_LINE = "#67e8f9";
@@ -46,6 +49,7 @@ export const StarfieldOverview = ({ buckets, from, to, slot, maxSlotMs, onSlot, 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ x0: number; x1: number } | null>(null);
   const [width, setWidth] = useState(0);
+  const theme = useCurrentTheme();
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -116,12 +120,12 @@ export const StarfieldOverview = ({ buckets, from, to, slot, maxSlotMs, onSlot, 
     context.textAlign = "left";
     context.textBaseline = "top";
     if (buckets.length > 0) {
-      context.fillStyle = "#b45309";
+      context.fillStyle = PEAK_TEXT[theme];
       context.fillText(`p95 ≤ ${formatMs(peakMs)}`, MARGIN.left + plotW + 8, MARGIN.top);
     }
 
     // Time ticks, about one per 140 px.
-    context.fillStyle = AXIS_TEXT;
+    context.fillStyle = AXIS_TEXT[theme];
     context.font = "11px 'Segoe UI', sans-serif";
     context.textAlign = "center";
     const ticks = Math.max(2, Math.floor(plotW / 140));

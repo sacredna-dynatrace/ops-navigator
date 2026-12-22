@@ -475,7 +475,7 @@ export const ServiceFlowGraph = ({ layout, rates, alerted, rule, selectedId, onS
     <div {...frameProps} ref={frameRef}>
       <svg className="flow-canvas" width={Math.round(width * scale)} height={Math.round(height * scale)} viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Service call flow" onClick={() => onSelect(null)}>
         <defs>
-          <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8" /></marker>
+          <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="var(--ops-edge-quiet)" /></marker>
           <marker id="flow-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill={ACTIVE} /></marker>
         </defs>
         {Array.from({ length: columns - firstColumn }, (_, index) => {

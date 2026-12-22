@@ -1,6 +1,7 @@
+import { useCurrentTheme } from "@dynatrace/strato-components/core";
 import { SegmentsProvider } from "@dynatrace/strato-components/filters";
 import { PageLayout } from "@dynatrace/strato-components/layouts";
-import React from "react";
+import React, { useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Header } from "./components/Header";
 import { usePageSettings } from "./hooks/usePageSettings";
@@ -23,6 +24,9 @@ const ServiceFlowRedirect = () => {
 
 export const App = () => {
   const { showStarfield, isLoading } = usePageSettings();
+  // The page's own colours (dashboard.css) follow the user's Appearance setting, as Strato's controls do.
+  const theme = useCurrentTheme();
+  useEffect(() => { document.documentElement.dataset.opsTheme = theme; }, [theme]);
   return (
     <PageLayout>
       <PageLayout.Header>

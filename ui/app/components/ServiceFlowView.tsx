@@ -59,11 +59,6 @@ const QUERY_LABELS: Record<FlowQueryKey, string> = { services: "Service call gra
 type Canvas = "overview" | "fit";
 
 /**
- * Past this many services drawn, the view opens on the overview: tenant A's 467 services ran
- * thousands of pixels tall even shrunk to the panel's width. Tenant D's 160 still read node by node.
- */
-const OVERVIEW_FROM = 200;
-/**
  * "Hide idle" drops services below this many requests a minute. On tenant A that is 68 of 467 -
  * health checks and batch endpoints that ran a handful of times. A service with no request data at
  * all counts as idle too. Its callees stay: one with another caller keeps it, one without becomes
@@ -286,8 +281,8 @@ export const ServiceFlowView = ({ timeframe, refresh }: { timeframe: Timeframe; 
   // graph shows that node's whole path, not what is left of it.
   const shown = useMemo(() => (layout && pathOnly && focusId && layout.nodes.some((node) => node.id === focusId) ? relatedOnly(layout, focusId) : layout), [focusId, layout, pathOnly]);
   const shownServices = shown ? shown.nodes.filter((node) => node.kind === "service").length : 0;
-  // From the whole flow, not the selected path: switching to the path keeps the canvas the user was on.
-  const canvas: Canvas = canvasChoice ?? (drawnServices.length > OVERVIEW_FROM ? "overview" : "fit");
+  // Opens on the overview, as the traffic map does; Fit to width is one click away.
+  const canvas: Canvas = canvasChoice ?? "overview";
   const quiet = useMemo(() => Boolean(shown && isQuiet(shown)), [shown]);
   const connectedDepths = layout ? [...layout.columnLabels.values()].filter((label) => label.startsWith("Call depth")).length + 1 : 0;
 

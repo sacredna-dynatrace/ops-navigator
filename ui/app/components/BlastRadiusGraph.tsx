@@ -210,7 +210,7 @@ export const BlastRadiusGraph = ({ problem, layout, linkOf }: { problem: BlastPr
           {...(href ? { role: "link", tabIndex: 0, onClick: open, onKeyDown: (event: React.KeyboardEvent) => { if (event.key === "Enter") open(); } } : {})}>
           {isRoot && node.affected && <circle className="blast-pulse" r={radius} />}
           {node.shared && <circle className="blast-shared" r={radius + 5} />}
-          <circle r={radius} fill={isRoot && !problem.originId ? VIRTUAL.fill : "#fff"} stroke={node.affected ? STATUS.problem : node.event ? VIRTUAL.stroke : kindColour(node)} strokeWidth={node.affected ? 2.6 : 1.6} strokeDasharray={isRoot && !problem.originId ? "4 3" : undefined} />
+          <circle r={radius} fill={isRoot && !problem.originId ? VIRTUAL.fill : "var(--dashboard-surface)"} stroke={node.affected ? STATUS.problem : node.event ? VIRTUAL.stroke : kindColour(node)} strokeWidth={node.affected ? 2.6 : 1.6} strokeDasharray={isRoot && !problem.originId ? "4 3" : undefined} />
           {node.event && <circle r={4.5} fill={VIRTUAL.text} />}
           {node.affected && <path d={isRoot ? "M-6,-6 L6,6 M6,-6 L-6,6" : "M-4,-4 L4,4 M4,-4 L-4,4"} stroke={STATUS.problem} strokeWidth="2" strokeLinecap="round" />}
           <text className="blast-label" y={radius + 13}>{truncate(node.name, isRoot ? 28 : 18)}</text>
