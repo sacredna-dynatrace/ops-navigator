@@ -21,8 +21,8 @@ export type AnalysisSection = { title: string; lines: string[] };
 /** Rows per query and characters per row in the prompt; Assist answers long prompts poorly. Raw lines are few: the summaries say more per character. */
 const ROWS = 15;
 const LINE_ROWS = 6;
-const ROW_CHARS = 240;
-const PROMPT_CHARS = 6000;
+const ROW_CHARS = 360;
+const PROMPT_CHARS = 8000;
 
 /** The queries to run: the panel's lines and the Investigations queries, without the one that reads every log. */
 export function analysisQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
@@ -79,6 +79,35 @@ const show = (value: unknown): string => {
   return typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : JSON.stringify(value);
 };
 
+/** An audit command (sudo's USER_CMD cmd=7373202D6C746E70) as text, when it is printable: "ss -ltnp". */
+const decodeHex = (hex: string): string | null => {
+  let text = "";
+  for (let i = 0; i < hex.length; i += 2) {
+    const code = parseInt(hex.slice(i, i + 2), 16);
+    if (code < 0x20 || code > 0x7e) return null;
+    text += String.fromCharCode(code);
+  }
+  return text;
+};
+
+/**
+ * A log line with what Assist needs early: the auth logs' audit records put the command and res= last,
+ * after a syslog head (time and host are fields already), pid, subj, PAM grantors and "hostname=?"; the
+ * row was cut before res=. The command sudo ran or refused is hex: it is decoded.
+ */
+export function compactLine(text: string): string {
+  return text
+    .replace(/^[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \S+ /, "")
+    .replace(/^audit\[\d+\]: /, "audit: ")
+    .replace(/ (?:pid|subj|grantors)=\S+/g, "")
+    .replace(/ (?:hostname|addr|terminal)=\?(?=[\s']|$)/g, "")
+    .replace(/\bcmd=((?:[0-9A-F]{2}){2,})\b/g, (whole, hex: string) => {
+      const command = decodeHex(hex);
+      return command === null ? whole : `cmd="${command}"`;
+    })
+    .replace(/(\d\d:\d\d:\d\d)\.\d+Z\b/g, "$1Z");
+}
+
 /**
  * Fields whose values are versions, not addresses: "2.9.9.3" has the shape of an IPv4 address and was
  * masked to "ip-1", which Assist then read as a masking error. Only these fields are spared.
@@ -92,13 +121,13 @@ export function sectionOf(item: EvidenceQuery, records: Record<string, unknown>[
   if (!records || records.length === 0) return { title, lines: ["no rows"] };
   const rows = records.some((record) => record.content !== undefined) ? LINE_ROWS : ROWS;
   const shown = records.slice(0, rows);
-  const value = (key: string, raw: unknown) => (VERSION_FIELD.test(key) ? show(raw) : mask.text(show(raw)));
+  const value = (key: string, raw: unknown) => (VERSION_FIELD.test(key) ? show(raw) : mask.text(compactLine(show(raw))));
   // A value every row shares (the hosts of 55 vulnerabilities, the log file of every line) is said once.
   const keys = Object.keys(shown[0] ?? {}).filter((key) => key !== "content" && key !== "app.id");
   const common = shown.length >= 3 ? keys.filter((key) => shown.every((record) => show(record[key]) === show(shown[0][key]))) : [];
   const lines = shown.map((record) => {
     const fields = keys.filter((key) => !common.includes(key)).map((key) => `${key}=${value(key, record[key])}`);
-    const content = record.content === undefined ? "" : ` | ${mask.text(show(record.content).replace(/\s+/g, " "))}`;
+    const content = record.content === undefined ? "" : ` | ${mask.text(compactLine(show(record.content).replace(/\s+/g, " ")))}`;
     const line = fields.join("; ") + content;
     return line.length > ROW_CHARS ? `${line.slice(0, ROW_CHARS - 1)}…` : line;
   });

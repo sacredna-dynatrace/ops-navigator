@@ -149,9 +149,14 @@ const LEAK = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b
   const section = analysis.sectionOf(item, [{ version: "2.9.9.3", "component.name": "lib:1.2.3.4", ip: "203.0.113.9" }], null, mask);
   if (!section.lines[0].includes("version=2.9.9.3") || !section.lines[0].includes("component.name=lib:1.2.3.4") || section.lines[0].includes("203.0.113.9")) fail(`Assist prompt: versions kept, addresses masked - got "${section.lines[0]}"`);
   else ok(`Assist prompt: ${section.lines[0]}`);
+  // A refused sudo's command record: the head goes, the hex command is decoded, res= survives the row cut.
+  const command = analysis.compactLine(`Dec 22 07:57:39 host-a audit[24604]: USER_CMD pid=24604 uid=1004 auid=1012 ses=6 subj=kernel msg='cwd="/home/x" cmd=7373202D6C746E70 exe="/usr/bin/sudo" terminal=pts/0 res=failed'`);
+  const auth = analysis.compactLine(`Dec 22 07:57:37 host-a audit[24604]: USER_AUTH pid=24604 uid=1004 auid=1012 ses=6 subj=kernel msg='op=PAM:authentication grantors=? acct="x" exe="/usr/bin/sudo" hostname=? addr=? terminal=/dev/pts/0 res=failed'`);
+  if (command !== `audit: USER_CMD uid=1004 auid=1012 ses=6 msg='cwd="/home/x" cmd="ss -ltnp" exe="/usr/bin/sudo" terminal=pts/0 res=failed'` || auth !== `audit: USER_AUTH uid=1004 auid=1012 ses=6 msg='op=PAM:authentication acct="x" exe="/usr/bin/sudo" terminal=/dev/pts/0 res=failed'`) fail(`Assist prompt: audit lines compacted - got "${command}" and "${auth}"`);
+  else ok(`Assist prompt: ${command}`);
   const long = { title: "list", lines: Array.from({ length: 80 }, (_, index) => `row ${index} ${"x".repeat(200)}`) };
   const prompt = analysis.securityPrompt([{ title: "first", lines: Array.from({ length: 10 }, () => "y".repeat(200)) }, long], [], "Korean", null, ["q"]);
-  if (!/row 0 /.test(prompt) || !/more lines left out/.test(prompt) || prompt.length > 6500) fail("Assist prompt: a long section must be cut, not dropped, and the prompt stay near 6,000 characters");
+  if (!/row 0 /.test(prompt) || !/more lines left out/.test(prompt) || prompt.length > 8500) fail("Assist prompt: a long section must be cut, not dropped, and the prompt stay near 8,000 characters");
   else ok(`Assist prompt: long section cut to fit (${prompt.length} characters)`);
 }
 {

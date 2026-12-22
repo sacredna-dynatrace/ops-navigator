@@ -1575,3 +1575,19 @@ Every investigation query starts with 3-4 `//` lines: its place and name, the fi
 warning where it reads every log. The subject can be a user name an attacker typed, so each comment is forced
 onto one line - a line break in it would run as DQL. The queries travel in the intent link, and Hangul takes nine
 characters per letter there: keep the comments short (tenant D's longest link is about 9,600 characters).
+
+### A refused sudo's command and the account's week (1.0.125, 2026-12-22)
+
+- **The command is in another record.** On tenant D a refused sudo wrote `USER_AUTH ... acct="x" exe="/usr/bin/sudo" res=failed`
+  and, two seconds later, `USER_CMD ... cmd=7373202D6C746E70 exe="/usr/bin/sudo" res=failed` - the command, hex-encoded
+  (`ss -ltnp`), with a uid and no `acct=`. The account filter dropped it, and Assist said the command was unknown. A
+  sudo_fail finding's lines now take the host's refused `USER_CMD` records as well (`sudo_command`); the signal's count
+  is unchanged (`linux_auth.dql` still counts `USER_AUTH` only).
+- **"other" was every su and ssh session.** The account's 7-day activity knew logons, sudo and account changes; on
+  tenant D all 15 rows the prompt keeps were su and session records ("other"), and the one refused sudo sorted below
+  them by line count. `LINUX_OUTCOME` now has sudo failed, su, su failed and ssh session, and the summaries put the
+  refusals first (`FAILED_FIRST`) - the same account then showed 18 su refusals on another host.
+- **Rows cut before res=.** Audit records put the command and `res=` last. The prompt (`compactLine` in
+  securityAnalysis.ts) drops the syslog head (time and host are fields), pid, subj, PAM grantors and `=?` fields,
+  decodes a printable hex `cmd=`, and shortens nanosecond times; rows may be 360 characters, the prompt 8,000 (it is
+  supplementary context now, not the chat message). The Linux summaries' sample is 600 characters, not 300.

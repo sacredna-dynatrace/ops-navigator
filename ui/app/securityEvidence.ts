@@ -78,17 +78,36 @@ const LINUX_KIND_FILTERS: Record<string, string> = {
   ssh_fail: `((contains(content, " res=failed") and contains(content, "sshd") and (contains(content, "USER_LOGIN") or contains(content, "USER_AUTH") or contains(content, "USER_ACCT"))) or (matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from") and not matchesPhrase(content, "Connection reset"))`,
   root_login: `((matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or (${AUDIT_SSH_LOGON} and (contains(content, " id=0 ") or contains(content, "acct=\\"root\\""))))`,
   sudo_fail: `(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or (contains(content, "USER_AUTH") and contains(content, " res=failed"))))`,
+  // sudo's audit record of the command it refused: no acct=, only the uid - and the command (hex in cmd=).
+  sudo_command: `(contains(content, "USER_CMD") and contains(content, "/sudo\\"") and contains(content, " res=failed"))`,
   account_change: `(contains(content, "useradd") or contains(content, "userdel") or contains(content, "usermod") or contains(content, "groupadd") or contains(content, "groupdel") or contains(content, "password changed"))`,
 };
-/** How a Linux auth line ended: a logon, a refused one, sudo, an account change. */
+/**
+ * How a Linux auth line ended: a logon, a refused one, sudo, su, an ssh session's other records, an
+ * account change. "other" held every su and session line of an account (all 15 rows on tenant D), and
+ * the one refused sudo fell below them.
+ */
+const AUDIT_FAILED = `contains(content, " res=failed")`;
+const SU = `(contains(content, "exe=\\"/usr/bin/su\\"") or contains(content, " su[") or contains(content, " su: "))`;
 const LINUX_OUTCOME = `| fieldsAdd outcome = if(matchesPhrase(content, "Accepted") or (${AUDIT_SSH_LOGON}), "logon succeeded",
     else: if(${LINUX_KIND_FILTERS.ssh_fail}, "logon failed",
+    else: if(${LINUX_KIND_FILTERS.sudo_fail} or ${LINUX_KIND_FILTERS.sudo_command}, "sudo failed",
     else: if(contains(content, "sudo"), "sudo",
-    else: if(${LINUX_KIND_FILTERS.account_change}, "account change", else: "other"))))`;
+    else: if(${SU} and (${AUDIT_FAILED} or matchesPhrase(content, "authentication failure")), "su failed",
+    else: if(${SU}, "su",
+    else: if(contains(content, "sshd"), "ssh session",
+    else: if(${LINUX_KIND_FILTERS.account_change}, "account change", else: "other"))))))))`;
+/** Refusals first: a summary is cut at its first rows in the Assist prompt. */
+const FAILED_FIRST = `| fieldsAdd rank = if(contains(outcome, "failed"), 0, else: 1)
+| sort rank asc, lines desc
+| fieldsRemove rank`;
 
 const linuxLines = (finding: SecFinding, window: EvidenceWindow) => {
   const { ips, accounts } = linuxNeedles(finding);
-  const match = ips.length > 0 ? `\n| filter ${anyContains(ips)}` : `\n| filter ${LINUX_KIND_FILTERS[finding.kind] ?? "true"}${accounts.length > 0 ? ` and ${accountMatch(accounts)}` : ""}`;
+  // A refused sudo: its account's lines, and the host's refused sudo commands (they carry no account).
+  const own = accounts.length > 0 ? ` and ${finding.kind === "sudo_fail" ? `(${accountMatch(accounts)} or ${LINUX_KIND_FILTERS.sudo_command})` : accountMatch(accounts)}` : "";
+  const kind = finding.kind === "sudo_fail" && accounts.length > 0 ? `(${LINUX_KIND_FILTERS.sudo_fail} or ${LINUX_KIND_FILTERS.sudo_command})` : LINUX_KIND_FILTERS[finding.kind] ?? "true";
+  const match = ips.length > 0 ? `\n| filter ${anyContains(ips)}` : `\n| filter ${kind}${own}`;
   return `${fetchLogs(window)}\n| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}${match}`;
 };
 
@@ -260,8 +279,8 @@ const linuxInvestigation = (finding: SecFinding, window: EvidenceWindow): Eviden
 | filter in(log.source, ${LINUX_SOURCES})
 | filter ${anyContains(ips)}
 ${LINUX_OUTCOME}
-| summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, outcome }
-| sort outcome desc, lines desc`));
+| summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 600)) }, by: { host.name, outcome }
+${FAILED_FIRST}`));
     queries.push(query("accounts", "시도한 계정", "없는 계정이 많으면 무작위 대입, 실제 계정이면 표적 공격", span, `${fetchLogs(span)}
 | filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
 | filter ${anyContains(ips)} and ${LINUX_KIND_FILTERS.ssh_fail}
@@ -281,7 +300,7 @@ ${LINUX_OUTCOME}
 | filter outcome == "logon succeeded" or outcome == "logon failed"
 ${LINUX_SOURCE_IP}
 | fieldsAdd fromFailingSource = in(toString(src), ${sources})
-| summarize { lines = count(), sources = countDistinct(src), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, outcome, fromFailingSource }
+| summarize { lines = count(), sources = countDistinct(src), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 600)) }, by: { host.name, outcome, fromFailingSource }
 | sort outcome desc, lines desc`));
     queries.push(query("hostAccounts", "시도한 계정 (신호의 호스트)", "없는 계정이 많으면 무작위 대입, 실제 계정이면 표적 공격", span, `${fetchLogs(span)}
 | filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
@@ -297,8 +316,8 @@ ${LINUX_SOURCE_IP}
 | filter in(log.source, ${LINUX_SOURCES})
 | filter ${accountMatch(accounts)}
 ${LINUX_OUTCOME}
-| summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, outcome }
-| sort lines desc`));
+| summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 600)) }, by: { host.name, outcome }
+${FAILED_FIRST}`));
   }
   return queries;
 };
