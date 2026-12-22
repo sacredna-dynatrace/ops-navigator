@@ -1,0 +1,27 @@
+// The Security page's software lifecycle (S/W 수명주기): every process running a runtime whose support
+// ends (Java, Node.js, PHP, Python, nginx, Apache httpd, Tomcat, .NET), and every host's OS - judged
+// against the lifecycle table in securityLifecycle.ts. Entities, not logs: half a MB on tenant D.
+// The last two hours, as "running now": a host upgraded this morning shows its new version only.
+// The version is not always where the process list keeps it: Amazon Corretto Java came without one in
+// process.software_technologies.os on 34 hosts of tenant D, but had it in the Java code module's list
+// (process.software_technologies.java) on 29 and in the classic entity's softwareTechnologies on all
+// 34; embedded Tomcat (Spring Boot) is only in the Java list. So every list goes along and the page
+// takes the first version it finds. Python and .NET Core in containers have none anywhere.
+smartscapeNodes "PROCESS", from: now() - 2h
+| filter iAny(in(process.software_technologies.os[][type], {"JAVA", "NODE_JS", "PHP", "NGINX", "PYTHON", "APACHE_TOMCAT", "DOTNET", "APACHE_HTTP_SERVER"}))
+| fields row = "process", host = host.name, group = dt.host_group.id, classic = id_classic, name, exe = process.metadata[EXE_PATH],
+    container = isNotNull(process.metadata[CONTAINER_IMAGE_NAME]),
+    os = process.software_technologies.os, java = process.software_technologies.java, dotnet = process.software_technologies.dotnet, nodejs = process.software_technologies.nodejs
+| lookup [
+    fetch dt.entity.process_group_instance
+    | filter iAny(startsWith(softwareTechnologies[], "type:JAVA,") or startsWith(softwareTechnologies[], "type:APACHE_TOMCAT,") or startsWith(softwareTechnologies[], "type:DOTNET,")
+        or startsWith(softwareTechnologies[], "type:PYTHON,") or startsWith(softwareTechnologies[], "type:NODE_JS,") or startsWith(softwareTechnologies[], "type:PHP,"))
+    | fields id, softwareTechnologies
+  ], sourceField: classic, lookupField: id, fields: { classicTechs = softwareTechnologies }
+| fieldsRemove classic
+// Every host's OS, and its host group for the processes Smartscape gave none.
+| append [
+    fetch dt.entity.host
+    | fields row = "host", host = entity.name, group = hostGroupName, osType, osVersion
+  ]
+| limit 25000

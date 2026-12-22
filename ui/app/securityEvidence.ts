@@ -237,7 +237,33 @@ export function remediationUnits(finding: SecFinding, window: EvidenceWindow): E
  * The lines the page shows for a finding: the hour before it was last seen (a finding seen once is
  * in that hour as well), newest first. Application Security has no lines: its summary instead.
  */
+/** The software lifecycle's product (securityLifecycle.ts) as OneAgent names the technology. */
+const LIFECYCLE_TYPES: Record<string, string> = {
+  nodejs: "NODE_JS", php: "PHP", nginx: "NGINX", python: "PYTHON", tomcat: "APACHE_TOMCAT", "apache-http-server": "APACHE_HTTP_SERVER",
+  dotnet: "DOTNET", dotnetfx: "DOTNET", "amazon-corretto": "JAVA", "oracle-jdk": "JAVA", "eclipse-temurin": "JAVA",
+};
+
+/**
+ * A lifecycle finding's processes (or hosts, for an OS): what runs where, at which version - from the
+ * entities, not logs. The key's second part is software, os or unknown; the third the product (the
+ * technology for unknown).
+ */
+const lifecycleQuery = (finding: SecFinding): { id: string; name: string; note: string; query: string } => {
+  const [, scope, product] = finding.key.split("|");
+  const hosts = set(finding.hosts.slice(0, 50));
+  if (scope === "os") {
+    return { id: "hosts", name: "호스트 OS", note: "호스트별 OS 버전, 50대까지", query: `fetch dt.entity.host\n| filter in(entity.name, ${hosts})\n| fields host = entity.name, osVersion, hostGroupName\n| sort host asc\n| limit 100` };
+  }
+  const type = scope === "unknown" ? product : LIFECYCLE_TYPES[product] ?? product;
+  const tech = q(`type:${type},`);
+  return {
+    id: "processes", name: "프로세스와 버전", note: "이 기술을 쓰는 프로세스, 호스트 50대까지",
+    query: `fetch dt.entity.process_group_instance\n| filter iAny(startsWith(softwareTechnologies[], ${tech}))\n| fieldsAdd host = entityName(belongs_to[dt.entity.host], type: "dt.entity.host")\n| filter in(host, ${hosts})\n| fields host, process = entity.name, technology = iCollectArray(if(startsWith(softwareTechnologies[], ${tech}), softwareTechnologies[]))\n| sort host asc\n| limit 100`,
+  };
+};
+
 export function evidenceLines(finding: SecFinding, window: EvidenceWindow): EvidenceQuery {
+  if (finding.category === "lifecycle") return { ...lifecycleQuery(finding), from: window.from, to: window.to };
   const span = before(finding, window, HOUR, true);
   const base = { id: "lines", name: "관련 로그", note: "마지막 발생 전 1시간, 최근 100줄", from: span.from, to: span.to };
   if (finding.kind === "appsec_vulnerability") return { ...base, name: "취약점", note: "선택한 기간, 위험도순", from: window.from, to: window.to, query: appsecQuery(finding, window) };
@@ -423,6 +449,10 @@ ${WEB_STATUS}
 
 /** The investigation for a finding: named queries, each with its own window, most direct first. */
 const investigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
+  if (finding.category === "lifecycle") {
+    const item = lifecycleQuery(finding);
+    return [query(item.id, item.name, item.note, window, item.query)];
+  }
   if (finding.kind === "appsec_kubernetes") return [query("raw", "Kubernetes 취약점·노드", "위험도가 높고 노드가 많은 취약점부터 확인(기간 끝 1시간의 상태)", lastHour(window), appsecQuery(finding, window))];
   if (finding.category === "appsec") return [query("raw", finding.kind === "appsec_vulnerability" ? "취약점·영향 호스트" : finding.kind === "appsec_attack" ? "공격 이벤트" : "탐지 이벤트", finding.kind === "appsec_vulnerability" ? "위험도가 높고 프로세스가 많은 취약점부터 확인" : "어디로 들어왔고 막혔는지", window, appsecQuery(finding, window))];
   if (finding.kind === "new_host") return newHostInvestigation(finding, window);

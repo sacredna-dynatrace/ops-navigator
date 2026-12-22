@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useDql } from "@dynatrace-sdk/react-hooks";
-import { SECURITY_QUERIES, type SecurityQueryName } from "../securityGenerated";
+import { LIFECYCLE_QUERY, SECURITY_QUERIES, type SecurityQueryName } from "../securityGenerated";
+import { buildLifecycleFindings, type LifecycleStats } from "../securityLifecycle";
 import { buildSecurityFindings, postureSummary, hostIndex, tagKeys, type SecFinding, type SecHostIndex, type SecRecord } from "../securitySignals";
 
 /**
@@ -57,8 +58,14 @@ export const forSecurityWindow = (query: string, window: ResolvedSecurityWindow,
 const FINDING_CAP = 1000;
 const FINDING_LIMITS = { maxResultRecords: FINDING_CAP, maxResultBytes: 50_000_000 } as const;
 const HOST_LIMITS = { maxResultRecords: 25000, maxResultBytes: 50_000_000 } as const;
+/** lifecycle.dql: one row per runtime process and per host - half a MB for 877 processes on tenant D. */
+const LIFECYCLE_CAP = 25000;
+const LIFECYCLE_LIMITS = { maxResultRecords: LIFECYCLE_CAP, maxResultBytes: 100_000_000 } as const;
 
-export const SECURITY_QUERY_LABELS: Record<SecurityQueryName, string> = {
+/** The page's queries: the briefing's, and the software lifecycle only the page runs. */
+export type SecurityPageQuery = SecurityQueryName | "lifecycle";
+
+export const SECURITY_QUERY_LABELS: Record<SecurityPageQuery, string> = {
   web_access: "웹 접근 로그",
   windows_auth: "Windows 보안 로그",
   linux_auth: "Linux 인증 로그",
@@ -67,6 +74,7 @@ export const SECURITY_QUERY_LABELS: Record<SecurityQueryName, string> = {
   new_patterns: "처음 보는 로그 패턴",
   web_sources: "웹 로그 파일 목록",
   pattern_hours: "패턴 비교 기준 (새로 읽은 시간)",
+  lifecycle: "S/W 수명주기",
 };
 
 /** What one query read, and whether it stopped at the scan limit (Grail returns what it read so far). */
@@ -88,8 +96,10 @@ export type SecuritySignals = {
   index: SecHostIndex;
   tagOptions: { key: string; hosts: number }[];
   isLoading: boolean;
-  errors: Partial<Record<SecurityQueryName, string>>;
-  truncated: SecurityQueryName[];
+  errors: Partial<Record<SecurityPageQuery, string>>;
+  truncated: SecurityPageQuery[];
+  /** What the lifecycle query saw; null until it answered. */
+  lifecycle: LifecycleStats | null;
   /** What each query read this time, for the page's cost line and the scan-limit notice. */
   scans: SecurityScan[];
   refetch: () => void;
@@ -118,6 +128,12 @@ export const useSecuritySignals = (window: ResolvedSecurityWindow, patterns: Sec
   const linux = useDql({ query: forSecurityWindow(SECURITY_QUERIES.linux_auth, window, settings), ...FINDING_LIMITS }, { enabled: ready });
   const appsec = useDql({ query: forSecurityWindow(SECURITY_QUERIES.appsec, window, settings), ...FINDING_LIMITS }, { enabled: ready });
   const hosts = useDql({ query: SECURITY_QUERIES.hosts, ...HOST_LIMITS, filterSegments: [] });
+  // Not the window's: what runs now. Judged against today, so a version's end date passing shows on the next refresh.
+  const lifecycleResult = useDql({ query: LIFECYCLE_QUERY, ...LIFECYCLE_LIMITS });
+  const lifecycle = useMemo(() => {
+    const records = recordsOf(lifecycleResult.data);
+    return records ? buildLifecycleFindings(records, Date.now(), "Korean") : null;
+  }, [lifecycleResult.data]);
 
   const findings = useMemo(() => buildSecurityFindings({
     web: hasWeb ? recordsOf(web.data) ?? [] : [],
@@ -128,14 +144,16 @@ export const useSecuritySignals = (window: ResolvedSecurityWindow, patterns: Sec
     patterns: patterns ?? [],
     baseHours: window.baseHours,
     prevHours: window.prevHours,
-  }, "Korean").findings, [hasWeb, web.data, windows.data, linux.data, appsec.data, window.hours, patterns, window.baseHours, window.prevHours]);
+  }, "Korean").findings.concat(lifecycle?.findings ?? []), [hasWeb, web.data, windows.data, linux.data, appsec.data, window.hours, patterns, window.baseHours, window.prevHours, lifecycle]);
   const index = useMemo(() => hostIndex(recordsOf(hosts.data) ?? []), [hosts.data]);
   const posture = useMemo(() => postureSummary(recordsOf(appsec.data)), [appsec.data]);
   const tagOptions = useMemo(() => tagKeys(index), [index]);
 
   const results = { ...(hasWeb ? { web_access: web } : {}), windows_auth: windows, linux_auth: linux, appsec, hosts };
-  const errors: Partial<Record<SecurityQueryName, string>> = {};
-  const truncated: SecurityQueryName[] = [];
+  const errors: Partial<Record<SecurityPageQuery, string>> = {};
+  const truncated: SecurityPageQuery[] = [];
+  if (lifecycleResult.error) errors.lifecycle = lifecycleResult.error.message;
+  if ((lifecycleResult.data?.records?.length ?? 0) >= LIFECYCLE_CAP) truncated.push("lifecycle");
   for (const [name, result] of Object.entries(results) as [SecurityQueryName, typeof web][]) {
     if (result.error) errors[name] = result.error.message;
     const count = result.data?.records?.length ?? 0;
@@ -152,15 +170,17 @@ export const useSecuritySignals = (window: ResolvedSecurityWindow, patterns: Sec
     posture,
     index,
     tagOptions,
-    isLoading: !ready || (hasWeb && web.isLoading) || windows.isLoading || linux.isLoading || appsec.isLoading,
+    isLoading: !ready || (hasWeb && web.isLoading) || windows.isLoading || linux.isLoading || appsec.isLoading || lifecycleResult.isLoading,
     errors,
     truncated,
+    lifecycle: lifecycle?.stats ?? null,
     scans,
     refetch: () => {
       if (hasWeb) void web.refetch();
       void windows.refetch();
       void linux.refetch();
       void appsec.refetch();
+      void lifecycleResult.refetch();
     },
   };
 };

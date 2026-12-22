@@ -195,6 +195,7 @@ ui/app/githubIssueWorkflow.ts       # Problem → GitHub Issue template: SRE age
 ui/app/securitySignals.ts           # Security findings and the weekly report (no imports): judged once for the page and the workflow
 ui/app/securityEvidence.ts          # A finding's log lines (shown on a click) and its Investigations queries (view-multi-query intent)
 ui/app/securityAnalysis.ts          # "Assist로 분석" on a finding: the panel's evidence, addresses masked, as an Assist prompt (no SDK imports)
+ui/app/securityLifecycle.ts         # The Security page's S/W 수명주기 tile: runtimes and OS past or near end of support, one endoflife.date table (no runtime imports); lifecycle.dql feeds it (LIFECYCLE_QUERY)
 ui/app/securityGenerated.ts         # Its DQL and the core as plain JS - do not edit; npm run gen:security-queries
 security-queries/*.dql              # The security queries with {FROM} {TO} {PREV_FROM} {BASE_FROM} {WEB_SAMPLING} {SCAN_LIMIT} {WEB_SOURCES} {PATTERN_MESSAGES}; new_patterns.dql runs on a click and weekly only; pattern_hours.dql is its head counted per hour (the page's stored span, securityPatternBaseline.ts + securityPatternScan.ts); {AUTH_BUCKETS} limits the auth queries to buckets; web_sources.dql finds the access log files web_access.dql reads by exact name
 ui/app/securityBriefingWorkflow.ts  # Security Briefing template: last 7 KST days by owner group, weekly cron, notebook/email

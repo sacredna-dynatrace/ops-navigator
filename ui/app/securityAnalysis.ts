@@ -27,6 +27,8 @@ const PROMPT_CHARS = 8000;
 /** The queries to run: the panel's lines and the Investigations queries, without the one that reads every log. */
 export function analysisQueries(finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] {
   const lines = evidenceLines(finding, window);
+  // A lifecycle finding's investigation is its panel's query again.
+  if (finding.category === "lifecycle") return [lines];
   const remediation = remediationUnits(finding, window);
   const others = investigationQueries(finding, window).filter((item) => item.id !== "every" && !(item.id === "raw" && finding.category !== "appsec"));
   // Summaries first, raw lines last: the prompt is cut at the end when it is long.
@@ -39,6 +41,7 @@ const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b/g;
 const IPV6 = /\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:){1,7}(?::[0-9a-f]{1,4}){0,7}\b|::(?:[0-9a-f]{1,4})(?::[0-9a-f]{1,4})*\b/gi;
 // Two colons at least, so a word before a colon ("add:") is not one.
 const isIpv6 = (text: string) => (text.match(/:/g) ?? []).length >= 2 && (text.includes("::") || /[a-f]/i.test(text) || text.split(":").length === 8);
+const VERSION4 = /(version:\s*)(\d+\.\d+\.\d+)\.(\d+)\b/gi;
 const EMAIL = /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g;
 const QUERY_STRING = /\?[^\s"'<>]*/g;
 
@@ -68,6 +71,8 @@ export class Masker {
     return value
       .replace(QUERY_STRING, "?…")
       .replace(EMAIL, "[e-mail]")
+      // A four-part version (Tomcat 10.1.31.0, Corretto 21.0.13.1) is no address: written 10.1.31+0 so it stays.
+      .replace(VERSION4, "$1$2+$3")
       .replace(IPV4, (address) => this.label(address, false))
       .replace(IPV6, (address) => (address.length >= 3 && isIpv6(address) ? this.label(address.toLowerCase(), false) : address));
   }
@@ -144,12 +149,12 @@ export function findingSection(finding: SecFinding, owner: string, mask: Masker)
     finding.requests !== null ? `all requests of this address in the same log: ${finding.requests}, of them answered 2xx: ${finding.served ?? "-"}` : "",
     `hosts: ${finding.hosts.join(", ") || "-"}; log: ${finding.source || "-"}`,
     `first and last seen: ${finding.first || "-"} to ${finding.last || "-"}`,
-    finding.statuses.length > 0 ? `${finding.category === "appsec" ? "risk and CVE" : "response codes"}: ${finding.statuses.join(", ")}` : "",
+    finding.statuses.length > 0 ? `${finding.category === "appsec" ? "risk and CVE" : finding.category === "lifecycle" ? "end of support, days, versions (hosts)" : "response codes"}: ${finding.statuses.join(", ")}` : "",
     finding.sizes.length > 0 ? `2xx body sizes: ${finding.sizes.join(", ")} bytes${finding.defaultPage ? " - the app judged these the site's default page: the same size answers unrelated unknown paths in this log" : ""}` : "",
     `the app's reading: ${finding.why}`,
     `the app's suggested action: ${finding.action}`,
   ].filter(Boolean);
-  const from = finding.category === "appsec" ? "from Dynatrace Application Security" : "from logs";
+  const from = finding.category === "appsec" ? "from Dynatrace Application Security" : finding.category === "lifecycle" ? "from OneAgent's technology detection and the endoflife.date lifecycle table" : "from logs";
   return { title: `Security signal (Ops Navigator Security page, ${from})`, lines: lines.map((line) => mask.text(line)) };
 }
 
@@ -260,6 +265,24 @@ export const KIND_QUESTIONS: Record<string, string[]> = {
   other_signal: [
     "This signal is of a kind the app does not know yet (its original name is in the subject). What is it, from the evidence, and is it security-relevant at all?",
     "If it is, which known kind of activity does it resemble, and should it become a rule of its own?",
+  ],
+  lifecycle_software: [
+    "This is not an attack: the software version running on these hosts is past or near its end of support (vendor lifecycle). Count is processes, not events.",
+    "Risk: what does running it past its end mean here (no security fixes, known vulnerabilities of that line, whether it faces the internet), and how urgent is it?",
+    "Upgrade plan: the target version, what usually breaks between these versions (configuration, APIs, modules), and the order to roll it out across the hosts.",
+  ],
+  lifecycle_os: [
+    "This is not an attack: the operating system of these hosts is past or near its end of support.",
+    "Risk and options: paid extended support (where it exists) against an in-place upgrade or a rebuild, and what decides between them.",
+    "Upgrade plan: the target release and what to check first (kernel, packages, agents, applications on these hosts).",
+  ],
+  lifecycle_unlisted: [
+    "This version is not in the app's lifecycle table (endoflife.date as of the date in the evidence). Is it newer than the table, or a very old one?",
+    "What is its end of support by the vendor's own lifecycle, and does it need action?",
+  ],
+  lifecycle_unknown: [
+    "OneAgent reports this runtime without a version (often an app in a container). How can the version be found for these processes (image, package manager, command)?",
+    "Which versions of this runtime are out of support today, so the team knows what to look for?",
   ],
   appsec_kubernetes: [
     "This is a vulnerability of the Kubernetes version the nodes run, found by Runtime Vulnerability Analytics, not an attack event. S-numbers are the Vulnerabilities app's ids.",

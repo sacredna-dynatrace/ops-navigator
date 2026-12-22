@@ -1,0 +1,604 @@
+{
+ "about": "Software lifecycle (2026-12-22): the version is taken from whichever list has it (Corretto's from the Java module or the classic entity), Java is judged by its vendor (Oracle by Premier Support, an unknown build by Temurin with a note), nginx 1.30/1.31 and Node.js 26 are supported (tenant D's dashboard flagged or missed them), OS-installed Python is left to the OS, a container's Python without a version is shown, a process without a host group takes its host's.",
+ "now": "2026-12-22T00:00:00Z",
+ "records": [
+  {
+   "row": "process",
+   "host": "app-1",
+   "group": "shop",
+   "name": "api.jar",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "JAVA",
+     "edition": "Amazon.com Inc.",
+     "version": ""
+    }
+   ],
+   "java": [
+    {
+     "type": "SPRING",
+     "edition": "Spring Boot",
+     "version": "3.3.5"
+    },
+    {
+     "type": "JAVA",
+     "edition": "Amazon Corretto",
+     "version": "21.0.13.1"
+    },
+    {
+     "type": "APACHE_TOMCAT",
+     "edition": "",
+     "version": "10.1.31.0"
+    }
+   ],
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "app-2",
+   "group": "shop",
+   "name": "batch.jar",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "JAVA",
+     "edition": "Amazon.com Inc.",
+     "version": ""
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": [
+    "type:JAVA,edition:Amazon.com Inc.,version:null",
+    "type:JAVA,edition:Amazon.com Inc.,version:21.0.12"
+   ]
+  },
+  {
+   "row": "process",
+   "host": "win-1",
+   "group": "tv",
+   "name": "daemon",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "JAVA",
+     "edition": "Oracle Corporation",
+     "version": "8.0.1810.13"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "app-3",
+   "group": "shop",
+   "name": "legacy.jar",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "JAVA",
+     "edition": "Red Hat, Inc.",
+     "version": "19.0.2"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "web-1",
+   "group": "shop",
+   "name": "nginx",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "NGINX",
+     "edition": "",
+     "version": "nginx/1.26.3"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "web-2",
+   "group": "shop",
+   "name": "nginx",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "NGINX",
+     "edition": "",
+     "version": "nginx/1.30.7"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "web-3",
+   "group": "shop",
+   "name": "nginx",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "NGINX",
+     "edition": "",
+     "version": "nginx/1.31.4"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "web-1",
+   "group": "shop",
+   "name": "php-fpm",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "PHP",
+     "edition": "FPM",
+     "version": "8.2.35"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "node-1",
+   "group": "shop",
+   "name": "server.js",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "NODE_JS",
+     "edition": "",
+     "version": "22.24.0"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "node-2",
+   "group": "shop",
+   "name": "golf.js",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "NODE_JS",
+     "edition": "",
+     "version": "26.13.1"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "pay-1",
+   "group": null,
+   "name": "old.js",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "NODE_JS",
+     "edition": "",
+     "version": "v20.11.0"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "py-1",
+   "group": "ai",
+   "name": "uvicorn",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "PYTHON",
+     "edition": "",
+     "version": "3.10.12"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "py-2",
+   "group": "ai",
+   "name": "worker",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "PYTHON",
+     "edition": "",
+     "version": "3.11.9"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "py-3",
+   "group": "ai",
+   "name": "app.py",
+   "exe": "/usr/local/bin/python*",
+   "container": true,
+   "os": [
+    {
+     "type": "PYTHON",
+     "edition": "",
+     "version": ""
+    },
+    {
+     "type": "DOCKER",
+     "edition": "",
+     "version": ""
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "app-1",
+   "group": "shop",
+   "name": "amazon-efs-mount-watchdog",
+   "exe": "/usr/bin/python*",
+   "container": false,
+   "os": [
+    {
+     "type": "PYTHON",
+     "edition": "",
+     "version": ""
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "tc-1",
+   "group": "shop",
+   "name": "catalina",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "APACHE_TOMCAT",
+     "edition": "",
+     "version": "9.0.80"
+    },
+    {
+     "type": "JAVA",
+     "edition": "Eclipse Adoptium",
+     "version": "17.0.9"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "win-2",
+   "group": "tv",
+   "name": "w3wp",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "DOTNET",
+     "edition": ".NET Framework",
+     "version": "4.8.9032"
+    }
+   ],
+   "java": null,
+   "dotnet": [
+    {
+     "type": "DOTNET",
+     "edition": ".NET Framework",
+     "version": "4.8.9032"
+    }
+   ],
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "net-1",
+   "group": "game",
+   "name": "Front.dll",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "DOTNET",
+     "edition": ".NET Core",
+     "version": "6.0.25"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "net-2",
+   "group": "game",
+   "name": "Room.dll",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "DOTNET",
+     "edition": ".NET",
+     "version": "8.0.11"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "process",
+   "host": "web-4",
+   "group": "shop",
+   "name": "php",
+   "exe": "",
+   "container": false,
+   "os": [
+    {
+     "type": "PHP",
+     "edition": "FPM",
+     "version": "8.9.0"
+    }
+   ],
+   "java": null,
+   "dotnet": null,
+   "nodejs": null,
+   "classicTechs": null
+  },
+  {
+   "row": "host",
+   "host": "app-1",
+   "group": "shop",
+   "osType": "LINUX",
+   "osVersion": "Amazon Linux 2023 (kernel 6.1.0)"
+  },
+  {
+   "row": "host",
+   "host": "pay-1",
+   "group": "pay",
+   "osType": "LINUX",
+   "osVersion": "Amazon Linux 2 (kernel 4.14.0)"
+  },
+  {
+   "row": "host",
+   "host": "win-1",
+   "group": "tv",
+   "osType": "WINDOWS",
+   "osVersion": "Windows Server 2016 Datacenter 1607, ver. 10.0.14393"
+  },
+  {
+   "row": "host",
+   "host": "win-2",
+   "group": "tv",
+   "osType": "WINDOWS",
+   "osVersion": "Windows Server 2012 R2 Standard 6.3, ver. 6.3.9600"
+  },
+  {
+   "row": "host",
+   "host": "py-1",
+   "group": "ai",
+   "osType": "LINUX",
+   "osVersion": "Ubuntu 22.04.4 LTS (Jammy Jellyfish) (kernel 5.15.0)"
+  },
+  {
+   "row": "host",
+   "host": "node-1",
+   "group": "shop",
+   "osType": "LINUX",
+   "osVersion": "Linux - Debian GNU/Linux 12 (bookworm) (kernel 6.1.0)"
+  },
+  {
+   "row": "host",
+   "host": "desk-1",
+   "group": "it",
+   "osType": "WINDOWS",
+   "osVersion": "Windows 10 Pro 22H2 2009, ver. 10.0.19045"
+  },
+  {
+   "row": "host",
+   "host": "old-1",
+   "group": "it",
+   "osType": "LINUX",
+   "osVersion": "CentOS Linux 7 (Core) (kernel 3.10.0)"
+  },
+  {
+   "row": "host",
+   "host": "ghost",
+   "group": null,
+   "osType": "LINUX",
+   "osVersion": null
+  }
+ ],
+ "count": 19,
+ "expect": [
+  {
+   "kind": "lifecycle_software",
+   "subject": "Java 8 (Oracle)",
+   "severity": "high",
+   "whyHas": "Oracle Extended Support",
+   "statusHas": "8.0.1810+13 (1대)"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "Java 19",
+   "severity": "high",
+   "whyHas": "Eclipse Temurin의 날짜"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "nginx 1.26",
+   "severity": "high"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "PHP 8.2",
+   "severity": "medium",
+   "statusHas": "9일 남음"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "Node.js 22",
+   "severity": "medium"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "Node.js 20",
+   "severity": "high",
+   "key": "lifecycle|software|nodejs|20|pay"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "Python 3.10",
+   "severity": "high"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "Python 3.11",
+   "severity": "low"
+  },
+  {
+   "kind": "lifecycle_unknown",
+   "subject": "Python (버전 미확인)",
+   "severity": "low",
+   "hosts": 1
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": "Tomcat 9.0",
+   "severity": "medium"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": ".NET 6",
+   "severity": "high"
+  },
+  {
+   "kind": "lifecycle_software",
+   "subject": ".NET 8",
+   "severity": "high"
+  },
+  {
+   "kind": "lifecycle_unlisted",
+   "subject": "PHP 8.9",
+   "severity": "low"
+  },
+  {
+   "kind": "lifecycle_os",
+   "subject": "Amazon Linux 2",
+   "severity": "high"
+  },
+  {
+   "kind": "lifecycle_os",
+   "subject": "Windows Server 2016",
+   "severity": "medium"
+  },
+  {
+   "kind": "lifecycle_os",
+   "subject": "Windows Server 2012 R2",
+   "severity": "high",
+   "whyHas": "ESU"
+  },
+  {
+   "kind": "lifecycle_os",
+   "subject": "Ubuntu 22.04",
+   "severity": "medium"
+  },
+  {
+   "kind": "lifecycle_unlisted",
+   "subject": "Windows 10 Pro 22H2 2009, ver. 10.0.19045",
+   "severity": "low"
+  },
+  {
+   "kind": "lifecycle_os",
+   "subject": "CentOS 7",
+   "severity": "high"
+  }
+ ],
+ "absent": [
+  "Java 21 (Amazon Corretto)",
+  "nginx 1.30",
+  "nginx 1.31",
+  "Node.js 26",
+  "Tomcat 10.1",
+  ".NET Framework 4.8",
+  "Debian 12",
+  "Amazon Linux 2023",
+  "Java 17"
+ ],
+ "stats": {
+  "processes": 20,
+  "osPython": 1
+ }
+}

@@ -1,7 +1,7 @@
 // Writes ui/app/securityGenerated.ts: the Security page's and the Security Briefing workflow's DQL
 // from security-queries/*.dql ({FROM} {TO} {PREV_FROM} {BASE_FROM} for the windows, {WEB_SAMPLING} and
 // {WEB_SOURCES} for the access logs, {SCAN_LIMIT} the cap per query, {PATTERN_MESSAGES} /var/log/messages,
-// {AUTH_BUCKETS} the buckets the auth log queries read; pattern_hours.dql's {PATTERN_LINES} is new_patterns.dql's head), and SECURITY_CORE_JS - ui/app/securitySignals.ts as plain JavaScript for the workflow's
+// {AUTH_BUCKETS} the buckets the auth log queries read; pattern_hours.dql's {PATTERN_LINES} is new_patterns.dql's head), LIFECYCLE_QUERY (lifecycle.dql, the page's only), and SECURITY_CORE_JS - ui/app/securitySignals.ts as plain JavaScript for the workflow's
 // scripts, so the report and the page judge the same records the same way.
 //   node scripts/gen-security-queries.mjs          write the file
 //   node scripts/gen-security-queries.mjs --check  fail when the file is out of step
@@ -86,6 +86,9 @@ ${queries}
 } as const;
 
 export type SecurityQueryName = keyof typeof SECURITY_QUERIES;
+
+/** lifecycle.dql: the page's software lifecycle - kept out of SECURITY_QUERIES, which the briefing carries whole. */
+export const LIFECYCLE_QUERY = ${JSON.stringify(readFile("lifecycle"))};
 
 /** ui/app/securitySignals.ts as plain JavaScript, for the Security Briefing workflow's scripts. */
 export const SECURITY_CORE_JS = ${JSON.stringify(coreJs())};

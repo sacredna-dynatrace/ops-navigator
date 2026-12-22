@@ -13,6 +13,8 @@
 // 4. Every saved tenant set (security-tests/fixtures/<set>/, ignored by git) renders in both languages
 //    without undefined/NaN/[object Object]; the reports go to tmp/security-check.
 // 5. The pattern search's stored hours (securityPatternBaseline.ts): what is reused, read, stored.
+// 6. The software lifecycle (securityLifecycle.ts): synthetic sets (security-tests/lifecycle/*.json)
+//    and each saved set's lifecycle.json (--live saves it: lifecycle.dql reads entities, no window).
 //    --live also takes --buckets "a, b" (the auth log buckets) and skips pattern_hours.dql, which only
 //    the page runs, over the gap before its window.
 import { build } from "esbuild";
@@ -22,6 +24,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { forWindow, generate, QUERY_NAMES, readQuery } from "./gen-security-queries.mjs";
+
+/** lifecycle.dql, as the generator reads it. */
+const lifecycleQuery = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "security-queries", "lifecycle.dql"), "utf8");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const work = join(root, "tmp", "security-check");
@@ -80,6 +85,18 @@ if (context) {
       console.log(`  --   ${name}: failed (${String(error.stderr ?? error.message).split("\n")[0].slice(0, 160)})`);
     }
   }
+  // The software lifecycle: what runs now, the same for any window.
+  try {
+    const file = join(work, "lifecycle.dql");
+    writeFileSync(file, lifecycleQuery());
+    const output = execFileSync("dtctl", ["--context", context, "query", "-f", file, "-o", "json", "-A", "--max-result-records", "25000"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+    const parsed = JSON.parse(output.slice(output.indexOf("{")));
+    const records = parsed.result?.records ?? parsed.records ?? [];
+    writeFileSync(join(target, "lifecycle.json"), JSON.stringify(records, null, 1));
+    ok(`lifecycle: ${records.length} records`);
+  } catch (error) {
+    console.log(`  --   lifecycle: failed (${String(error.stderr ?? error.message).split("\n")[0].slice(0, 160)})`);
+  }
   console.log(`Saved as security-tests/fixtures/${set}`);
 }
 
@@ -124,6 +141,9 @@ const evidence = await import(pathToFileURL(evidenceBundle).href + "?" + Date.no
 const analysisBundle = join(work, "analysis.mjs");
 await build({ entryPoints: [join(root, "ui", "app", "securityAnalysis.ts")], bundle: true, format: "esm", platform: "node", outfile: analysisBundle, logLevel: "error" });
 const analysis = await import(pathToFileURL(analysisBundle).href + "?" + Date.now());
+const lifecycleBundle = join(work, "lifecycle.mjs");
+await build({ entryPoints: [join(root, "ui", "app", "securityLifecycle.ts")], bundle: true, format: "esm", platform: "node", outfile: lifecycleBundle, logLevel: "error" });
+const lifecycle = await import(pathToFileURL(lifecycleBundle).href + "?" + Date.now());
 
 // The Assist prompt: Assist refuses a whole prompt over one address or URL query value, so none may
 // reach it - checked on fixed cases and on every finding's prompt, its sample standing in for the rows.
@@ -291,6 +311,56 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
   else ok("a line break in a subject stays in the query's comment");
 }
 
+/** Lifecycle findings in both languages: filled in, keys unique, the same keys in both, evidence and prompts sound. */
+function checkLifecycle(name, records, now, window) {
+  const result = {};
+  for (const language of ["Korean", "English"]) {
+    const { findings, stats } = lifecycle.buildLifecycleFindings(records, now, language);
+    result[language] = { findings, stats };
+    const text = JSON.stringify(findings);
+    const bad = /undefined|NaN|\[object Object\]/.exec(text);
+    if (bad) fail(`${name} (${language}): a finding holds "${bad[0]}"`);
+    if (findings.some((finding) => !finding.key || !finding.title || !finding.action || !finding.why || finding.category !== "lifecycle")) fail(`${name} (${language}): a finding without key, title, why or action`);
+    if (new Set(findings.map((finding) => finding.key)).size !== findings.length) fail(`${name} (${language}): two findings share a key`);
+  }
+  const keys = (language) => result[language].findings.map((finding) => finding.key).join();
+  if (keys("Korean") !== keys("English")) fail(`${name}: the languages give different findings`);
+  const { findings, stats } = result.Korean;
+  const span = window ?? { from: new Date(now - 7200000).toISOString(), to: new Date(now).toISOString() };
+  checkEvidence(name, findings, span);
+  checkPrompts(name, findings, span);
+  for (const finding of findings) {
+    const lines = evidence.evidenceLines(finding, span);
+    if (!/^fetch dt\.entity\.(host|process_group_instance)\n/.test(lines.query)) fail(`${name}: ${finding.subject} evidence does not read the entities`);
+    if (analysis.analysisQueries(finding, span).length !== 1) fail(`${name}: ${finding.subject} Assist runs more than its panel's query`);
+    if (!analysis.KIND_QUESTIONS[finding.kind]) fail(`${name}: ${finding.kind} has no Assist questions of its own`);
+  }
+  const levels = { high: 0, medium: 0, low: 0 };
+  for (const finding of findings) levels[finding.severity]++;
+  ok(`${name}: ${stats.processes} processes, ${stats.hosts} hosts -> ${findings.length} findings (high ${levels.high}, medium ${levels.medium}, low ${levels.low})`);
+  return result.Korean;
+}
+
+// 3b. Software lifecycle synthetic sets.
+console.log("Lifecycle");
+for (const file of existsSync(join(root, "security-tests", "lifecycle")) ? readdirSync(join(root, "security-tests", "lifecycle")).filter((entry) => entry.endsWith(".json")) : []) {
+  const set = JSON.parse(readFileSync(join(root, "security-tests", "lifecycle", file), "utf8"));
+  const { findings, stats } = checkLifecycle(`lifecycle/${file}`, set.records, Date.parse(set.now), null);
+  for (const expected of set.expect) {
+    const match = findings.find((finding) => finding.kind === expected.kind && finding.subject === expected.subject);
+    if (!match) fail(`${file}: no ${expected.kind} ${expected.subject}`);
+    else if (match.severity !== expected.severity) fail(`${file}: ${expected.subject} is ${match.severity}, expected ${expected.severity}`);
+    else if (expected.key !== undefined && match.key !== expected.key) fail(`${file}: ${expected.subject} key ${match.key}, expected ${expected.key}`);
+    else if (expected.hosts !== undefined && match.hosts.length !== expected.hosts) fail(`${file}: ${expected.subject} on ${match.hosts.length} hosts, expected ${expected.hosts}`);
+    else if (expected.whyHas !== undefined && !match.why.includes(expected.whyHas)) fail(`${file}: ${expected.subject} does not say "${expected.whyHas}"`);
+    else if (expected.statusHas !== undefined && !match.statuses.includes(expected.statusHas)) fail(`${file}: ${expected.subject} statuses ${match.statuses.join(", ")} lack "${expected.statusHas}"`);
+    else ok(`${file}: ${expected.subject} ${match.severity}`);
+  }
+  for (const subject of set.absent ?? []) if (findings.some((finding) => finding.subject === subject)) fail(`${file}: ${subject} is a finding, expected none`);
+  if (set.count !== undefined && findings.length !== set.count) fail(`${file}: ${findings.length} findings, expected ${set.count}: ${findings.map((finding) => finding.subject).join(", ")}`);
+  for (const [field, value] of Object.entries(set.stats ?? {})) if (stats[field] !== value) fail(`${file}: stats.${field} ${stats[field]}, expected ${value}`);
+}
+
 // 4. Saved tenant sets.
 console.log("Saved sets");
 for (const set of existsSync(fixtures) ? readdirSync(fixtures) : []) {
@@ -301,6 +371,8 @@ for (const set of existsSync(fixtures) ? readdirSync(fixtures) : []) {
   if (input.patterns === null) delete input.patterns;
   const window = read("window") ?? { from: "", to: "", label: set, webSampling: 1 };
   render(set, input, window, read("hosts"));
+  const inventory = read("lifecycle");
+  if (inventory) checkLifecycle(`${set} lifecycle`, inventory, Date.parse(window.to) || Date.now(), window.from ? window : null);
 }
 
 // 5. The pattern search's stored hours.

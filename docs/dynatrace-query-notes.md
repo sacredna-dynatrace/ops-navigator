@@ -1602,3 +1602,31 @@ characters per letter there: keep the comments short (tenant D's longest link is
   securityAnalysis.ts) drops the syslog head (time and host are fields), pid, subj, PAM grantors and `=?` fields,
   decodes a printable hex `cmd=`, and shortens nanosecond times; rows may be 360 characters, the prompt 8,000 (it is
   supplementary context now, not the chat message). The Linux summaries' sample is 600 characters, not 300.
+
+### Software lifecycle (S/W 수명주기, 1.0.130, 2026-12-22)
+
+The Security page's lifecycle tile replaces a tenant's EOS dashboard: `lifecycle.dql` lists the runtime processes and
+host OS running now, `securityLifecycle.ts` judges them against one table taken from endoflife.date.
+
+- **The version is not where the process list keeps it.** `smartscapeNodes PROCESS`'s `process.software_technologies.os`
+  had Amazon Corretto Java without a version on 34 hosts of tenant D. The Java code module's own list
+  (`process.software_technologies.java`, also `.dotnet`, `.nodejs`) had it on 29 of them, with the vendor's product name
+  ("Amazon Corretto" where the process list says "Amazon.com Inc."); the classic `dt.entity.process_group_instance`
+  `softwareTechnologies` (`"type:JAVA,edition:…,version:21.0.12"`, a null version beside it) had all 34. Embedded Tomcat
+  (Spring Boot) is only in the Java list. The query brings every list; the core takes the first version found.
+- **Some runtimes have no version anywhere.** Python and .NET Core in containers (27 and 10 hosts on tenant D) - shown as
+  "version unknown", not dropped. `process.metadata`'s `EXE_PATH` is masked (`java-*-amazon-corretto`, `python*`) and says
+  nothing either. Python run from `/usr/bin/python*` outside a container is the OS's own (amazon-efs-mount-watchdog,
+  dnf) and follows the OS.
+- **The vendor decides Java's date.** The dashboard judged every Java by Temurin: Oracle Java 8 on 19 hosts read as
+  supported until 2030, where Oracle's Premier Support ended in 2022 (Extended, paid, runs to 2030). The edition names
+  the vendor; an unknown one is judged by Temurin and says so.
+- **A table copied per tile drifts.** The dashboard's dates sat in fifteen queries: Node.js 26 was missing (18 hosts
+  "unclassified"), Temurin 17 and 11 ended in 2027 there (2029 and 2032 by Adoptium), and nginx 1.30/1.31 had an end date
+  nobody announced (128 rows "within six months"). Its detail tile's lookup of a daily-collected log had no `from:` and
+  read the dashboard's 2 hours.
+- **Four-part versions read as addresses.** `21.0.13.1` and `10.1.31.0` match an IPv4 pattern: the Assist masker would
+  have turned them into `ip-1`, and Assist refuses prompts with addresses. The core shows them as `21.0.13+1` and
+  `10.1.31`; the masker keeps `version:a.b.c.d` as `a.b.c+d`.
+- **Not in the briefing yet.** `LIFECYCLE_QUERY` is generated beside `SECURITY_QUERIES`, not in it, and "lifecycle" is
+  only a type in securitySignals.ts: the weekly template, which carries both whole, stays as it was (v8).

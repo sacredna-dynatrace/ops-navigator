@@ -23,6 +23,7 @@ import { Masker, analysisQueries, findingSection, questionsFor, sectionOf, secur
 import { evidenceLines, investigationPayload, investigationQueries, remediationUnits, type EvidenceQuery } from "../securityEvidence";
 import { scanPatterns, type PatternScanResult } from "../securityPatternScan";
 import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
+import { LIFECYCLE_AS_OF, type LifecycleStats } from "../securityLifecycle";
 import { paletteVars } from "../theme/colors";
 
 const SEVERITY_LABELS: Record<SecSeverity, string> = { high: "높음", medium: "중간", low: "낮음" };
@@ -50,6 +51,13 @@ const kst = (iso: string) => {
 };
 
 /** Done or normal, unless the signal came back after it was marked. */
+/** The signal categories, then the software lifecycle - the page's own tile (the weekly report does not have it yet). */
+const PAGE_CATEGORIES: SecCategory[] = [...SEC_CATEGORIES, "lifecycle"];
+const CATEGORY_TITLES: Record<SecCategory, string> = { ...SEC_CATEGORY_TITLES.Korean, lifecycle: "S/W 수명주기" };
+const isLifecycle = (finding: SecFinding) => finding.category === "lifecycle";
+/** A lifecycle row counts processes (an OS row, hosts); the other signals count events. */
+const countText = (finding: SecFinding) => (!isLifecycle(finding) ? `${fmt(finding.count)}건` : finding.key.startsWith("lifecycle|os|") ? `${fmt(finding.count)}대` : `프로세스 ${fmt(finding.count)}개`);
+
 const isClosed = (triage: Triage | null, finding: SecFinding) => triage !== null && (triage.status === "done" || triage.status === "normal") && !(finding.last > triage.at);
 const cameBack = (triage: Triage | null, finding: SecFinding) => triage !== null && (triage.status === "done" || triage.status === "normal") && finding.last > triage.at;
 
@@ -429,9 +437,9 @@ const CappedNotice = ({ scans, limit }: { scans: SecurityScan[]; limit: number }
  * notes that used to stack up as banners (sampling, access log files, Security Posture Management,
  * how the pattern search works) folded under "자세히" - the data starts right below.
  */
-const StatusBar = ({ children, scans, limit, sources, window, messages, buckets, posture }: {
+const StatusBar = ({ children, scans, limit, sources, window, messages, buckets, posture, lifecycle }: {
   children: React.ReactNode; scans: SecurityScan[]; limit: number; sources: ReturnType<typeof useWebSources>; window: ResolvedSecurityWindow; messages: boolean; buckets: string[];
-  posture: { rules: number; clusters: string[] } | null;
+  posture: { rules: number; clusters: string[] } | null; lifecycle: LifecycleStats | null;
 }) => {
   const total = scans.reduce((sum, scan) => sum + scan.gb, 0);
   const found = sources.sources?.length ?? 0;
@@ -460,6 +468,7 @@ const StatusBar = ({ children, scans, limit, sources, window, messages, buckets,
           <li>{buckets.length > 0
             ? `인증 로그(Windows·Linux·패턴)는 버킷 ${buckets.join(", ")}만 읽습니다.`
             : "인증 로그(Windows·Linux·패턴)는 모든 버킷에서 찾습니다. Grail은 그 시간의 로그 블록을 함께 읽어서, 인증 로그를 OpenPipeline으로 전용 버킷에 보내고 Settings → Ops Navigator에 버킷 이름을 적으면 읽는 양이 크게 줄어듭니다."}</li>
+          <li>S/W 수명주기: 지금(최근 2시간) 실행 중인 런타임 프로세스{lifecycle ? ` ${lifecycle.processes.toLocaleString()}개와 호스트 ${lifecycle.hosts.toLocaleString()}대의 OS` : "와 호스트 OS"}를 endoflife.date 기준표({LIFECYCLE_AS_OF})로 판정합니다. 지원이 끝났으면 높음, 6개월 안에 끝나면 중간, 1년 안이면 낮음입니다. 기간 선택과 상관없고 로그를 읽지 않습니다.{lifecycle && lifecycle.osPython > 0 ? ` OS에 포함된 Python(/usr/bin/python) ${lifecycle.osPython}개는 OS의 지원 기간을 따르므로 따로 보지 않습니다.` : ""}</li>
           {posture && <li>Security Posture Management: 실패한 설정 규칙 {posture.rules}개 ({posture.clusters.join(", ") || "-"}, 기간 끝 2시간). 설정 점검은 이 페이지의 신호가 아닙니다. <NewTab href={appLink("dynatrace.security.posturemanagement")}>Security Posture Management에서 보기</NewTab></li>}
         </ul>
       </details>
@@ -481,7 +490,7 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
           <TriageChip triage={triage} finding={finding} />
           {finding.usual && <Chip size="condensed" color="neutral">평소 패턴</Chip>}
         </div>
-        <p className="security-subject">{finding.subject} · {owner} · {fmt(finding.count)}건{finding.before !== null ? ` (${beforeLabel(finding, window)} ${fmt(finding.before)})` : ""}</p>
+        <p className="security-subject">{finding.subject} · {owner} · {countText(finding)}{finding.before !== null ? ` (${beforeLabel(finding, window)} ${fmt(finding.before)})` : ""}</p>
       </header>
       <dl className="security-facts">
         <dt>근거</dt><dd>{finding.why}</dd>
@@ -489,10 +498,10 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
         <dt>호스트</dt><dd>{finding.hosts.length > 0 ? finding.hosts.join(", ") : "-"}</dd>
         {finding.ips.length > 0 && <><dt>출발지 IP</dt><dd>{finding.ips.join(", ")}</dd></>}
         {finding.requests !== null && <><dt>이 IP의 전체 요청</dt><dd>{finding.requests.toLocaleString()}건 · 성공(2xx) {(finding.served ?? 0).toLocaleString()}건 · 거부(401/403) {finding.count.toLocaleString()}건</dd></>}
-        {finding.statuses.length > 0 && <><dt>{finding.category === "appsec" ? "위험도·CVE" : "응답 코드"}</dt><dd>{finding.statuses.join(", ")}</dd></>}
+        {finding.statuses.length > 0 && <><dt>{finding.category === "appsec" ? "위험도·CVE" : isLifecycle(finding) ? "지원 종료·버전" : "응답 코드"}</dt><dd>{finding.statuses.join(", ")}</dd></>}
         {finding.sizes.length > 0 && <><dt>2xx 응답 크기</dt><dd>{finding.sizes.join(", ")} 바이트{finding.defaultPage ? " · 없는 경로에도 같은 크기 → 기본 페이지로 보임" : ""}</dd></>}
-        <dt>로그</dt><dd>{finding.source || "-"}</dd>
-        <dt>처음·마지막</dt><dd>{kst(finding.first)} ~ {kst(finding.last)}</dd>
+        <dt>{isLifecycle(finding) ? "출처" : "로그"}</dt><dd>{finding.source || "-"}</dd>
+        {!isLifecycle(finding) && <><dt>처음·마지막</dt><dd>{kst(finding.first)} ~ {kst(finding.last)}</dd></>}
       </dl>
       <SecurityAnalyze finding={finding} owner={owner} window={window} />
       {remediation !== null ? <><RemediationUnits evidence={remediation} kubernetes={finding.kind === "appsec_kubernetes"} /><VulnerabilityRows evidence={evidence} /></> : <>
@@ -530,7 +539,7 @@ export const Security = () => {
     () => (settings.isLoading || webSources.sources === null ? null : { scanLimitGB: settings.scanLimitGB, patternMessages: settings.patternMessages, webSources: webSources.sources, authBuckets: settings.authBuckets }),
     [settings.isLoading, settings.scanLimitGB, settings.patternMessages, settings.authBuckets, webSources.sources],
   );
-  const { findings, posture, index, tagOptions, isLoading, errors, truncated, scans, refetch } = useSecuritySignals(window, patterns, queryOptions);
+  const { findings, posture, index, tagOptions, isLoading, errors, truncated, scans, refetch, lifecycle } = useSecuritySignals(window, patterns, queryOptions);
   const runPatterns = useCallback(() => {
     if (!queryOptions) return;
     setScan({ kind: "running" });
@@ -588,10 +597,10 @@ export const Security = () => {
     { id: "subject", header: "대상", accessor: "subject", width: "1.2fr", minWidth: 140 },
     { id: "owner", header: groupBy ? `담당 (${groupBy})` : "담당 (호스트 그룹)", accessor: (row) => ownerFor(row), width: 140 },
     { id: "hosts", header: "호스트", accessor: (row) => row.hosts.length, alignment: "right", width: 80, cell: ({ rowData }) => <DataTable.DefaultCell>{rowData.hosts.length === 1 ? rowData.hosts[0] : rowData.hosts.length > 1 ? `${rowData.hosts.length}대` : "-"}</DataTable.DefaultCell> },
-    { id: "count", header: "건수", accessor: "count", alignment: "right", width: 100, cell: ({ rowData }) => <DataTable.DefaultCell>{fmt(rowData.count)}{rowData.before !== null ? <span className="automation-note"> / {fmt(rowData.before)}</span> : null}</DataTable.DefaultCell> },
-    { id: "last", header: "마지막", accessor: "last", width: 120, cell: ({ rowData }) => <DataTable.DefaultCell>{kst(rowData.last)}</DataTable.DefaultCell> },
+    { id: "count", header: "건수", accessor: "count", alignment: "right", width: 100, cell: ({ rowData }) => <DataTable.DefaultCell>{isLifecycle(rowData) ? countText(rowData) : fmt(rowData.count)}{rowData.before !== null ? <span className="automation-note"> / {fmt(rowData.before)}</span> : null}</DataTable.DefaultCell> },
+    { id: "last", header: category === "lifecycle" ? "지원 종료일" : "마지막", accessor: (row) => isLifecycle(row) ? row.eos ?? "" : row.last, width: 140, cell: ({ rowData }) => <DataTable.DefaultCell>{isLifecycle(rowData) ? (rowData.eos ? (category === "lifecycle" ? rowData.eos : `EOS ${rowData.eos}`) : "-") : kst(rowData.last)}</DataTable.DefaultCell> },
     { id: "triage", header: "처리", accessor: (row) => triage.triageOf(row.key)?.status ?? "new", width: 100, cell: ({ rowData }) => <DataTable.DefaultCell><TriageChip triage={triage.triageOf(rowData.key)} finding={rowData} /></DataTable.DefaultCell> },
-  ], [groupBy, ownerFor, triage]);
+  ], [category, groupBy, ownerFor, triage]);
 
   // A linked finding opens even where the filters hide it from the table.
   // The table clears its active row (no event) whenever its data is rebuilt - a refresh, a triage
@@ -606,7 +615,7 @@ export const Security = () => {
           <p className="eyebrow">SECURITY / LOG SIGNALS</p>
           <h1>Security signals</h1>
           <p className="dashboard-description">
-            로그와 Application Security에서 공격 시도·접근 거부·로그온 실패·계정 변경을 찾아 담당 그룹별로 보여 주고, 처리 상태를 함께 남깁니다.
+            로그와 Application Security에서 공격 시도·접근 거부·로그온 실패·계정 변경을 찾고, 지원이 끝났거나 끝나 가는 S/W·OS를 더해 담당 그룹별로 보여 주며, 처리 상태를 함께 남깁니다.
           </p>
         </div>
         <div className="dashboard-actions">
@@ -621,19 +630,20 @@ export const Security = () => {
       <div className="security-page">
         <CappedNotice scans={scans} limit={settings.scanLimitGB} />
         {errorEntries.length > 0 && <div className="query-message" role="alert">{errorEntries.map(([name, message]) => `${SECURITY_QUERY_LABELS[name]}: ${message}`).join(" · ")}</div>}
-        {truncated.length > 0 && <div className="query-message" role="status">{truncated.map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다{truncated.includes("web_access") ? "(웹 접근 로그는 접근 거부가 먼저 빠지고 공격 신호는 남습니다)" : ""}. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
+        {truncated.includes("lifecycle") && <div className="query-message" role="status">S/W 수명주기: 프로세스가 25,000개를 넘어 일부만 판정했습니다. 세그먼트로 좁히세요.</div>}
+        {truncated.some((name) => name !== "lifecycle") && <div className="query-message" role="status">{truncated.filter((name) => name !== "lifecycle").map((name) => SECURITY_QUERY_LABELS[name]).join(", ")} 결과가 1,000건 상한에 닿아 건수가 적은 신호가 빠졌을 수 있습니다{truncated.includes("web_access") ? "(웹 접근 로그는 접근 거부가 먼저 빠지고 공격 신호는 남습니다)" : ""}. 기간을 줄이거나 세그먼트로 좁히세요.</div>}
         {triage.error && <div className="query-message" role="alert">처리 상태를 읽거나 저장하지 못했습니다: {triage.error}</div>}
 
-        <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} buckets={settings.authBuckets} posture={posture}>
+        <StatusBar scans={scans} limit={settings.scanLimitGB} sources={webSources} window={window} messages={settings.patternMessages} buckets={settings.authBuckets} posture={posture} lifecycle={lifecycle}>
           <PatternScanButton window={window} scan={scan} ready={queryOptions !== null} found={findings.filter(isPattern).length} low={findings.filter((finding) => isPattern(finding) && finding.severity === "low").length} onRun={runPatterns} />
         </StatusBar>
         <div className="security-tiles">
-          {SEC_CATEGORIES.map((item) => {
+          {PAGE_CATEGORIES.map((item) => {
             const items = inScope.filter((finding) => finding.category === item);
             const counts = countFindings(items, triage.triageOf);
             return (
               <button key={item} type="button" className={`security-tile${category === item ? " security-tile-active" : ""}${counts.openHigh > 0 ? " security-tile-high" : ""}`} onClick={() => setCategory(category === item ? null : item)} aria-pressed={category === item}>
-                <span className="security-tile-title">{SEC_CATEGORY_TITLES.Korean[item]}</span>
+                <span className="security-tile-title">{CATEGORY_TITLES[item]}</span>
                 <CountLines counts={counts} isLoading={isLoading && items.length === 0} />
               </button>
             );
@@ -668,7 +678,7 @@ export const Security = () => {
             <ToggleButtonGroup.Item value="closed">처리됨</ToggleButtonGroup.Item>
             <ToggleButtonGroup.Item value="all">전체</ToggleButtonGroup.Item>
           </ToggleButtonGroup>
-          {category && <Button size="condensed" onClick={() => setCategory(null)}>{SEC_CATEGORY_TITLES.Korean[category]} 필터 해제</Button>}
+          {category && <Button size="condensed" onClick={() => setCategory(null)}>{CATEGORY_TITLES[category]} 필터 해제</Button>}
         </div>
 
         <div className="security-body">

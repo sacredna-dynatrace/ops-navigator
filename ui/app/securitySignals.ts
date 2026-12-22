@@ -21,7 +21,8 @@
 
 export type SecLanguage = "Korean" | "English";
 export type SecSeverity = "high" | "medium" | "low";
-export type SecCategory = "web" | "denied" | "logon" | "account" | "system" | "appsec";
+/** "lifecycle" is the page's software lifecycle (securityLifecycle.ts); the weekly report does not have it yet. */
+export type SecCategory = "web" | "denied" | "logon" | "account" | "system" | "appsec" | "lifecycle";
 export type SecRecord = Record<string, unknown>;
 
 export type SecFinding = {
@@ -62,6 +63,8 @@ export type SecFinding = {
   sample: string;
   why: string;
   action: string;
+  /** Software lifecycle: the end-of-support date (YYYY-MM-DD) of a version past or near it. */
+  eos?: string;
 };
 
 export type SecInput = {
@@ -218,8 +221,8 @@ export const SEC_KINDS: Record<string, Kind> = {
   },
 };
 
-export const SEC_CATEGORIES: SecCategory[] = ["web", "denied", "logon", "account", "system", "appsec"];
-export const SEC_CATEGORY_TITLES: Record<SecLanguage, Record<SecCategory, string>> = {
+export const SEC_CATEGORIES: Exclude<SecCategory, "lifecycle">[] = ["web", "denied", "logon", "account", "system", "appsec"];
+export const SEC_CATEGORY_TITLES: Record<SecLanguage, Record<Exclude<SecCategory, "lifecycle">, string>> = {
   Korean: { web: "웹 공격 시도", denied: "접근 거부 반복", logon: "로그온 실패·특권 로그온", account: "계정·권한 변경", system: "시스템 변경", appsec: "Application Security" },
   English: { web: "Web attacks", denied: "Repeated denials", logon: "Logon failures, privileged logons", account: "Account and privilege changes", system: "System changes", appsec: "Application Security" },
 };
