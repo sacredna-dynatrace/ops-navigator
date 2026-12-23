@@ -56,6 +56,12 @@ export type AnalysisProblem = {
    * Davis tied only to services.
    */
   scope: { namespaces: string[]; workloads: string[]; clusters: string[]; processGroups: string[] };
+  /**
+   * What Davis wrote about the problem (`event.description`, cut at 1,500 characters in the query).
+   * It names what the title does not: on P-2612757 (tenant B) one user action and the browser type,
+   * "1 min 15 s" against a baseline of 11.8 s - without it Assist analyzed the application's average.
+   */
+  description: string;
 };
 
 /**
@@ -71,7 +77,7 @@ export const PROBLEM_SUMMARIZE = `| summarize {
     users = takeLast(dt.davis.affected_users_count), hosts = takeLast(dt.entity.host),
     k8s_namespaces = takeLast(k8s.namespace.name), k8s_workloads = takeLast(k8s.workload.name),
     k8s_clusters = takeLast(k8s.cluster.name), process_groups = takeLast(dt.entity.process_group),
-    entity_tags = takeLast(entity_tags)
+    entity_tags = takeLast(entity_tags), description = substring(takeLast(event.description), from: 0, to: 1500)
   }, by: { display_id }
 | fieldsAdd host_count = arraySize(arrayDistinct(hosts))
 | fieldsAdd n_affected = arraySize(affected), active = status == "ACTIVE"`;
@@ -154,7 +160,26 @@ export const problemFromRecord = (record: DqlRecord): AnalysisProblem | null => 
       clusters: strings(record, "k8s_clusters"),
       processGroups: strings(record, "process_groups"),
     },
+    description: text(record, "description"),
   };
+};
+
+/**
+ * Davis's description for a prompt: the heading and markdown go, and so does what Assist's
+ * personal-data check refuses a whole prompt over - URL query strings ("giftcardlist?totalyn=n"),
+ * IP addresses, e-mail addresses - and angle brackets, which the Assist panel strips as markup.
+ */
+export const descriptionForPrompt = (description: string): string => {
+  const plain = description
+    .replace(/^#+[^\n]*\n/, "")
+    .replace(/[*_`]/g, "")
+    .replace(/\?[^\s"'()]*/g, "")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "an IP address")
+    .replace(/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g, "an e-mail address")
+    .replace(/[<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > 700 ? `${plain.slice(0, 699)}…` : plain;
 };
 
 /** The services among the problem's origin and affected entities, whose hosts widen the log scope. */
@@ -386,7 +411,20 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
   const apps = [...new Set([problem.originId ?? "", ...problem.affected.map((entity) => entity.id)].filter((id) => id.startsWith("APPLICATION-")))];
   const rum = apps.length > 0;
   const sources = rum
-    ? [`Steps: 1) fetch user.events where dt.rum.application.entity in (${list(apps)}), 2) dt.frontend.* metrics, 3) the backend services it calls.`]
+    ? [
+      // P-2612757 (tenant B): Davis named one user action on desktop browsers; Assist analyzed the
+      // application's average, found the backend fast and stopped at "the cause cannot be confirmed".
+      // The slowdown was a few hundred desktop sessions from one country whose requests waited seconds
+      // for their first byte while the backend answered in 0.17 s - visible only split by segment and
+      // by request phase. The facts below were each checked on that problem's data.
+      `Steps: 1) the user action and browser Davis's description names, in user.events where dt.rum.application.entity in (${list(apps)}) - not the application's overall average; match the action case-insensitively on url.path (contains(lower(url.path), "giftcardlist")): Davis writes it in lower case, user.events as the page sent it (giftcardlist against GiftCardList); 2) split it by geo.country.iso_code, client.isp, browser.name and device.type: a slowdown in one segment while the others stay fast is that segment's network, not the backend; 3) dt.frontend.* metrics and the backend services it calls.`,
+      "RUM facts (user.events):",
+      "- Requests (characteristics.classifier \"request\"; failed ones are \"error\") carry user_action.instance_id, view.instance_id and page.instance_id: read the slowest instance of the named action whole - its requests and errors, longest first.",
+      "- Request phases, where characteristics.has_w3c_resource_timings == true (nanoseconds from the request's start): before sending = performance.request_start - performance.fetch_start; waiting for the first byte = performance.response_start - performance.request_start; download = performance.response_end - performance.response_start. A long wait while the backend span is fast points at the network, CDN or edge between the browser and the backend.",
+      "- A request's trace.id links it to backend spans only where the trace context reached the backend: first check that a few normal requests' trace ids find server spans (fetch spans, filter trace.id == toUid(\"the id\")); if none do, say the link is not available here - do not read a missing server span as a request that never reached the backend.",
+      "- http.response.status_code 0 = no response (blocked, aborted or timed out in the browser). A user action with dt.support.is_capped_duration == true or user_action.complete_reason \"timeout\" was cut at the cap, not answered slowly: say whether such actions are in a duration figure.",
+      "- user.events is large: query only the window below and filter dt.rum.application.entity and characteristics.classifier first (one application read 5 GB per 5 minutes).",
+    ]
     : [
       // With no scope, "find the hosts or namespaces first" sent Assist hunting for a scope that did
       // not exist: P-2610895 on tenant B was an AWS Lambda function (no host, process or tag, no
@@ -402,6 +440,7 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
   return [
     `Analyze Davis problem ${problem.displayId} "${problem.title}"${hasWindow ? `, ${isoMinute(start)} to ${until}` : ""}.`,
     `${origin} ${affected}`.trim(),
+    problem.description ? `Davis's description: ${descriptionForPrompt(problem.description)}` : "",
     hasWindow ? `Window: ${isoMinute(start - ANALYSIS_LEAD_MINUTES * 60_000)} (${ANALYSIS_LEAD_MINUTES} min before start) to ${problem.active ? "now" : "end"}.` : "",
     ...sources,
     // Assist guessed names that do not exist - status.code on spans, dt.service.request.failure_rate,

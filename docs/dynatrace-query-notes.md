@@ -718,6 +718,27 @@ values. Use `countIf(isNotNull(...))`.
 panel as `countIf(isNotNull())` - `<field>` was taken as markup. Prompt text uses no `<word>` forms.
 After the rewrite: 1,473 characters for the RUM problem, 1,537-1,687 for service problems.
 
+**A RUM problem names one action; analyze that, by segment and by phase (1.0.136).** P-2612757 on
+tenant B, "User action duration degradation": Davis's `event.description` named one user action and
+"Desktop Browser", 1 min 15 s against a baseline of 11.8 s. The prompt carried the title only, so Assist
+analyzed the application's average (4.0 s to 4.9 s), found the backend fast (0.17 s) and could not name a
+cause. In user.events the action's own requests stayed at p50 190 ms; its slow instances were a few
+desktop sessions in which every request, first-party API, third-party beacon and static script alike, ran
+25-40 s or ended with status 0. By country, one country's desktop Chrome sessions (no city, a business ISP)
+had p50 2.8 s and 38% of requests over 5 s, rising with the problem, while the home country stayed at
+146 ms. The W3C timings put the slow requests' time in the wait for the first byte (median 6.6 s;
+before sending 16 ms, DNS and connect 0, download 6 ms): the path between those browsers and the
+backend, not the backend. The prompt now carries the description (query strings, addresses and angle
+brackets removed, 700 characters) and RUM facts: start from the named action (case-insensitive on
+`url.path`: Davis lowercases `giftcardlist`, the page sent `GiftCardList`), split by country, ISP, browser
+and device, read the slowest action whole by `user_action.instance_id`, the phase formulas, status 0,
+capped actions (`dt.support.is_capped_duration`, `complete_reason` timeout: cut at 50 s, not slow).
+- **trace.id on RUM requests does not prove a link.** 99% of the XHRs carried `trace.id`, but neither 20
+  slow requests nor 20 normal ones found a server span on tenant B: the context does not reach the
+  backend there. Without the normal-request check, "no server span" read as "never reached the backend".
+- **user.events is the largest source.** That application read 5 GB per 5 minutes, 105.6 GB for four
+  hours; the prompt keeps Assist to the problem window.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the
