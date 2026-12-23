@@ -1,5 +1,9 @@
 // Every host's name, host group and tags - to group the signals by a tag of their hosts ([AWS]Team,
 // owner) instead of the host group. Entities, not logs: a few MB.
+// hostname: what logs and processes call a host. It differs from the display name once the host was
+// renamed in Dynatrace (26 of 185 hosts on tenant D), so the page finds the host under either.
 fetch dt.entity.host
-| fields name = entity.name, group = hostGroupName, tags
+| fields name = entity.name, group = hostGroupName, tags, id
+| lookup [ smartscapeNodes "HOST" | fields id_classic, hostname = host.name ], sourceField: id, lookupField: id_classic, fields: { hostname }
+| fieldsRemove id
 | limit 25000

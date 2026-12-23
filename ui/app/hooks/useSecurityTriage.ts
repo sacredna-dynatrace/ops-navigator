@@ -134,8 +134,8 @@ export const useSecurityTriage = () => {
   return useMemo(() => ({ triageOf, save, isLoading, error, isSaving, pending, historyError }), [triageOf, save, isLoading, error, isSaving, pending, historyError]);
 };
 
-/** The user's own choices on the page: what to group by and which groups are theirs. Per user. */
-export type SecurityPrefs = { groupBy: string; myGroups: string[] };
+/** The user's own choices on the page: what to group by, where a host without it goes, and which groups are theirs. Per user. */
+export type SecurityPrefs = { groupBy: string; fallback?: string; myGroups: string[] };
 const PREFS_KEY = "security-prefs";
 
 export const useSecurityPrefs = () => {
@@ -145,7 +145,7 @@ export const useSecurityPrefs = () => {
   const stored = useMemo<SecurityPrefs>(() => {
     try {
       const parsed = JSON.parse(state.data?.value ?? "{}") as Partial<SecurityPrefs>;
-      return { groupBy: typeof parsed.groupBy === "string" ? parsed.groupBy : "", myGroups: Array.isArray(parsed.myGroups) ? parsed.myGroups.map(String) : [] };
+      return { groupBy: typeof parsed.groupBy === "string" ? parsed.groupBy : "", fallback: typeof parsed.fallback === "string" ? parsed.fallback : "", myGroups: Array.isArray(parsed.myGroups) ? parsed.myGroups.map(String) : [] };
     } catch {
       return { groupBy: "", myGroups: [] };
     }

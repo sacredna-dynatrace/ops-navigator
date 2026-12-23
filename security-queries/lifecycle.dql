@@ -19,6 +19,11 @@ smartscapeNodes "PROCESS", from: now() - 2h
     | fields id, softwareTechnologies
   ], sourceField: classic, lookupField: id, fields: { classicTechs = softwareTechnologies }
 | fieldsRemove classic
+// The host as everything else names it (the host list, owners, evidence): its display name, which differs
+// from the hostname a process carries once the host was renamed (26 of 185 hosts on tenant D).
+| lookup [ smartscapeNodes "HOST" | fields hostId = id_classic, hostname = host.name ], sourceField: host, lookupField: hostname, fields: { hostId }
+| fieldsAdd host = coalesce(entityName(hostId, type: "dt.entity.host"), host)
+| fieldsRemove hostId
 // Every host's OS, and its host group for the processes Smartscape gave none.
 | append [
     fetch dt.entity.host

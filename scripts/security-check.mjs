@@ -363,6 +363,36 @@ for (const file of existsSync(join(root, "security-tests", "lifecycle")) ? readd
   for (const [field, value] of Object.entries(set.stats ?? {})) if (stats[field] !== value) fail(`${file}: stats.${field} ${stats[field]}, expected ${value}`);
 }
 
+// 3b2. Owner groups: the host group or a tag, and where a host without it goes.
+console.log("Owners");
+{
+  const index = core.hostIndex([
+    { name: "web-1", group: "SHOP", tags: ["[AWS]Service:SHOP", "env:prod"] },
+    { name: "web-2", group: "", tags: ["[AWS]Service:SHOP", "env:prod"] },
+    { name: "batch-1", group: "", tags: ["[AWS]Service:PAY"] },
+    { name: "lone-1", group: "", tags: [] },
+    { name: "db-1", group: "DATA", tags: [] },
+  ]);
+  const finding = (group, hosts) => ({ group, hosts });
+  const cases = [
+    ["host group kept", finding("SHOP", ["web-1"]), "", "", "SHOP"],
+    ["no group, no fallback", finding("", ["web-2"]), "", "", "-"],
+    ["lifecycle '-' row, no fallback", finding("-", ["web-2"]), "", "", "-"],
+    ["no group, tag fallback", finding("", ["web-2"]), "", "[AWS]Service", "SHOP"],
+    ["lifecycle '-' row, tag fallback", finding("-", ["web-2", "batch-1"]), "", "[AWS]Service", "PAY, SHOP"],
+    ["fallback missing too", finding("", ["lone-1"]), "", "[AWS]Service", "-"],
+    ["tag basis", finding("SHOP", ["web-1"]), "env", "", "prod"],
+    ["tag basis, host without it, no fallback", finding("DATA", ["db-1"]), "env", "", "-"],
+    ["tag basis, host group fallback", finding("DATA", ["db-1"]), "env", "@hostgroup", "DATA"],
+    ["tag basis, own value wins over fallback", finding("", ["web-2", "db-1"]), "env", "@hostgroup", "DATA, prod"],
+  ];
+  for (const [label, item, groupBy, fallback, expected] of cases) {
+    const owner = core.ownerOf(item, groupBy, index, fallback);
+    if (owner !== expected) fail(`owner, ${label}: ${owner}, expected ${expected}`);
+    else ok(`owner, ${label}: ${owner}`);
+  }
+}
+
 // 3c. The reference table the app function fetches.
 console.log("Lifecycle table");
 {

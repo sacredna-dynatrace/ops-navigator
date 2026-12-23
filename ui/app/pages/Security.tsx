@@ -22,7 +22,7 @@ import { TRIAGE_EVENT_TYPE, TRIAGE_LABELS, TRIAGE_ORDER, useSecurityPrefs, useSe
 import { Masker, analysisQueries, findingSection, questionsFor, sectionOf, securityPrompt, securityQuestion, type AnalysisSection } from "../securityAnalysis";
 import { evidenceLines, investigationPayload, investigationQueries, remediationUnits, type EvidenceQuery } from "../securityEvidence";
 import { scanPatterns, type PatternScanResult } from "../securityPatternScan";
-import { SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
+import { OWNER_HOST_GROUP, SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
 import { LIFECYCLE_AS_OF, type LifecycleStats } from "../securityLifecycle";
 import type { SecuritySignals } from "../hooks/useSecuritySignals";
 import { paletteVars } from "../theme/colors";
@@ -572,7 +572,9 @@ export const Security = () => {
   const [active, setActive] = useState<string | null>(() => searchParams.get("finding"));
 
   const groupBy = prefs.groupBy && tagOptions.some((option) => option.key === prefs.groupBy) ? prefs.groupBy : "";
-  const ownerFor = useMemo(() => (finding: SecFinding) => ownerOf(finding, groupBy, index), [groupBy, index]);
+  // A host without the chosen basis goes to the fallback: a tag (or, grouping by a tag, the host group).
+  const fallback = prefs.fallback && prefs.fallback !== groupBy && (prefs.fallback === OWNER_HOST_GROUP ? groupBy !== "" : tagOptions.some((option) => option.key === prefs.fallback)) ? prefs.fallback : "";
+  const ownerFor = useMemo(() => (finding: SecFinding) => ownerOf(finding, groupBy, index, fallback), [groupBy, index, fallback]);
   const owners = useMemo(() => Array.from(new Set(findings.map(ownerFor))).sort(), [findings, ownerFor]);
   const myGroups = useMemo(() => prefs.myGroups.filter((group) => owners.includes(group)), [prefs.myGroups, owners]);
 
@@ -656,7 +658,7 @@ export const Security = () => {
         </div>
 
         <div className="security-controls">
-          <Select name="security-group-by" aria-label="담당 기준" value={groupBy} onChange={(next) => { if (typeof next === "string") update({ groupBy: next, myGroups: [] }); }}>
+          <Select name="security-group-by" aria-label="담당 기준" value={groupBy} onChange={(next) => { if (typeof next === "string") update({ groupBy: next, fallback, myGroups: [] }); }}>
             <Select.Trigger><Select.DisplayValue><Text as="p">담당 기준: {groupBy || "호스트 그룹"}</Text></Select.DisplayValue></Select.Trigger>
             <Select.Content width="320px">
               <Select.Filter />
@@ -667,7 +669,19 @@ export const Security = () => {
               </Select.Group>}
             </Select.Content>
           </Select>
-          <Select<string, true> name="security-my-groups" aria-label="내 담당 그룹" multiple value={myGroups} onChange={(next) => update({ groupBy, myGroups: Array.isArray(next) ? next : [] })}>
+          {(fallback !== "" || owners.includes("-")) && <Select name="security-group-fallback" aria-label="담당이 없는 호스트" value={fallback} onChange={(next) => { if (typeof next === "string") update({ groupBy, fallback: next, myGroups: [] }); }}>
+            <Select.Trigger><Select.DisplayValue><Text as="p">없으면: {fallback === "" ? "-" : fallback === OWNER_HOST_GROUP ? "호스트 그룹" : fallback}</Text></Select.DisplayValue></Select.Trigger>
+            <Select.Content width="320px">
+              <Select.Filter />
+              <Select.Option value="" textValue="-">- (묶지 않음)</Select.Option>
+              {groupBy !== "" && <Select.Option value={OWNER_HOST_GROUP} textValue="호스트 그룹">호스트 그룹</Select.Option>}
+              {tagOptions.some((option) => option.key !== groupBy) && <Select.Group>
+                <Select.GroupLabel>호스트 태그</Select.GroupLabel>
+                {tagOptions.filter((option) => option.key !== groupBy).map((option) => <Select.Option key={option.key} value={option.key} textValue={option.key}>{option.key} <span className="flow-start-meta">{option.hosts}대</span></Select.Option>)}
+              </Select.Group>}
+            </Select.Content>
+          </Select>}
+          <Select<string, true> name="security-my-groups" aria-label="내 담당 그룹" multiple value={myGroups} onChange={(next) => update({ groupBy, fallback, myGroups: Array.isArray(next) ? next : [] })}>
             <Select.Trigger placeholder="내 담당 그룹: 전체" />
             <Select.Content width="320px">
               <Select.Filter />
@@ -694,7 +708,7 @@ export const Security = () => {
                 ? <p className="automation-note">{isLoading ? "읽는 중…" : "이 기간에는 신호가 없습니다."}</p>
                 : <div className="security-group-list">
                     {groupRows.map((row) => (
-                      <button key={row.group} type="button" className={`security-group${myGroups.includes(row.group) ? " security-group-mine" : ""}`} onClick={() => update({ groupBy, myGroups: myGroups.includes(row.group) ? myGroups.filter((group) => group !== row.group) : [...myGroups, row.group] })} title="눌러서 내 담당 그룹으로 고르거나 빼기">
+                      <button key={row.group} type="button" className={`security-group${myGroups.includes(row.group) ? " security-group-mine" : ""}`} onClick={() => update({ groupBy, fallback, myGroups: myGroups.includes(row.group) ? myGroups.filter((group) => group !== row.group) : [...myGroups, row.group] })} title="눌러서 내 담당 그룹으로 고르거나 빼기">
                         <strong>{row.group}</strong>
                         <CountLines counts={row.counts} isLoading={false} />
                       </button>

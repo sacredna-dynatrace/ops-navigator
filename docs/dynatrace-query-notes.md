@@ -1644,3 +1644,19 @@ host OS running now, `securityLifecycle.ts` judges them against one table taken 
 - The converter (`tableFromEndoflife`) is the page's own code: on 2026-12-22 the saved answers of
   all 22 products converted to exactly the bundled table, and a live fetch converted all 22.
   An answer that is not that API's shape is refused per product; that product keeps the bundled rows.
+
+### Owners: a fallback, and renamed hosts (1.0.135, 2026-12-22, briefing v9)
+
+- **A host renamed in Dynatrace has two names.** Smartscape (`host.name`, the process's host, the
+  logs' host) keeps the hostname; the classic entity's `entity.name` is the display name. On tenant D
+  26 of 185 hosts differed, and 24 of 179 hosts running a runtime were missing from the host list by
+  name: no owner from the index, and the lifecycle evidence query (which filters by display name)
+  found nothing for them. `lifecycle.dql` now maps the process's hostname to the display name
+  (lookup on `smartscapeNodes "HOST"`), and `hosts.dql` returns `hostname` so the owner index finds a
+  host under either name.
+- **Owner fallback.** Hosts without a host group show as "-". On tenant D all 21 of them carry the
+  `[AWS]Service` tag, mostly with the groups' own names. `ownerOf(finding, groupBy, index, fallback)`
+  takes, per host, the chosen basis and else the fallback (a tag key, or `@hostgroup` when grouping
+  by a tag). The page keeps it in the user's prefs ("없으면:" next to 담당 기준, shown while a "-"
+  exists); the briefing has the input `groupByFallback`. Tenant D: the last "-" lifecycle row
+  went to its group.

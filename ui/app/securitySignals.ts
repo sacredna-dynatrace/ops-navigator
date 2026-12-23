@@ -853,12 +853,17 @@ export function buildSecurityReport(findings: SecFinding[], failed: string[], wi
 
 export type SecHostIndex = Map<string, { group: string; tags: string[] }>;
 
-/** The hosts query's records by host name. */
+/** The hosts query's records by display name, and by hostname where that differs (logs name hosts by it). */
 export function hostIndex(records: SecRecord[]): SecHostIndex {
   const index: SecHostIndex = new Map();
   for (const record of records) {
     const name = str(record.name);
-    if (name) index.set(name, { group: str(record.group), tags: list(record.tags) });
+    if (!name) continue;
+    const entry = { group: str(record.group), tags: list(record.tags) };
+    index.set(name, entry);
+    const hostname = str(record.hostname);
+    // A display name wins over another host's hostname: set the hostname only where no host has that name.
+    if (hostname && hostname !== name && !index.has(hostname)) index.set(hostname, entry);
   }
   return index;
 }
@@ -873,18 +878,32 @@ const tagValue = (tag: string): string => tag.slice(tagKey(tag).length + 1);
 /** Tag keys that carry a value, by how many hosts have them - the choices for grouping. */
 export function tagKeys(index: SecHostIndex): { key: string; hosts: number }[] {
   const counts = new Map<string, number>();
-  for (const host of index.values()) {
+  for (const host of new Set(index.values())) { // a renamed host is in the index twice
     for (const key of new Set(host.tags.filter((tag) => tagKey(tag) !== tag).map(tagKey))) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return Array.from(counts.entries()).map(([key, hosts]) => ({ key, hosts })).sort((a, b) => b.hosts - a.hosts || a.key.localeCompare(b.key));
 }
 
+/** The fallback that means "the host's host group" (any other fallback is a tag key). */
+export const OWNER_HOST_GROUP = "@hostgroup";
+
 /**
  * The owner group of a finding: its host group when `groupBy` is empty, else the values of tag
- * `groupBy` on its hosts ("-" when none of them has it).
+ * `groupBy` on its hosts. A host with neither takes `fallback`: a tag key, or OWNER_HOST_GROUP when
+ * grouping by a tag (tenant D: 21 hosts without a host group carry [AWS]Service with the groups' names).
+ * "-" when no host has any of them.
  */
-export function ownerOf(finding: SecFinding, groupBy: string, index: SecHostIndex): string {
-  if (!groupBy) return finding.group || "-";
-  const values = unique(finding.hosts.flatMap((host) => (index.get(host)?.tags ?? []).filter((tag) => tagKey(tag) === groupBy).map(tagValue)));
+export function ownerOf(finding: SecFinding, groupBy: string, index: SecHostIndex, fallback = ""): string {
+  if (!groupBy && finding.group && finding.group !== "-") return finding.group;
+  const valuesOf = (host: string, key: string): string[] => {
+    const entry = index.get(host);
+    if (!entry) return [];
+    if (key === "" || key === OWNER_HOST_GROUP) return entry.group ? [entry.group] : [];
+    return entry.tags.filter((tag) => tagKey(tag) === key).map(tagValue).filter(Boolean);
+  };
+  const values = unique(finding.hosts.flatMap((host) => {
+    const own = valuesOf(host, groupBy);
+    return own.length > 0 || !fallback || fallback === groupBy ? own : valuesOf(host, fallback);
+  }));
   return values.length === 0 ? "-" : values.join(", ");
 }
