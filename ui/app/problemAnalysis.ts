@@ -409,7 +409,12 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
    * dt.frontend.user_action.duration had risen to 4.9 s (tenant B).
    */
   const apps = [...new Set([problem.originId ?? "", ...problem.affected.map((entity) => entity.id)].filter((id) => id.startsWith("APPLICATION-")))];
-  const rum = apps.length > 0;
+  // RUM steps only when the problem is the application's own: with a service as the root cause
+  // (P-2612596 on tenant B, an external service, 15 affected; P-2612643 on diw85600) the applications are
+  // what it impacted, and the service steps find the cause.
+  const serviceRoot = problem.origin === "root" && !(problem.rootId ?? "").startsWith("APPLICATION-");
+  const rum = apps.length > 0 && !serviceRoot;
+  const impacted = apps.length > 0 && serviceRoot ? `Impacted web applications (an effect, not the cause): ${list(apps)} - their users' side is in user.events (dt.rum.application.entity).` : "";
   const sources = rum
     ? [
       // P-2612757 (tenant B): Davis named one user action on desktop browsers; Assist analyzed the
@@ -417,7 +422,13 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       // The slowdown was a few hundred desktop sessions from one country whose requests waited seconds
       // for their first byte while the backend answered in 0.17 s - visible only split by segment and
       // by request phase. The facts below were each checked on that problem's data.
+      "First count user.events for the application in the window: 0 means it reports through RUM Classic only, which Grail does not hold - say so, work from Davis's description and go on to the backend services.",
       `Steps: 1) the user action and browser Davis's description names, in user.events where dt.rum.application.entity in (${list(apps)}) - not the application's overall average; match the action case-insensitively on url.path (contains(lower(url.path), "giftcardlist")): Davis writes it in lower case, user.events as the page sent it (giftcardlist against GiftCardList); 2) split it by geo.country.iso_code, client.isp, browser.name and device.type: a slowdown in one segment while the others stay fast is that segment's network, not the backend; 3) dt.frontend.* metrics and the backend services it calls.`,
+      // 74 RUM problems over 14 days on four tenants. Descriptions of a "Web application" carry figures
+      // and RUM Classic's names: P-2612735 said ~42 s for "Load in Europe" where user.events had 28 s with
+      // 31% of the actions cut at 50 s. Those of a "Frontend" carry no figures; P-2612753's CLS rested on
+      // 4-9 pages per 10 minutes. A web view application on tenant D had neither user.events nor dt.frontend.*.
+      "Davis's description of a \"Web application\" with figures is RUM Classic: action names are the request URL in lower case, or \"Load\" for a page load (user_action.type \"hard_navigation\", named \"Load /path\" in user.events); segments are in its words (Desktop Browser = device.type desktop, Europe = geo.continent.name, Android 17 = os.name and os.version, a country = geo.country.name); durations are not capped. user.events names actions differently and caps them at 50 s: do not try to reproduce Davis's number - compare the same action and segment with the window before. A description of a \"Frontend\" without figures is a baseline on dt.frontend.* metrics: read that metric for the application with its sample size - a handful of pages per interval is noise.",
       "RUM facts (user.events):",
       "- Requests (characteristics.classifier \"request\"; failed ones are \"error\") carry user_action.instance_id, view.instance_id and page.instance_id: read the slowest instance of the named action whole - its requests and errors, longest first.",
       "- Request phases, where characteristics.has_w3c_resource_timings == true (nanoseconds from the request's start): before sending = performance.request_start - performance.fetch_start; waiting for the first byte = performance.response_start - performance.request_start; download = performance.response_end - performance.response_start. A long wait while the backend span is fast points at the network, CDN or edge between the browser and the backend.",
@@ -441,6 +452,7 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     `Analyze Davis problem ${problem.displayId} "${problem.title}"${hasWindow ? `, ${isoMinute(start)} to ${until}` : ""}.`,
     `${origin} ${affected}`.trim(),
     problem.description ? `Davis's description: ${descriptionForPrompt(problem.description)}` : "",
+    impacted,
     hasWindow ? `Window: ${isoMinute(start - ANALYSIS_LEAD_MINUTES * 60_000)} (${ANALYSIS_LEAD_MINUTES} min before start) to ${problem.active ? "now" : "end"}.` : "",
     ...sources,
     // Assist guessed names that do not exist - status.code on spans, dt.service.request.failure_rate,

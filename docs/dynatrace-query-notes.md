@@ -738,6 +738,19 @@ capped actions (`dt.support.is_capped_duration`, `complete_reason` timeout: cut 
   backend there. Without the normal-request check, "no server span" read as "never reached the backend".
 - **user.events is the largest source.** That application read 5 GB per 5 minutes, 105.6 GB for four
   hours; the prompt keeps Assist to the problem window.
+- **Two kinds of RUM description, and Classic-only applications (1.0.137).** 74 RUM problems over 14 days
+  on four tenants. A "Web application" description carries figures in RUM Classic terms: action names as
+  the lower-cased request URL or "Load" (a page load: `user_action.type` "hard_navigation", named
+  "Load /path" in user.events), segments in its own words (Desktop Browser, Europe, Android 17), durations
+  not capped. P-2612735 said ~42 s for "Load in Europe"; user.events had 28 s with 31% of the actions cut
+  at 50 s - same direction, never the same number, so the prompt says not to reproduce it. A "Frontend"
+  description has no figures: a baseline on `dt.frontend.*` (the CLS of P-2612753 rested on 4-9 pages per
+  10 minutes). A web view application on tenant D had neither user.events nor `dt.frontend.*`: RUM Classic
+  only, so the prompt has Assist count user.events first. P-2612735 was also the day before P-2612757, at
+  nearly the same time, from the same continent.
+- **A service root cause keeps the service steps.** Applications among the affected entities switched the
+  prompt to RUM steps even when Davis named a service as the root cause (P-2612596, 15 affected; one on
+  diw85600). Those applications are now listed as impacted, and the steps are the service ones.
 
 ### Analyze problem as a workflow
 
