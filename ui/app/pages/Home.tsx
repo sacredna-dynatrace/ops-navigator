@@ -254,7 +254,8 @@ export const Home = () => {
    * small block, to trace a path across the tiers. Remembered per browser.
    */
   const [mapCanvas, setMapCanvas] = useState<MapCanvas>("overview");
-  const [showUnconnected, setShowUnconnected] = useState(false);
+  /** On by default, as the service flow shows its no-call services: a node without a relationship is still inventory to see. */
+  const [showUnconnected, setShowUnconnected] = useState(true);
   const [fitCap, setFitCap] = useState(() => readCap(FIT_CAP_KEY));
   const overview = useMemo(() => trafficOverviewLayout(map.nodes, map.edges, { serviceFilter, unconnected: showUnconnected, perColumn: mapCanvas === "fit" ? fitCap : 0 }), [fitCap, map.edges, map.nodes, mapCanvas, serviceFilter, showUnconnected]);
   /** With a node selected, Overview and Fit to width draw only its path - as the service flow's switch. Top N already focuses on it. */
