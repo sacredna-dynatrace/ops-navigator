@@ -330,6 +330,28 @@ devices (`kjw-lab-win`, 2 alerts) disappeared from the count. Concatenate it dir
 The same construct worked on `dt.davis.events`, which suggests the field is scalar there. Check the
 shape per table rather than assuming.
 
+### Problems on entities the traffic map does not draw
+
+The map turns a node red when an open problem names its entity (`affected_entity_ids` or
+`dt.entity.host`). Many problems name something the map never draws: an AWS RDS instance, a Lambda
+function, a custom device, a whole Kubernetes cluster, a queue, a synthetic monitor. On tenant B an
+Aurora reader replica was a problem's root cause and its only affected entity; no service has
+`runs_on` to it, so nothing could turn red and the map looked healthy. Over 7 days: tenant B had
+8 Lambda, 5 RDS and 1 environment problem; tenant A 13 Kubernetes workload, 2 custom device,
+1 cluster and 1 queue problem.
+
+Two things handle it (1.0.139):
+
+- **Workloads count their own problems.** A Kubernetes workload problem names
+  `CLOUD_APPLICATION-...`, never a pod. The service-to-workload query carries
+  `dt.entity.cloud_application`, and a workload node counts the distinct problem ids of its pods and
+  of its cloud applications, so one problem on both is counted once. Only workloads with service
+  traffic in the window get the id: on tenant A, 2 of 5 workloads with problems had it.
+- **A line under the map lists the rest.** The open-alerts query also collects `problem_ids` per
+  entity; a problem none of whose entities is drawn is listed with the entity types and a link to
+  Blast radius. A custom-device problem that also names its host is not listed when the host is
+  drawn - the host is already red.
+
 ### `dt.davis.events` is not `dt.davis.problems`
 
 `dt.davis.events` holds raw Davis events - "Process unavailable", "Monitoring not available" -

@@ -226,13 +226,18 @@ const rumErrorsQuery = (timeframe: ResolvedTimeframe) => `timeseries e = sum(dt.
  * Davis writes one record per state change, so `countDistinct(display_id)` collapses a problem's
  * lifecycle to one. `ACTIVE` is what an alert badge means: a problem that opened and closed inside
  * the window is history, not a current impact.
+ *
+ * `problem_ids` lets the traffic map count a workload's problems once across its pods and the
+ * workload itself, and name the open problems that reach no node at all - an AWS RDS instance, a
+ * Lambda function, a custom device: P-2612766 on tenant B named only an RDS instance and left the
+ * map without a red node and without a word.
  */
 export const affectedEntitiesQuery = (timeframe: ResolvedTimeframe) => `fetch dt.davis.problems, ${timeWindow(timeframe)}
 | filter event.status == "ACTIVE" and dt.davis.is_duplicate == false
 | fieldsAdd ids = arrayConcat(coalesce(affected_entity_ids, array()), coalesce(dt.entity.host, array()))
 | expand ids
 | filter isNotNull(ids)
-| summarize alerts = countDistinct(display_id, precision: 9), by: { entity_id = toString(ids) }
+| summarize { alerts = countDistinct(display_id, precision: 9), problem_ids = collectDistinct(display_id, maxLength: 50) }, by: { entity_id = toString(ids) }
 | sort alerts desc
 | limit 25000`;
 
@@ -616,12 +621,16 @@ const problemsQuery = (timeframe: ResolvedTimeframe) => `fetch dt.davis.problems
  * `dt.entity.kubernetes_cluster`, so every request was filtered out and a service that plainly ran
  * in a workload got a relationship line instead of a band. The classic entities' names are the
  * fallback; on the reference tenant they equal the `k8s.*` values exactly.
+ *
+ * `cloud_app` is the classic workload id (`CLOUD_APPLICATION-…`). A problem raised on the workload
+ * names it, not a pod, so without it the workload node stayed grey (13 such problems in a week on
+ * tenant A, 7 on diw85600). Only workloads with service traffic in the window get it.
  */
 const serviceWorkloadQuery = (timeframe: ResolvedTimeframe) => `timeseries requests = sum(dt.service.request.count, default: 0, scalar: true), by: { dt.entity.service, k8s.cluster.name, k8s.namespace.name, k8s.workload.name, dt.entity.cloud_application, dt.entity.kubernetes_cluster, failed }, ${timeWindow(timeframe)}
 | fieldsAdd workload = coalesce(k8s.workload.name, entityName(dt.entity.cloud_application, type: "dt.entity.cloud_application"))
 | fieldsAdd cluster = coalesce(k8s.cluster.name, entityName(dt.entity.kubernetes_cluster, type: "dt.entity.kubernetes_cluster"))
 | filter isNotNull(workload) and requests > 0
-| fields service_id = dt.entity.service, cluster, namespace = k8s.namespace.name, workload, failed, requests
+| fields service_id = dt.entity.service, cluster, namespace = k8s.namespace.name, workload, cloud_app = dt.entity.cloud_application, failed, requests
 | sort requests desc
 | limit ${EDGE_LIMIT}`;
 
@@ -663,6 +672,21 @@ const podScope = (cluster: string, namespace: string) => [cluster, namespace].fi
 const workloadNodeId = (scope: string, workload: string) => `workload-${scope}/${workload}`;
 /** Node ids carry a column prefix; the alert map is keyed on the bare Dynatrace entity id. */
 const entityIdOf = (nodeId: string) => nodeId.replace(/^(rum|service|paas|infrastructure)-/, "");
+
+/** An open problem none of whose entities the map draws, with what it names ("AWS RDS"). */
+export type OffMapProblem = { id: string; types: string[] };
+const ENTITY_TYPE_LABELS: Record<string, string> = {
+  RELATIONAL_DATABASE_SERVICE: "AWS RDS", AWS_LAMBDA_FUNCTION: "AWS Lambda", CUSTOM_DEVICE: "custom device",
+  CLOUD_APPLICATION: "Kubernetes workload", CLOUD_APPLICATION_INSTANCE: "Kubernetes pod", KUBERNETES_CLUSTER: "Kubernetes cluster",
+  QUEUE: "queue", SYNTHETIC_TEST: "synthetic monitor", HTTP_CHECK: "synthetic monitor", ENVIRONMENT: "environment",
+  APPLICATION: "web application", MOBILE_APPLICATION: "mobile application", SERVICE: "service", HOST: "host", DISK: "disk",
+  PROCESS_GROUP: "process group", PROCESS_GROUP_INSTANCE: "process", OS_SERVICE: "OS service",
+};
+/** "RELATIONAL_DATABASE_SERVICE-B7B4…" -> "AWS RDS"; an unknown type by its own name. */
+const entityTypeLabel = (entityId: string) => {
+  const type = entityId.replace(/-[0-9A-F]+$/, "");
+  return ENTITY_TYPE_LABELS[type] ?? type.toLowerCase().replace(/_/g, " ");
+};
 
 const addNode = (nodes: Map<string, TopologyNode>, node: TopologyNode) => {
   const existing = nodes.get(node.id);
@@ -1002,6 +1026,12 @@ export const useTopologyData = (timeframe: Timeframe, refreshedAt: number, sortB
     const id = text(record, "entity_id");
     return id ? [[id, numeric(record, "alerts")] as const] : [];
   })), [affectedEntities.data]);
+  /** The open problems naming each entity, by display id. */
+  const problemIdsByEntity = useMemo(() => new Map<string, string[]>(records(affectedEntities.data).flatMap((record) => {
+    const id = text(record, "entity_id");
+    const ids = Array.isArray(record.problem_ids) ? record.problem_ids.map(String).filter(Boolean) : [];
+    return id ? [[id, ids] as const] : [];
+  })), [affectedEntities.data]);
   const data = useMemo<TopologyData>(() => {
     const nodes = new Map<string, TopologyNode>();
     const edges = new Map<string, TopologyEdge>();
@@ -1121,7 +1151,7 @@ export const useTopologyData = (timeframe: Timeframe, refreshedAt: number, sortB
       const namespace = text(record, "namespace");
       const exact = workloadNodeId(podScope(text(record, "cluster"), namespace), workload);
       const targetId = workloadIds.has(exact) ? exact : byNamespace.get(`${namespace}/${workload}`) ?? exact;
-      return [{ serviceId: `service-${serviceId}`, targetId, perMinute: numeric(record, "requests") / minutes, failed }];
+      return [{ serviceId: `service-${serviceId}`, targetId, perMinute: numeric(record, "requests") / minutes, failed, cloudApp: text(record, "cloud_app") }];
     });
     const failureRates = new Map(records(serviceHealth.data).flatMap((record) => {
       const requests = numeric(record, "requests");
@@ -1145,13 +1175,48 @@ export const useTopologyData = (timeframe: Timeframe, refreshedAt: number, sortB
      * pod on the map (OneAgent in containers, no Kubernetes integration), and the workload band was
      * then dropped for want of a node - so those services reached neither column.
      */
+    /**
+     * A workload's problems: its pods' and the workload's own (classic `CLOUD_APPLICATION-…`, from the
+     * traffic rows), counted once by problem id - one problem can name the workload and a pod.
+     */
+    const cloudApps = new Map<string, Set<string>>();
+    for (const { cloudApp, targetId } of flows) {
+      if (!cloudApp || !workloadIds.has(targetId)) continue;
+      cloudApps.set(targetId, (cloudApps.get(targetId) ?? new Set<string>()).add(cloudApp));
+    }
+    const podEntity = new Map(data.nodes.map((node) => [node.id, node.entityId ?? entityIdOf(node.id)] as const));
+    for (const node of grouped.nodes) {
+      const own = cloudApps.get(node.id);
+      if (!own || !node.members) continue;
+      const ids = new Set([...node.members.map((member) => podEntity.get(member) ?? ""), ...own].flatMap((entity) => problemIdsByEntity.get(entity) ?? []));
+      node.problems = ids.size;
+      node.entityIds = [...own];
+    }
     const onWorkload = new Set(flows.filter((flow) => workloadIds.has(flow.targetId)).map((flow) => flow.serviceId));
     const placed = addProcessGroups(grouped, records(serviceProcess.data), onWorkload, problemsByEntity);
     // Process-group rates only weight edges the placement drew, never create new ones.
     const drawn = new Set(placed.edges.map((edge) => edge.id));
     const placedProcessFlows = processFlows.filter((flow) => drawn.has(`hosting:${flow.serviceId}->${flow.targetId}`));
     return addExternalCallers(inferSinglePlacement(addMeasuredTraffic(placed, [...flows, ...placedProcessFlows]), failureRates), callers, failureRates);
-  }, [data, entryServices.data, entryServices.error, problemsByEntity, resolved.seconds, serviceHealth.data, serviceProcess.data, serviceProcessTraffic.data, serviceWorkload.data]);
+  }, [data, entryServices.data, entryServices.error, problemIdsByEntity, problemsByEntity, resolved.seconds, serviceHealth.data, serviceProcess.data, serviceProcessTraffic.data, serviceWorkload.data]);
+
+  /**
+   * Open problems that reach no node of the map: every entity they name (and its host) is one the map
+   * does not draw. Shown as a line under the map instead of nowhere.
+   */
+  const offMap = useMemo<OffMapProblem[]>(() => {
+    const drawn = new Set<string>();
+    for (const node of [...data.nodes, ...map.nodes]) {
+      drawn.add(node.entityId ?? entityIdOf(node.id));
+      for (const entity of node.entityIds ?? []) drawn.add(entity);
+      for (const process of node.processes ?? []) { drawn.add(process.classicId); if (process.hostId) drawn.add(process.hostId); }
+    }
+    const byProblem = new Map<string, string[]>();
+    for (const [entity, problems] of problemIdsByEntity) for (const problem of problems) byProblem.set(problem, [...(byProblem.get(problem) ?? []), entity]);
+    return [...byProblem].filter(([, entities]) => !entities.some((entity) => drawn.has(entity)))
+      .map(([id, entities]) => ({ id, types: [...new Set(entities.map(entityTypeLabel))] }))
+      .sort((a, b) => b.id.localeCompare(a.id));
+  }, [data.nodes, map.nodes, problemIdsByEntity]);
 
   /** Map node id to its classic tags ("key:value" or "key"). Services without tags are absent. */
   const serviceTags = useMemo(() => new Map<string, string[]>(records(entryServices.data).flatMap((record) => {
@@ -1218,6 +1283,8 @@ export const useTopologyData = (timeframe: Timeframe, refreshedAt: number, sortB
      * prefix off a node id to look an entity up.
      */
     problemsByEntity,
+    /** Open problems on entities the map does not draw (an RDS instance, a Lambda function). */
+    offMap,
     kubernetes,
     processes,
     /**

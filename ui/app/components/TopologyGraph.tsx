@@ -17,6 +17,8 @@ export type TopologyNode = {
    * because their metrics are, so without this they could never match the alert map.
    */
   entityId?: string;
+  /** Further classic ids the node stands for: a workload's `CLOUD_APPLICATION-…`, which its problems name. */
+  entityIds?: string[];
   /** Open problems affecting this entity, for the "Problems first" ordering. */
   problems?: number;
   /** `k8s.workload.name` of a pod, which is what the map groups pods by. */
