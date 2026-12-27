@@ -475,7 +475,18 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     // P-2611388: the SRE agent sampled failed spans with a limit, reported ":9079 - 2 POST spans" and
     // missed 1,547 failed calls to one external IP that started before the scan it blamed; and it put
     // per-minute counts two minutes late, which made the scan look like the cause.
-    "Failed spans: count them over the whole window for every affected service, grouped by server.address (summarize count()) - never judge from a limited sample. Timeseries values belong to the start of their interval: report each value at its bucket's start time.",
+    // P-2612600 on tenant D: a 0.87% "Failure rate increase" was 4 failed requests out of 4 on an
+    // endpoint with about 40 a day - the rate alone read like an outage. Counting per endpoint with
+    // its requests is what shows it.
+    "Failed spans: count them over the whole window for every affected service, grouped by server.address and endpoint.name, with each endpoint's requests beside its failures (summarize total = count(), failed = countIf(request.is_failed == true)) - never judge from a limited sample. Give the number of failed requests itself: a handful on a low-volume endpoint is a rate alert on few requests - say so. Timeseries values belong to the start of their interval: report each value at its bucket's start time.",
+    // Same problem: HTTP 200 spans failed on an exception. The wrapper (FrameworkServlet:1022) named
+    // the cause in exception.caused_by_id; the cause (an application class and line) had a null
+    // message, and the reason - a business error code ("already requested") - was
+    // only in the log line carrying the span's trace.id.
+    "Why a request failed: dt.failure_detection.results[0][reason] (exception, or an HTTP status). For an exception, expand span.events and follow exception.caused_by_id to the innermost exception: report its exception.type, exception.file.full and exception.line_number. Its message can be null - then the reason is in the logs with that trace_id (fetch logs | filter trace_id == the span's trace.id).",
+    // Two users each sent the same request twice, 3-4 s apart: a double tap or an app retry.
+    "Impact: count who sent the failed requests (distinct users, devices or client.ip, from those logs or spans). The same few senders repeating within seconds is a retry or a double tap, not many users failing.",
+    "A business validation failure - an exception or HTTP 200 with a business error code in the logs - is not an infrastructure fault: the remediation is in the code (return the result instead of throwing, make the request idempotent, block double submits in the client), or in the service's failure detection (treat that exception as expected) and the anomaly detection's sensitivity; check the infrastructure only if the evidence points there.",
     `Known here: ${[
       rum ? "user.events time = start_time" : "",
       "failed span = span.status_code == \"error\" or request.is_failed == true",

@@ -774,6 +774,21 @@ capped actions (`dt.support.is_capped_duration`, `complete_reason` timeout: cut 
   prompt to RUM steps even when Davis named a service as the root cause (P-2612596, 15 affected; one on
   diw85600). Those applications are now listed as impacted, and the steps are the service ones.
 
+### Small failure-rate alerts: count, reason, sender (1.1.1)
+
+Compared with Dynatrace's own Explain problem on a tenant D "Failure rate increase" (0.87%), the
+prompt missed four things, now one line each:
+
+- **The count.** It was 4 failed requests out of 4 on an endpoint with about 40 a day. Failed spans
+  are grouped by `endpoint.name` as well as `server.address`, with each endpoint's requests.
+- **The reason.** `dt.failure_detection.results[0][reason]` was `exception` on HTTP 200 spans.
+  `span.events` held the wrapper and, through `exception.caused_by_id`, the application frame -
+  whose message was null. The reason was only in the log line with the span's `trace_id` (logs on
+  that tenant carry it).
+- **The senders.** Two users, each sending the same request twice 3-4 s apart: a retry, not an outage.
+- **The remediation.** A business validation failure is fixed in code or in failure detection and
+  anomaly sensitivity, not in the infrastructure.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the
