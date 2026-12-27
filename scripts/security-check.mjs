@@ -333,7 +333,7 @@ function checkLifecycle(name, records, now, window) {
   checkPrompts(name, findings, span);
   for (const finding of findings) {
     const lines = evidence.evidenceLines(finding, span);
-    if (!/^fetch dt\.entity\.(host|process_group_instance)\n/.test(lines.query)) fail(`${name}: ${finding.subject} evidence does not read the entities`);
+    if (!/^fetch dt\.entity\.(host|process_group_instance), from: now\(\) - 30m, to: now\(\)\n/.test(lines.query)) fail(`${name}: ${finding.subject} evidence does not read the entities running now, as the table does`);
     if (analysis.analysisQueries(finding, span).length !== 1) fail(`${name}: ${finding.subject} Assist runs more than its panel's query`);
     if (!analysis.KIND_QUESTIONS[finding.kind]) fail(`${name}: ${finding.kind} has no Assist questions of its own`);
   }

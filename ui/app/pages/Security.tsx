@@ -470,7 +470,7 @@ const StatusBar = ({ children, scans, limit, sources, window, messages, buckets,
           <li>{buckets.length > 0
             ? `인증 로그(Windows·Linux·패턴)는 버킷 ${buckets.join(", ")}만 읽습니다.`
             : "인증 로그(Windows·Linux·패턴)는 모든 버킷에서 찾습니다. Grail은 그 시간의 로그 블록을 함께 읽어서, 인증 로그를 OpenPipeline으로 전용 버킷에 보내고 Settings → Ops Navigator에 버킷 이름을 적으면 읽는 양이 크게 줄어듭니다."}</li>
-          <li>S/W 수명주기: 지금(최근 2시간) 실행 중인 런타임 프로세스{lifecycle ? ` ${lifecycle.processes.toLocaleString()}개와 호스트 ${lifecycle.hosts.toLocaleString()}대의 OS` : "와 호스트 OS"}를 endoflife.date 기준표로 판정합니다. 지원이 끝났으면 높음, 6개월 안에 끝나면 중간, 1년 안이면 낮음입니다. 기간 선택과 상관없고 로그를 읽지 않습니다.{lifecycle && lifecycle.osPython > 0 ? ` OS에 포함된 Python(/usr/bin/python) ${lifecycle.osPython}개는 OS의 지원 기간을 따르므로 따로 보지 않습니다.` : ""}
+          <li>S/W 수명주기: 지금(최근 30분) 실행 중인 런타임 프로세스{lifecycle ? ` ${lifecycle.processes.toLocaleString()}개와 호스트 ${lifecycle.hosts.toLocaleString()}대의 OS` : "와 호스트 OS"}를 endoflife.date 기준표로 판정합니다. 지원이 끝났으면 높음, 6개월 안에 끝나면 중간, 1년 안이면 낮음입니다. 기간 선택과 상관없고 로그를 읽지 않습니다.{lifecycle && lifecycle.osPython > 0 ? ` OS에 포함된 Python(/usr/bin/python) ${lifecycle.osPython}개는 OS의 지원 기간을 따르므로 따로 보지 않습니다.` : ""}
             {" "}기준표: {!lifecycle ? "-" : lifecycle.source === "bundled" ? `앱에 내장된 ${lifecycle.asOf} 표` : `endoflife.date에서 ${lifecycle.asOf}에 받은 표 (일주일마다 다시 받음${lifecycle.failed.length > 0 ? `, ${lifecycle.failed.join(", ")}는 내장 표` : ""})`}{lifecycleTable.error ? ` - 받지 못했습니다(${lifecycleTable.error}). 테넌트가 외부 연결을 제한하면 Settings → General → External requests에 endoflife.date를 추가하세요` : ""}.
             {" "}<Button size="condensed" disabled={lifecycleTable.isRefreshing} onClick={lifecycleTable.refresh}>{lifecycleTable.isRefreshing ? "기준표 받는 중…" : "기준표 다시 받기"}</Button>
           </li>
@@ -650,7 +650,7 @@ export const Security = () => {
             const counts = countFindings(items, triage.triageOf);
             return (
               <button key={item} type="button" className={`security-tile${category === item ? " security-tile-active" : ""}${counts.openHigh > 0 ? " security-tile-high" : ""}`} onClick={() => setCategory(category === item ? null : item)} aria-pressed={category === item}>
-                <span className="security-tile-title">{CATEGORY_TITLES[item]}</span>
+                <span className="security-tile-title">{CATEGORY_TITLES[item]}{item === "lifecycle" && <span className="security-tile-scope"> · 현재 기준</span>}</span>
                 <CountLines counts={counts} isLoading={isLoading && items.length === 0} />
               </button>
             );

@@ -1684,6 +1684,11 @@ host OS running now, `securityLifecycle.ts` judges them against one table taken 
 - **Four-part versions read as addresses.** `21.0.13.1` and `10.1.31.0` match an IPv4 pattern: the Assist masker would
   have turned them into `ip-1`, and Assist refuses prompts with addresses. The core shows them as `21.0.13+1` and
   `10.1.31`; the masker keeps `version:a.b.c.d` as `a.b.c+d`.
+- **"Running now" is 30 minutes (1.0.140, 2026-12-27), not the page's timeframe.** It was two hours, which kept a
+  replaced version listed that long. Measured on two tenants: `lifetime[end]` of running processes was under 15 minutes
+  old (59 and 915); 30 minutes dropped 9 and 2, none with a CPU sample in the last 10 minutes. No host with a
+  runtime was lost. The host OS rows and the evidence queries use the same 30 minutes, the evidence with `to: now()`
+  as well: with the page's timeframe it listed replaced processes the table no longer had.
 - **Not in the briefing yet.** `LIFECYCLE_QUERY` is generated beside `SECURITY_QUERIES`, not in it, and "lifecycle" is
   only a type in securitySignals.ts: the weekly template, which carries both whole, stays as it was (v8).
 

@@ -244,6 +244,12 @@ const LIFECYCLE_TYPES: Record<string, string> = {
 };
 
 /**
+ * lifecycle.dql's "running now", whatever the page's timeframe: with a longer one the evidence listed processes
+ * the table no longer has. Both ends, or a timeframe that ended yesterday would put the start after the end.
+ */
+const RUNNING_NOW = ", from: now() - 30m, to: now()";
+
+/**
  * A lifecycle finding's processes (or hosts, for an OS): what runs where, at which version - from the
  * entities, not logs. The key's second part is software, os or unknown; the third the product (the
  * technology for unknown).
@@ -252,13 +258,13 @@ const lifecycleQuery = (finding: SecFinding): { id: string; name: string; note: 
   const [, scope, product] = finding.key.split("|");
   const hosts = set(finding.hosts.slice(0, 50));
   if (scope === "os") {
-    return { id: "hosts", name: "호스트 OS", note: "호스트별 OS 버전, 50대까지", query: `fetch dt.entity.host\n| filter in(entity.name, ${hosts})\n| fields host = entity.name, osVersion, hostGroupName\n| sort host asc\n| limit 100` };
+    return { id: "hosts", name: "호스트 OS", note: "최근 30분 기준 호스트별 OS 버전, 50대까지", query: `fetch dt.entity.host${RUNNING_NOW}\n| filter in(entity.name, ${hosts})\n| fields host = entity.name, osVersion, hostGroupName\n| sort host asc\n| limit 100` };
   }
   const type = scope === "unknown" ? product : LIFECYCLE_TYPES[product] ?? product;
   const tech = q(`type:${type},`);
   return {
-    id: "processes", name: "프로세스와 버전", note: "이 기술을 쓰는 프로세스, 호스트 50대까지",
-    query: `fetch dt.entity.process_group_instance\n| filter iAny(startsWith(softwareTechnologies[], ${tech}))\n| fieldsAdd host = entityName(belongs_to[dt.entity.host], type: "dt.entity.host")\n| filter in(host, ${hosts})\n| fields host, process = entity.name, technology = iCollectArray(if(startsWith(softwareTechnologies[], ${tech}), softwareTechnologies[]))\n| sort host asc\n| limit 100`,
+    id: "processes", name: "프로세스와 버전", note: "최근 30분에 이 기술을 쓴 프로세스, 호스트 50대까지",
+    query: `fetch dt.entity.process_group_instance${RUNNING_NOW}\n| filter iAny(startsWith(softwareTechnologies[], ${tech}))\n| fieldsAdd host = entityName(belongs_to[dt.entity.host], type: "dt.entity.host")\n| filter in(host, ${hosts})\n| fields host, process = entity.name, technology = iCollectArray(if(startsWith(softwareTechnologies[], ${tech}), softwareTechnologies[]))\n| sort host asc\n| limit 100`,
   };
 };
 

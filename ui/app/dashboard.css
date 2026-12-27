@@ -596,6 +596,7 @@
 .security-group .security-open strong { font-size: 17px; }
 .security-counts { font-size: 12px; }
 .security-tile-title { font-size: 12px; font-weight: 700; color: var(--dashboard-muted); }
+.security-tile-scope { font-weight: 400; }
 .security-tile-high { border-left: 4px solid var(--ops-critical-ink); }
 .security-tile-active { outline: 2px solid var(--ops-teal); }
 .security-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

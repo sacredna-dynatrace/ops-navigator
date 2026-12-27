@@ -1,13 +1,14 @@
 // The Security page's software lifecycle (S/W 수명주기): every process running a runtime whose support
 // ends (Java, Node.js, PHP, Python, nginx, Apache httpd, Tomcat, .NET), and every host's OS - judged
 // against the lifecycle table in securityLifecycle.ts. Entities, not logs: half a MB on tenant D.
-// The last two hours, as "running now": a host upgraded this morning shows its new version only.
+// The last 30 minutes, as "running now", whatever the page's timeframe: a longer window also returns
+// processes an upgrade has already replaced. A running one was last seen under 15 minutes ago (two tenants).
 // The version is not always where the process list keeps it: Amazon Corretto Java came without one in
 // process.software_technologies.os on 34 hosts of tenant D, but had it in the Java code module's list
 // (process.software_technologies.java) on 29 and in the classic entity's softwareTechnologies on all
 // 34; embedded Tomcat (Spring Boot) is only in the Java list. So every list goes along and the page
 // takes the first version it finds. Python and .NET Core in containers have none anywhere.
-smartscapeNodes "PROCESS", from: now() - 2h
+smartscapeNodes "PROCESS", from: now() - 30m
 | filter iAny(in(process.software_technologies.os[][type], {"JAVA", "NODE_JS", "PHP", "NGINX", "PYTHON", "APACHE_TOMCAT", "DOTNET", "APACHE_HTTP_SERVER"}))
 | fields row = "process", host = host.name, group = dt.host_group.id, classic = id_classic, name, exe = process.metadata[EXE_PATH],
     container = isNotNull(process.metadata[CONTAINER_IMAGE_NAME]),
@@ -26,7 +27,7 @@ smartscapeNodes "PROCESS", from: now() - 2h
 | fieldsRemove hostId
 // Every host's OS, and its host group for the processes Smartscape gave none.
 | append [
-    fetch dt.entity.host
+    fetch dt.entity.host, from: now() - 30m
     | fields row = "host", host = entity.name, group = hostGroupName, osType, osVersion
   ]
 | limit 25000
