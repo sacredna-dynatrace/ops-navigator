@@ -789,6 +789,22 @@ prompt missed four things, now one line each:
 - **The remediation.** A business validation failure is fixed in code or in failure detection and
   anomaly sensitivity, not in the infrastructure.
 
+### Database service slowdowns (1.1.2)
+
+From a tenant D "Response time degradation" on a SQL Server database service (p90 276 ms against a
+3 ms baseline, five minutes, no failures):
+
+- **A database service's id is not in `dt.entity.service`.** It is on the callers' client spans, in
+  `supportability.external.dt.entity.service`. Filtering the usual field returns 0 rows, no error.
+- **Compare callers.** By caller and 5 minutes, two callers went from p90 14 and 2 ms to 93 and
+  82 ms in the same bucket: that points to the database, not to either caller.
+- **Compare statements by procedure name.** `db.query.text` was `NAME` from one driver and
+  `{CALL NAME (?, ...)}` from the other. A second procedure, which Davis did not name, slowed in the
+  same bucket (1.2 s at most), so the cause was not one procedure's plan alone.
+- **The server can be found by IP**: `server.resolved_ips` on the span, `ipAddress` on
+  `dt.entity.host`. Here the host was `isMonitoringCandidate == true` - seen, without OneAgent - and
+  had no metrics, so the cause inside the database stays unconfirmed and the answer must say so.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the

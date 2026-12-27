@@ -484,6 +484,15 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     // message, and the reason - a business error code ("already requested") - was
     // only in the log line carrying the span's trace.id.
     "Why a request failed: dt.failure_detection.results[0][reason] (exception, or an HTTP status). For an exception, expand span.events and follow exception.caused_by_id to the innermost exception: report its exception.type, exception.file.full and exception.line_number. Its message can be null - then the reason is in the logs with that trace_id (fetch logs | filter trace_id == the span's trace.id).",
+    // P-2612601 on tenant D: a database service slowed for five minutes. Its id is on no span's
+    // dt.entity.service, only on the callers' client spans, so the obvious filter returns 0 rows. Two
+    // callers slowed at once, on one procedure each driver wrote its own way (NAME, {CALL NAME (?)}) and
+    // on a second one Davis did not name. Its server was known to Dynatrace by IP but had no
+    // OneAgent, and Dynatrace's own analysis did not find it. 8107% was 276 ms against 3 ms.
+    "Database service (its calls have db.system): filter spans by supportability.external.dt.entity.service == its id - dt.entity.service there is the caller, so filtering that by the database's id returns 0 rows.",
+    "- Slowdown: p90 and max duration and calls per 5 minutes over the window, by dt.service.name (the caller) and db.query.text, compared with the minutes before the start; give the slowest call's trace.id. Drivers write one procedure differently (NAME or {CALL NAME (?)}): compare by procedure name. Several callers slowing at once points to the database, one caller alone to that caller; several statements slowing together points to something they share (locks, server load), one statement alone to its own plan or locks. Check the other statements too, not only the one Davis names.",
+    "- Its server: take server.resolved_ips from those spans, then fetch dt.entity.host | filter in(\"the IP\", ipAddress) | fields id, entity.name, isMonitoringCandidate. With OneAgent, check that host's CPU, memory and disk in the window. isMonitoringCandidate == true, or no host found, means no host metrics: say the cause inside the database is unconfirmed, and list what to check there as candidates, not findings (blocking and locks, wait statistics, a changed execution plan, jobs or backups at that time).",
+    "Any slowdown: give the absolute response times beside the percentage. A large percentage over a baseline of a few ms with no failures can be a small delay - say so, and offer a minimum absolute threshold in the anomaly detection as a remediation.",
     // Two users each sent the same request twice, 3-4 s apart: a double tap or an app retry.
     "Impact: count who sent the failed requests (distinct users, devices or client.ip, from those logs or spans). The same few senders repeating within seconds is a retry or a double tap, not many users failing.",
     "A business validation failure - an exception or HTTP 200 with a business error code in the logs - is not an infrastructure fault: the remediation is in the code (return the result instead of throwing, make the request idempotent, block double submits in the client), or in the service's failure detection (treat that exception as expected) and the anomaly detection's sensitivity; check the infrastructure only if the evidence points there.",
@@ -492,7 +501,7 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       "failed span = span.status_code == \"error\" or request.is_failed == true",
       "failure rate = dt.service.request.failure_count / dt.service.request.count",
       // Lambda: faas.invoked_name and server.address lambda.<region>.amazonaws.com on the callers' client spans (tenant B).
-      "services with no process - external WEB_REQUEST_SERVICE or AWS Lambda - have no spans of their own: their calls are client spans on the callers, by server.address or faas.invoked_name (the Lambda function name)",
+      "services with no process - databases, external WEB_REQUEST_SERVICE or AWS Lambda - have no spans of their own: their calls are client spans on the callers, by supportability.external.dt.entity.service (the service's id), server.address or faas.invoked_name (the Lambda function name)",
       "names missing from Smartscape are in dt.entity.*",
     ].filter(Boolean).join("; ")}.`,
     // From the SRE Agent's Dynatrace Intelligence prompt. Recurrence decides most custom threshold
