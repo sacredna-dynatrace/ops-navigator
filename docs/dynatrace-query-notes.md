@@ -818,6 +818,20 @@ From a tenant B "User action duration degradation" (user action Xhr in Californi
 - **"Xhr" is not a URL** but all XHR actions, and a state is `geo.region.name`.
 - Whether that session made Davis's 53 s is unproven: Davis used RUM Classic's figures.
 
+### A country that is slow at the same hours every day (1.1.4)
+
+Four "User action duration degradation" problems in three days on tenant B named the same XHR, whose
+backend answered in 30-70 ms without failures. In three of them the slow requests came mostly from one
+country's desktop Chrome; the fourth stayed unexplained.
+
+- **`dt.frontend.request.duration` by `geo.country.iso_code` shows it at no scan cost.** By hour, that
+  country was slow daily from 20:00 to 02:00 UTC: first byte 2.2 s against 0.4 s by day, with the
+  neighbouring countries unchanged. The metric also carries `dt.rum.application.entity`,
+  `browser.name`, `device.type` and `dt.rum.user_type`.
+- **Units differ**: the metric is in milliseconds, `user.events` durations are in nanoseconds.
+- Most of that traffic had no `client.isp` or a hosting-like one. That suggests proxies or automated
+  clients and proves neither.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the
