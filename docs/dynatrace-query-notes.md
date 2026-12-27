@@ -805,6 +805,19 @@ From a tenant D "Response time degradation" on a SQL Server database service (p9
   `dt.entity.host`. Here the host was `isMonitoringCandidate == true` - seen, without OneAgent - and
   had no metrics, so the cause inside the database stays unconfirmed and the answer must say so.
 
+### RUM durations that are not slow responses (1.1.3)
+
+From a tenant B "User action duration degradation" (user action Xhr in California, 53 s against 3.5 s):
+
+- **`duration` can include the time a page was suspended.** 11 requests of 162 s, all from one iPhone
+  session, started and ended together. The two read in full had `performance.response_end` at 0.4 s and
+  `visibility.state` "background". Compare `response_end` with `duration` before calling a request slow.
+- **Count the sessions behind slow requests.** Without that session and the SSE connections, no
+  request in the segment passed 10 s during the problem.
+- **SSE connections last about 900 s** with status 0 or not, at the same rate before and during.
+- **"Xhr" is not a URL** but all XHR actions, and a state is `geo.region.name`.
+- Whether that session made Davis's 53 s is unproven: Davis used RUM Classic's figures.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the
