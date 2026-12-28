@@ -853,7 +853,7 @@ analyses on tenant B read 67-175 GB each, mostly in a few unsampled queries over
   1.95 s: the verdict held, the "0 over 10 s" did not. The problem's own minutes are now read unsampled
   when the sample is small, and maxima only come from there.
 - **`dt.frontend.request.*` finds the segment for 0 bytes**: around P-2612784 the slow country had
-  p90 14.4 s against 0.45 s at home. The prompt starts there, and reads unsampled at most 10 minutes.
+  p90 14.4 s against 0.45 s at home. The prompt starts there, and reads unsampled at most 15 minutes.
 
 ### A duration compared with a number is never true (1.1.7)
 
@@ -867,6 +867,22 @@ Assist wrote the number form in both runs on P-2612861 and reported "0 over 10 s
 reason for the first 0. The prompt had said that these durations are nanoseconds, which invites the number;
 it now asks for duration literals. The same answer said that slow requests concentrated in VPN-like ISPs:
 3 of the 17 over 1 s. It now has to give such counts.
+
+### One unsampled query, and the segment Davis names (1.1.9)
+
+P-2612873 (14 minutes on a weekday morning) read 48.9 GB with the 1.1.8 prompt: 29.4 GB in two unsampled
+reads of the same 14 minutes, 10.7 GB in unsampled spans over 88 minutes, the rest sampled. Dynatrace's own
+"Explain problem" read 291.7 GB on it, with no sampling and 17 queries on `user.events`.
+
+- **One unsampled query, for the records over 2 s only.** Counts, p50 and p90 come from the 10% sample.
+  Shortening the range instead would have lost the slowest request (35.6 s): it came 31 seconds after the
+  five minutes read as a check. Backend counts and percentiles use `samplingRatio: 10` too. Expected
+  for the same problem: about 25 GB (calculated, not measured).
+- **A slow segment that Davis did not name is a separate finding.** Davis named South Korea, Asia and
+  desktop browsers; both answers explained the alert with another country, slow every day at those hours. The
+  coincidence in time is no evidence of a cause.
+- **The Verdict is a summary of at most four lines**: what is happening, impact, cause, what to do. The
+  heading stays "Verdict", because the workflow drops what stands before it.
 
 ### Keeping the prompt short (1.1.8)
 
