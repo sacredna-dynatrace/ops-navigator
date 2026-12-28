@@ -884,6 +884,23 @@ reads of the same 14 minutes, 10.7 GB in unsampled spans over 88 minutes, the re
 - **The Verdict is a summary of at most four lines**: what is happening, impact, cause, what to do. The
   heading stays "Verdict", because the workflow drops what stands before it.
 
+### Counts with the records, and backend counts from metrics (1.1.10)
+
+The same problem read 39.1 GB with the 1.1.9 prompt. Sampled spans saved 9.4 GB, but Assist read the 14
+minutes unsampled a second time (14.7 GB), only to count the 90 slow records per country.
+
+- **One result holds the counts and the slowest records**: `summarize` by country with
+  `collectArray(record(...), maxLength: 20)` after `sort duration desc` keeps the slowest first. A list
+  alone invites a second query for the counts.
+- **Name the fields.** "phases" in the field list was left out of the query; the four
+  `performance.*` fields are written out now.
+- **Stored spans are not requests.** Spans of the endpoint fell to 42% of the time before, at ratio 10 and
+  unsampled alike, and the answer reported fewer requests. `dt.service.request.count` rose by 36%
+  (36,962 to 50,144). The metric has the failures and percentiles by `endpoint.name` too, for 0 bytes,
+  and keeps an endpoint without failures in the result.
+- **Prevention must fit the alert.** A minimum absolute threshold was advised for a value of 32 s.
+- Expected for the same problem: about 23 GB (calculated, not measured).
+
 ### Keeping the prompt short (1.1.8)
 
 Rules added problem by problem had taken the RUM prompt to 14,054 characters. It is now about 8,000, and
