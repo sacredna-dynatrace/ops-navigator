@@ -845,9 +845,15 @@ analyses on tenant B read 67-175 GB each, mostly in a few unsampled queries over
   the same p50 and p90 per country. 31,120 sampled requests against about 3.2 million in the metric.
 - **It samples records, not sessions**: 31,120 requests came from 12,231 sessions. Do not multiply
   distinct sessions, and do not read one session or action from a sample. User actions were 233
-  records at 100, so one action's figures need 10.
-- **`dt.frontend.request.*` finds the segment for 0 bytes**: P-2612757's slow country had p90 14.4 s
-  against 0.45 s at home. The prompt starts there, and reads unsampled only 5 minutes of the segment.
+  records at 100, so one action's figures need 10, or no sampling at all.
+- **A sample cannot show that something slow is absent (1.1.6).** The first analysis with this prompt
+  (P-2612861, six minutes at night) read 3.2 GB of `user.events` in four queries, all sampled, plus 4.5 GB
+  of spans. It had 7 of the action's records at ratio 10, and reported a maximum of 3.44 s and no request
+  over 10 s. Unsampled (2.4 GB) there were 716 requests, one of 13.7 s, and 90 actions with a maximum of
+  1.95 s: the verdict held, the "0 over 10 s" did not. The problem's own minutes are now read unsampled
+  when the sample is small, and maxima only come from there.
+- **`dt.frontend.request.*` finds the segment for 0 bytes**: around P-2612784 the slow country had
+  p90 14.4 s against 0.45 s at home. The prompt starts there, and reads unsampled at most 10 minutes.
 
 ### Analyze problem as a workflow
 
