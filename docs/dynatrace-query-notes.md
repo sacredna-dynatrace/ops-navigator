@@ -868,6 +868,19 @@ reason for the first 0. The prompt had said that these durations are nanoseconds
 it now asks for duration literals. The same answer said that slow requests concentrated in VPN-like ISPs:
 3 of the 17 over 1 s. It now has to give such counts.
 
+### Keeping the prompt short (1.1.8)
+
+Rules added problem by problem had taken the RUM prompt to 14,054 characters. It is now about 8,000, and
+the service one 6,000 (from 7,000), with the rules kept:
+
+- **A line goes in only where it applies.** Database, failure-reason, sender and business-validation advice
+  only for service problems; the notes on "Load", "Xhr" and "Frontend" only when Davis's description
+  uses the word (all of them when there is no description).
+- **One numbered list for RUM**: metrics, sampled action, unsampled problem minutes, backend, daily
+  pattern. The reading-cost rules are part of the step they belong to, not a second list.
+- A new rule replaces or joins an existing line. The reasons stay in code comments, which Assist
+  does not see.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the

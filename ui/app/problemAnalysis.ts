@@ -416,13 +416,12 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
   const rum = apps.length > 0 && !serviceRoot;
   const impacted = apps.length > 0 && serviceRoot ? `Impacted web applications (an effect, not the cause): ${list(apps)} - their users' side is in the dt.frontend.* metrics and user.events (dt.rum.application.entity; large and billed by bytes read, so add samplingRatio: 100 to its fetch).` : "";
   const inApps = `in(dt.rum.application.entity, ${apps.map((id) => `"${id}"`).join(", ")})`;
+  // The prompt had grown to 14,000 characters for a RUM problem (1.1.7). A line goes in only where it
+  // applies: the RUM Classic words Davis used in this description, database and failure advice only for
+  // service problems. With no description, all of them stay.
+  const says = (words: RegExp) => !problem.description || words.test(problem.description);
   const sources = rum
     ? [
-      // P-2612757 (tenant B): Davis named one user action on desktop browsers; Assist analyzed the
-      // application's average, found the backend fast and stopped at "the cause cannot be confirmed".
-      // The slowdown was a few hundred desktop sessions from one country whose requests waited seconds
-      // for their first byte while the backend answered in 0.17 s - visible only split by segment and
-      // by request phase. The facts below were each checked on that problem's data.
       // One analysis read 67-175 GB of user.events, billed per GB, mostly in a few unsampled queries over
       // the whole window. Filters hardly cut that (1.48 to 1.26 GB on 3 minutes); samplingRatio 100 read
       // 0.2 GB for 12.4 with the same p50 and p90 per country, and the metrics named the slow
@@ -430,34 +429,41 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       // P-2612861 then read 3.2 GB of user.events, but judged its action from 7 records at ratio 10 and
       // reported "0 over 10 s", which a 13.7 s request among the unsampled 716 contradicts. The next run
       // read the same six minutes unsampled three times (7.1 of its 8.7 GB): hence the two queries.
-      `Reading cost: user.events is billed by the bytes read and this data is large (5 GB per 5 minutes for one application); filters hardly reduce it, a shorter time range and sampling do. So:
-- First the metrics, which read nothing: timeseries { requests = sum(dt.frontend.request.count, scalar: true), avg = avg(dt.frontend.request.duration, scalar: true), p90 = percentile(dt.frontend.request.duration, 90, scalar: true) }, by: { geo.country.iso_code }, filter: ${inApps}, from: the window's start, to: its end - then by: { device.type, browser.name }, and both for the same length of time before. These are milliseconds. No requests at all: confirm with one sampled user.events count - 0 there too means the application reports through RUM Classic only, which Grail does not hold: say so, work from Davis's description and go on to the backend services.
-- Every user.events query over the whole window, or comparing with the time before, is sampled: fetch user.events, from: ..., to: ..., samplingRatio: 100. Multiply count() by the ratio; percentiles and shares stay as they are. Under about 100 sampled records for the action or segment, use samplingRatio: 10; still under 100 within the problem's own minutes (start to end), read those minutes unsampled as below. It samples single records, not sessions: never multiply distinct sessions or users, and never read one session or action from a sample.
-- Unsampled only for the problem's own minutes, at most 10 (a longer problem: its slowest 10), filtered to the action and segment found: the slowest requests and actions, one session, request phases, distinct sessions. At most two such queries: 1) figures by characteristics.classifier and device.type (count, p50, p90, max, how many over 2 s and over 10 s, distinct sessions, capped, failed); 2) the 50 slowest with their country, client.isp, session, phases and trace.id. Take the split by country and ISP from a sampled query: shares survive sampling.
-- A sample misses rare slow requests, and a few of them can make Davis's average. The maximum, "none over 10 s" and the list of slowest requests come only from an unsampled query; from a sample, say "in the sample". Never conclude "not reproduced" or "noise" from a sample: check the problem's minutes unsampled first.
-- Before saying slow requests concentrate in an ISP, country or kind of network, give how many of the slow ones it has (3 of 17) and its share of all requests; without a clear difference, do not say it.`,
-      `Steps, after the metrics: 1) the user action and browser Davis's description names, in user.events where dt.rum.application.entity in (${list(apps)}) - not the application's overall average; match the action case-insensitively on url.path (contains(lower(url.path), "giftcardlist")): Davis writes it in lower case, user.events as the page sent it (giftcardlist against GiftCardList); 2) split it by the segments the metrics showed and by client.isp: a slowdown in one segment while the others stay fast is that segment's network, not the backend; 3) the backend services it calls.`,
+      // P-2612757 (tenant B): Davis named one user action on desktop browsers; Assist analyzed the
+      // application's average, found the backend fast and stopped at "the cause cannot be confirmed".
+      // The slowdown was a few hundred desktop sessions from one country whose requests waited seconds
+      // for their first byte while the backend answered in 0.17 s - visible only split by segment and
+      // by request phase. Davis writes giftcardlist where the page sent GiftCardList: hence lower().
+      "Steps (user.events is large and billed by the bytes read; filters hardly reduce that, sampling and a short time range do):",
+      `1) Metrics, which read nothing: timeseries { requests = sum(dt.frontend.request.count, scalar: true), avg = avg(dt.frontend.request.duration, scalar: true), p90 = percentile(dt.frontend.request.duration, 90, scalar: true) }, by: { geo.country.iso_code }, filter: ${inApps}, from: ..., to: ... - for the window and the same length before, then by: { device.type, browser.name }. Values are milliseconds. No requests: count user.events once with samplingRatio: 100; 0 there too means RUM Classic only, which Grail does not hold - say so and work from Davis's description and the backend services.`,
+      `2) The user action Davis names, not the application's average: fetch user.events, from: ..., to: ..., samplingRatio: 100 | filter ${inApps} and contains(lower(url.path), "the action in lower case") - the window against the time before, split by the slow segments of step 1 and client.isp. Under 100 records, use samplingRatio: 10. Multiply count() by the ratio, never distinct sessions or users (single records are sampled); percentiles and shares hold. One segment slow while the others stay fast is that segment's network, not the backend.`,
+      "3) The problem's own minutes (start to end; if over 10, the slowest 10) without sampling, same filter, in at most two queries: a) by characteristics.classifier and device.type: count, p50, p90, max, how many over 2 s and over 10 s, distinct dt.rum.session.id, capped, failed; b) the 50 slowest with country, client.isp, session, user_action.instance_id, status, visibility.state, phases and trace.id. Maxima, \"none over 10 s\", \"not reproduced\" and \"noise\" need this step - never a sample.",
+      "4) The backend services the action calls: requests, failures, p50 and p90 by endpoint.name against the time before; for failures, the exception in span.events and the logs with that trace_id.",
+      // Four problems on tenant B named one airport-lookup XHR. Its backend answered in 30-70 ms; in three
+      // of them the slow requests were mostly one country's, slow every day from 20:00 to 02:00 UTC (first
+      // byte 2.2 s against 0.4 s by day) while its neighbours were not. The metric scans nothing.
+      "5) If one country is slow: step 1's metrics for it and a neighbouring country, without scalar, from: now() - 7d, interval: 1h. Slow at the same hours on most days while the neighbour is not = a standing condition of that country's traffic or route, not this incident: say since when, look at its client.isp (proxies, VPNs or bots are possible, not proven) and suggest the CDN and bot management logs of those hours. Few requests per hour make averages noise.",
       // 74 RUM problems over 14 days on four tenants. Descriptions of a "Web application" carry figures
       // and RUM Classic's names: P-2612735 said ~42 s for "Load in Europe" where user.events had 28 s with
       // 31% of the actions cut at 50 s. Those of a "Frontend" carry no figures; P-2612753's CLS rested on
       // 4-9 pages per 10 minutes. A web view application on tenant D had neither user.events nor dt.frontend.*.
-      "Davis's description of a \"Web application\" with figures is RUM Classic: action names are the request URL in lower case, or \"Load\" for a page load (user_action.type \"hard_navigation\", named \"Load /path\" in user.events); segments are in its words (Desktop Browser = device.type desktop, Europe = geo.continent.name, Android 17 = os.name and os.version, a country = geo.country.name, a state or province such as California = geo.region.name); \"Xhr\" is no URL but all XHR actions together: do not search url.path for it, take the segment's requests with performance.initiator_type \"xmlhttprequest\" or \"fetch\"; durations are not capped. user.events names actions differently and caps them at 50 s: do not try to reproduce Davis's number - compare the same action and segment with the window before. A description of a \"Frontend\" without figures is a baseline on dt.frontend.* metrics: read that metric for the application with its sample size - a handful of pages per interval is noise.",
-      // Four problems on tenant B named one airport-lookup XHR. Its backend answered in 30-70 ms; in three
-      // of them the slow requests were mostly one country's, slow every day from 20:00 to 02:00 UTC (first
-      // byte 2.2 s against 0.4 s by day) while its neighbours were not. The metric scans nothing.
-      `Daily pattern of a slow country: once one shows, check whether it is slow at the same hours every day - timeseries { duration = avg(dt.frontend.request.duration), requests = sum(dt.frontend.request.count) }, by: { geo.country.iso_code }, filter: ${inApps} and in(geo.country.iso_code, "the slow country", "a neighbouring one"), from: now() - 7d, interval: 1h. Slow at the same hours on most days while the neighbour is not means a standing condition of that country's traffic or its route, not this problem's incident: say since when, look at client.isp for that traffic (proxies, VPNs or automated clients are possible, not proven by it), and suggest checking the CDN and bot management logs for those hours. Few requests per hour make the average noise.`,
-      "RUM facts (user.events):",
-      "- Requests (characteristics.classifier \"request\"; failed ones are \"error\") carry user_action.instance_id, view.instance_id and page.instance_id: read the slowest instance of the named action whole - its requests and errors, longest first.",
-      "- Request phases, where characteristics.has_w3c_resource_timings == true (durations from the request's start): before sending = performance.request_start - performance.fetch_start; waiting for the first byte = performance.response_start - performance.request_start; download = performance.response_end - performance.response_start. A long wait while the backend span is fast points at the network, CDN or edge between the browser and the backend.",
-      "- A request's trace.id links it to backend spans only where the trace context reached the backend: first check that a few normal requests' trace ids find server spans (fetch spans, filter trace.id == toUid(\"the id\")); if none do, say the link is not available here - do not read a missing server span as a request that never reached the backend.",
+      [
+        "Davis's figures for a \"Web application\" are RUM Classic's and uncapped; user.events cuts actions at 50 s and names them differently: do not try to reproduce the number, compare the same action and segment with the time before.",
+        "Its words: Desktop Browser = device.type desktop; Europe = geo.continent.name; a country = geo.country.name; a state or province = geo.region.name; Android 17 = os.name and os.version.",
+        says(/\bload\b/i) ? "\"Load\" = a page load: user_action.type \"hard_navigation\", named \"Load /path\"." : "",
+        says(/\bxhr\b/i) ? "\"Xhr\" = all XHR actions, no URL: filter performance.initiator_type \"xmlhttprequest\" or \"fetch\" instead of url.path." : "",
+        says(/\bfrontend\b/i) ? "A \"Frontend\" without figures is a baseline on dt.frontend.* metrics: read that metric with its sample size - a handful of pages per interval is noise." : "",
+      ].filter(Boolean).join(" "),
+      "Reading slow requests:",
+      "- Phases (where characteristics.has_w3c_resource_timings == true): before sending = performance.request_start - performance.fetch_start; first-byte wait = performance.response_start - performance.request_start; download = performance.response_end - performance.response_start. A long wait with a fast backend span points to the network, CDN or edge.",
       // P-2612860 (tenant B), "Xhr in California" at 53 s: in the window no request there passed 10 s.
       // The only slow ones, 11 of 162 s just before it, were one iPhone session's, started and ended
       // together; the two read in full had response_end at 0.4 s and visibility.state "background".
       // An SSE connection of about 900 s was there before and during the problem alike.
-      "- A long duration is not always a slow response: when performance.response_end is far shorter than duration, or visibility.state is \"background\", the page was probably suspended (a phone put away, a hidden tab) - do not blame the network or the backend for it. Several requests of one session ending at the same instant are the same sign.",
-      "- Few sessions can lift an average: beside it give p50, how many requests or actions passed 10 s and how many distinct dt.rum.session.id sent them. One or two sessions are not a slowdown for everyone in the segment - say so.",
-      "- Connections held open on purpose (SSE, streaming, long polling: the same URL lasting minutes, often status 0) are not slow requests: leave them out of duration figures, and compare their number with the minutes before - about the same before and during means they are not the cause.",
-      "- http.response.status_code 0 = no response (blocked, aborted or timed out in the browser). A user action with dt.support.is_capped_duration == true or user_action.complete_reason \"timeout\" was cut at the cap, not answered slowly: say whether such actions are in a duration figure.",
+      "- Not slow responses: a suspended page (performance.response_end far shorter than duration, visibility.state \"background\", or several requests of one session ending together); connections held open on purpose (SSE, streaming, long polling: one URL for minutes, often status 0) - leave them out of durations and compare their number with the time before; actions cut at the cap (dt.support.is_capped_duration == true, user_action.complete_reason \"timeout\"). http.response.status_code 0 = no response.",
+      // P-2612861: "mostly VPN-like ISPs" was 3 of the 17 requests over 1 s.
+      "- Say how many sessions sent the slow ones: one or two are not a slowdown for everyone. Say that they concentrate in an ISP, country or network type only with counts (3 of 17 slow) well above its share of all requests.",
+      "- trace.id leads to backend spans only if a few normal requests' ids find some (fetch spans | filter trace.id == toUid(\"the id\")). If none do, the link is not available here - no proof that a request missed the backend.",
     ]
     : [
       // With no scope, "find the hosts or namespaces first" sent Assist hunting for a scope that did
@@ -471,30 +477,8 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
         ]
         : ["Steps: 1) service metrics, 2) callers' client spans, 3) events. No host, process or Kubernetes scope is known - it may be serverless (e.g. AWS Lambda); skip logs unless one check finds them."]),
     ];
-  return [
-    `Analyze Davis problem ${problem.displayId} "${problem.title}"${hasWindow ? `, ${isoMinute(start)} to ${until}` : ""}.`,
-    `${origin} ${affected}`.trim(),
-    problem.description ? `Davis's description: ${descriptionForPrompt(problem.description)}` : "",
-    impacted,
-    hasWindow ? `Window: ${isoMinute(start - ANALYSIS_LEAD_MINUTES * 60_000)} (${ANALYSIS_LEAD_MINUTES} min before start) to ${problem.active ? "now" : "end"}.` : "",
-    ...sources,
-    // Assist guessed names that do not exist - status.code on spans, dt.service.request.failure_rate,
-    // dt.rum.* metrics, event.start on user.events - got zero rows without an error and reported "no
-    // data". Names differ per tenant, so the prompt says how to look them up rather than listing them
-    // all; each method was checked on tenant B, tenant A and diw85600. fieldsSummary is ruled out: it
-    // counts records, and reported the absent event.start on all 14,922. A one-record sample fails too,
-    // because span.status_code is set only on failed spans. No angle brackets: the Assist panel strips
-    // them as markup, and "isNotNull(<field>)" arrived as "isNotNull()".
-    // A budget, as in the SRE Agent prompt: Assist stops at its tool-call limit with no answer at all.
-    "Use about 10 queries, in the step order; when calls run low, answer with what you have. Use entity ids as given - do not look up names unless the answer needs them.",
-    // Checked only on a 0-row result: verifying every name up front cost calls the analysis needed.
-    "A wrong field or metric name returns 0 rows without an error. Only when a query returns 0 rows, check the name before treating it as evidence:",
-    // P-2612861: countIf(duration > 2000000000) said 0 beside a maximum of 13.7 s; three requests were over 2 s.
-    // The words, not the operator: prompt text carries no angle brackets.
-    "- Durations (duration in user.events and spans, performance.* and other duration fields): compare them only with a duration literal such as 2s, 10s or 500ms. Compared with a bare number (2000000000) the condition is never true: countIf gives 0 and filter gives no rows, without an error. A count that contradicts another figure - 0 over 2 s beside a maximum of 13 s - is a wrong query: correct it and count again, do not report it.",
-    "- Fields: fetch the source in the window | limit 1 | fieldsKeep \"*keyword*\".",
-    `- Values: countIf(isNotNull(fieldname)) over the window${rum ? " (user.events: sampled)" : ""} - not fieldsSummary (counts records, so absent fields look full), not a 1-record sample.`,
-    `- Metrics and dimensions: fetch metric.series | filter startsWith(metric.key, "${rum ? "dt.frontend." : "dt.service."}").`,
+  /** What a service problem needs and a RUM problem does not: its backend is one step of five. */
+  const serviceFacts = rum ? [] : [
     // Verified facts that Assist got wrong. The external-service one: a 94% failing "service"
     // (mdpt.co.kr) had no spans in three days - it is a domain the app calls, seen only as client spans
     // on the caller, and its name was only in the classic model.
@@ -504,30 +488,58 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     // P-2612600 on tenant D: a 0.87% "Failure rate increase" was 4 failed requests out of 4 on an
     // endpoint with about 40 a day - the rate alone read like an outage. Counting per endpoint with
     // its requests is what shows it.
-    "Failed spans: count them over the whole window for every affected service, grouped by server.address and endpoint.name, with each endpoint's requests beside its failures (summarize total = count(), failed = countIf(request.is_failed == true)) - never judge from a limited sample. Give the number of failed requests itself: a handful on a low-volume endpoint is a rate alert on few requests - say so. Timeseries values belong to the start of their interval: report each value at its bucket's start time.",
+    "Failed spans: count them over the whole window for every affected service, by server.address and endpoint.name, beside each endpoint's requests (summarize total = count(), failed = countIf(request.is_failed == true)) - never from a limited sample. Give the number itself: a handful on a low-volume endpoint is a rate alert on few requests - say so.",
     // Same problem: HTTP 200 spans failed on an exception. The wrapper (FrameworkServlet:1022) named
     // the cause in exception.caused_by_id; the cause (an application class and line) had a null
     // message, and the reason - a business error code ("already requested") - was
     // only in the log line carrying the span's trace.id.
-    "Why a request failed: dt.failure_detection.results[0][reason] (exception, or an HTTP status). For an exception, expand span.events and follow exception.caused_by_id to the innermost exception: report its exception.type, exception.file.full and exception.line_number. Its message can be null - then the reason is in the logs with that trace_id (fetch logs | filter trace_id == the span's trace.id).",
+    "Why a request failed: dt.failure_detection.results[0][reason] (exception or HTTP status). For an exception, expand span.events and follow exception.caused_by_id to the innermost one: give its exception.type, exception.file.full and exception.line_number. If its message is null, the reason is in the logs (fetch logs | filter trace_id == the span's trace.id).",
+    // Two users each sent the same request twice, 3-4 s apart: a double tap or an app retry.
+    "Who sent the failed requests: count distinct users, devices or client.ip. The same few repeating within seconds is a retry or a double tap, not many users failing.",
+    "A business validation failure (an exception, or HTTP 200 with a business error code in the logs) is no infrastructure fault: fix it in the code (return the result instead of throwing, idempotent requests, block double submits) or in failure detection (treat the exception as expected) and anomaly sensitivity.",
     // P-2612601 on tenant D: a database service slowed for five minutes. Its id is on no span's
     // dt.entity.service, only on the callers' client spans, so the obvious filter returns 0 rows. Two
     // callers slowed at once, on one procedure each driver wrote its own way (NAME, {CALL NAME (?)}) and
     // on a second one Davis did not name. Its server was known to Dynatrace by IP but had no
-    // OneAgent, and Dynatrace's own analysis did not find it. 8107% was 276 ms against 3 ms.
-    "Database service (its calls have db.system): filter spans by supportability.external.dt.entity.service == its id - dt.entity.service there is the caller, so filtering that by the database's id returns 0 rows.",
-    "- Slowdown: p90 and max duration and calls per 5 minutes over the window, by dt.service.name (the caller) and db.query.text, compared with the minutes before the start; give the slowest call's trace.id. Drivers write one procedure differently (NAME or {CALL NAME (?)}): compare by procedure name. Several callers slowing at once points to the database, one caller alone to that caller; several statements slowing together points to something they share (locks, server load), one statement alone to its own plan or locks. Check the other statements too, not only the one Davis names.",
-    "- Its server: take server.resolved_ips from those spans, then fetch dt.entity.host | filter in(\"the IP\", ipAddress) | fields id, entity.name, isMonitoringCandidate. With OneAgent, check that host's CPU, memory and disk in the window. isMonitoringCandidate == true, or no host found, means no host metrics: say the cause inside the database is unconfirmed, and list what to check there as candidates, not findings (blocking and locks, wait statistics, a changed execution plan, jobs or backups at that time).",
-    "Any slowdown: give the absolute response times beside the percentage. A large percentage over a baseline of a few ms with no failures can be a small delay - say so, and offer a minimum absolute threshold in the anomaly detection as a remediation.",
-    // Two users each sent the same request twice, 3-4 s apart: a double tap or an app retry.
-    "Impact: count who sent the failed requests (distinct users, devices or client.ip, from those logs or spans). The same few senders repeating within seconds is a retry or a double tap, not many users failing.",
-    "A business validation failure - an exception or HTTP 200 with a business error code in the logs - is not an infrastructure fault: the remediation is in the code (return the result instead of throwing, make the request idempotent, block double submits in the client), or in the service's failure detection (treat that exception as expected) and the anomaly detection's sensitivity; check the infrastructure only if the evidence points there.",
+    // OneAgent, and Dynatrace's own analysis did not find it.
+    "Database service (its calls have db.system): its id is in supportability.external.dt.entity.service of the callers' spans; dt.entity.service there is the caller.",
+    "- Slowdown: p90, max and calls per 5 minutes by dt.service.name (the caller) and db.query.text, against the minutes before; give the slowest call's trace.id. Compare by procedure name (drivers write NAME or {CALL NAME (?)}) and include statements Davis does not name. Several callers slowing at once points to the database, one alone to that caller; several statements to something shared (locks, server load), one alone to its own plan or locks.",
+    "- Its server: server.resolved_ips from those spans, then fetch dt.entity.host | filter in(\"the IP\", ipAddress) | fields id, entity.name, isMonitoringCandidate. With OneAgent, check its CPU, memory and disk. isMonitoringCandidate == true or no host = no host metrics: the cause inside the database is unconfirmed - list what to check there as candidates, not findings (locks, wait statistics, a changed plan, jobs or backups).",
+  ];
+  return [
+    `Analyze Davis problem ${problem.displayId} "${problem.title}"${hasWindow ? `, ${isoMinute(start)} to ${until}` : ""}.`,
+    `${origin} ${affected}`.trim(),
+    problem.description ? `Davis's description: ${descriptionForPrompt(problem.description)}` : "",
+    impacted,
+    hasWindow ? `Window: ${isoMinute(start - ANALYSIS_LEAD_MINUTES * 60_000)} (${ANALYSIS_LEAD_MINUTES} min before start) to ${problem.active ? "now" : "end"}.` : "",
+    ...sources,
+    ...serviceFacts,
+    // P-2612601: 8107% was 276 ms against 3 ms.
+    "Slowdowns: give absolute times beside percentages. A large percentage over a few ms without failures can be a small delay - say so, and offer a minimum absolute threshold in the anomaly detection.",
+    // Assist guessed names that do not exist - status.code on spans, dt.service.request.failure_rate,
+    // dt.rum.* metrics, event.start on user.events - got zero rows without an error and reported "no
+    // data". Names differ per tenant, so the prompt says how to look them up rather than listing them
+    // all; each method was checked on tenant B, tenant A and diw85600. fieldsSummary is ruled out: it
+    // counts records, and reported the absent event.start on all 14,922. A one-record sample fails too,
+    // because span.status_code is set only on failed spans. No angle brackets: the Assist panel strips
+    // them as markup, and "isNotNull(<field>)" arrived as "isNotNull()".
+    // A budget, as in the SRE Agent prompt: Assist stops at its tool-call limit with no answer at all.
+    "Use about 10 queries, in the step order; when calls run low, answer with what you have. Use entity ids as given.",
+    // P-2612861: countIf(duration > 2000000000) said 0 beside a maximum of 13.7 s; three requests were over 2 s.
+    // The words, not the operator: prompt text carries no angle brackets.
+    "Compare durations (duration, performance.*) only with a duration literal (2s, 500ms): against a bare number (2000000000) the condition is never true, without an error. A count that contradicts another figure - 0 over 2 s beside a maximum of 13 s - is a wrong query: correct it, do not report it.",
+    // Checked only on a 0-row result: verifying every name up front cost calls the analysis needed.
+    "A wrong field or metric name also returns 0 rows without an error. Only then, check the name before treating 0 as evidence:",
+    "- Fields: fetch the source in the window | limit 1 | fieldsKeep \"*keyword*\".",
+    `- Values: countIf(isNotNull(fieldname)) over the window${rum ? " (user.events: sampled)" : ""} - not fieldsSummary (absent fields look full), not a 1-record sample.`,
+    `- Metrics and dimensions: fetch metric.series | filter startsWith(metric.key, "${rum ? "dt.frontend." : "dt.service."}").`,
     `Known here: ${[
       rum ? "user.events time = start_time" : "",
       "failed span = span.status_code == \"error\" or request.is_failed == true",
       "failure rate = dt.service.request.failure_count / dt.service.request.count",
+      "a timeseries value belongs to the start of its interval",
       // Lambda: faas.invoked_name and server.address lambda.<region>.amazonaws.com on the callers' client spans (tenant B).
-      "services with no process - databases, external WEB_REQUEST_SERVICE or AWS Lambda - have no spans of their own: their calls are client spans on the callers, by supportability.external.dt.entity.service (the service's id), server.address or faas.invoked_name (the Lambda function name)",
+      "databases, external WEB_REQUEST_SERVICE and AWS Lambda have no spans of their own: look at the callers' client spans, by supportability.external.dt.entity.service (the service's id), server.address or faas.invoked_name (the Lambda function)",
       "names missing from Smartscape are in dt.entity.*",
     ].filter(Boolean).join("; ")}.`,
     // From the SRE Agent's Dynatrace Intelligence prompt. Recurrence decides most custom threshold
@@ -538,9 +550,9 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     // Any affected entity, not the root cause: on P-2611156 the SRE agent filtered by the root
     // (SERVICE-52AC…), found 2 problems a week apart and called it weekly - the alert fired daily, on
     // CustomerFrontendREST every day, with a different root cause on most days.
-    "If calls remain, also check: how often this alert name fired in the last 7 days on any of the affected entities above - not only the root cause, which can differ from day to day (fetch dt.davis.problems, same event.name, dt.davis.is_duplicate == false, expand affected_entity_ids, keep those ids; list the problem ids with their start times) - the same alert at about the same time of day on several days points to a scheduled job or test scenario; for a threshold alert, the triggering metric's own time series, not its description.",
+    "If calls remain, recurrence: the same event.name in the last 7 days on any affected entity above, not only the root cause (fetch dt.davis.problems, dt.davis.is_duplicate == false, expand affected_entity_ids, keep those ids); list problem ids with start times. About the same time of day on several days points to a scheduled job or test scenario. For a threshold alert, read the triggering metric itself, not its description.",
     "Judge whether it needs attention: synthetic, test-origin, or steadily recurring alerts with no correlating logs are noise - say so.",
-    "Answer: start with a one-sentence Verdict (kind of problem, what is happening, which entity, since when); then checks run (filter, range, record count incl. 0); timeline from the earliest anomaly; root cause with evidence and DQL; impact; remediation; prevention; evidence links from the list below. Say so if the data does not support a conclusion.",
+    "Answer: a one-sentence Verdict first (kind of problem, what is happening, which entity, since when); then checks run (filter, range, record count incl. 0); timeline from the earliest anomaly; root cause with evidence and DQL; impact; remediation; prevention; evidence links from the list below. Say so if the data does not support a conclusion.",
     ...linkLines(problem, environmentUrl),
     // A workflow keeps only the agent's last message. On P-2611156 (diw85600) the SRE agent wrote its
     // report, then closed with "위 보고서가 최종 분석 결과입니다" and a summary - and the annotation got
