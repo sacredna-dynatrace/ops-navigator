@@ -420,37 +420,43 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
   // applies: the RUM Classic words Davis used in this description, database and failure advice only for
   // service problems. With no description, all of them stay.
   const says = (words: RegExp) => !problem.description || words.test(problem.description);
+  // "user action /api/... in Asia" and "user action loading of page /blank" have a URL to filter by,
+  // "user action Load in Europe" and "user action Xhr and Desktop Browser" have not. With no action named, the second.
+  const actions = problem.description?.match(/\buser action [^\n]*/gi) ?? [];
+  const withUrl = actions.some((action) => /\/\w/.test(action));
+  const withoutUrl = actions.some((action) => /\b(load|xhr)\b/i.test(action) && !/\/\w/.test(action));
+  const slowFields = "client.isp, dt.rum.session.id, user_action.complete_reason, http.response.status_code, visibility.state, dt.support.is_capped_duration, performance.fetch_start, performance.request_start, performance.response_start, performance.response_end, trace.id";
   const sources = rum
     ? [
-      // One analysis read 67-175 GB of user.events, billed per GB, mostly in a few unsampled queries over
-      // the whole window. Filters hardly cut that (1.48 to 1.26 GB on 3 minutes); samplingRatio 100 read
-      // 0.2 GB for 12.4 with the same p50 and p90 per country, and the metrics named the slow
-      // country (p90 14.4 s against 0.45 s at home, around P-2612784) without reading anything.
-      // P-2612861 then read 3.2 GB of user.events, but judged its action from 7 records at ratio 10 and
-      // reported "0 over 10 s", which a 13.7 s request among the unsampled 716 contradicts. The next run
-      // read the same six minutes unsampled three times (7.1 of its 8.7 GB). P-2612873 read its 14 minutes
-      // twice (29.4 of 48.9 GB), once for counts that a 10% sample gives, and 88 minutes of spans
-      // unsampled (10.7 GB). With "one query only" for a list of the slow records it read the 14 minutes
-      // again to count them per country (14.7 of 39.1 GB): hence counts and records in one result. And
-      // "phases" without the field names was left out of the query.
-      // Backend counts come from the metric: stored spans fell to 42% while the requests rose by 36%.
+      // user.events is billed per GB. lower() around url.path kept Grail from pruning: 14 minutes of
+      // P-2612873 read 14.68 GB with contains(lower(url.path), ...) and 2.56 GB with caseSensitive: false,
+      // with the same 673 records; the time before in the same query brings it to 2.98 GB. So the action is
+      // read whole, not sampled: at ratio 100 a busier action showed 2 and 0 requests over 10 s where
+      // there were 97 and 62. Counts and records are in one result, or Assist reads the minutes again to
+      // count. No limit on the groups: limit 40 dropped 11 of the 673 records without a word.
+      // Backend counts come from the metric: stored spans fell to 42% while the requests rose by 36%. The
+      // metric extrapolates too: two stored failures, weighted 64 each, were reported as "4 to 128".
       // P-2612757 (tenant B): Davis named one user action on desktop browsers; Assist analyzed the
       // application's average, found the backend fast and stopped at "the cause cannot be confirmed".
       // The slowdown was a few hundred desktop sessions from one country whose requests waited seconds
       // for their first byte while the backend answered in 0.17 s - visible only split by segment and
-      // by request phase. Davis writes giftcardlist where the page sent GiftCardList: hence lower().
-      "Steps (user.events is large and billed by the bytes read; filters hardly reduce that, sampling and a short time range do):",
+      // by request phase. Davis writes giftcardlist where the page sent GiftCardList: hence caseSensitive: false.
+      "Steps (user.events is billed by the bytes read: a condition on the plain field cuts them, lower() around the field does not):",
       `1) Metrics, which read nothing: timeseries { requests = sum(dt.frontend.request.count, scalar: true), avg = avg(dt.frontend.request.duration, scalar: true), p90 = percentile(dt.frontend.request.duration, 90, scalar: true) }, by: { geo.country.iso_code }, filter: ${inApps}, from: ..., to: ... - for the window and the same length before, then by: { device.type, browser.name }. Values are milliseconds. No requests: count user.events once with samplingRatio: 100; 0 there too means RUM Classic only, which Grail does not hold - say so and work from Davis's description and the backend services.`,
-      `2) The user action Davis names, not the application's average: fetch user.events, from: ..., to: ..., samplingRatio: 100 | filter ${inApps} and contains(lower(url.path), "the action in lower case") - the window against the time before, split by the slow segments of step 1 and client.isp. Under 100 records, use samplingRatio: 10. Counts, failures, p50 and p90 come from here. Multiply count() by the ratio, never distinct sessions or users (single records are sampled); percentiles and shares hold. One segment slow while the others stay fast is that segment's network, not the backend.`,
-      "3) The slow records of the problem's own minutes (at most 15, the slowest), same filter, unsampled, in this single query (it returns counts and records): filter duration over 2s | sort duration desc | summarize { n = count(), over10s = countIf(duration over 10s), sessions = countDistinct(dt.rum.session.id), slowest = collectArray(record(start_time, duration, characteristics.classifier, device.type, client.isp, dt.rum.session.id, user_action.complete_reason, http.response.status_code, visibility.state, dt.support.is_capped_duration, performance.fetch_start, performance.request_start, performance.response_start, performance.response_end, trace.id), maxLength: 20) }, by: { geo.country.iso_code }. Say which threshold a count is for. Maxima, \"none over 10 s\", \"not reproduced\" and \"noise\" need this step - never a sample.",
-      "4) The backend services the action calls, from metrics by: { endpoint.name, dt.entity.service }, filter: contains(lower(endpoint.name), the last part of the action's path), against the time before: dt.service.request.count, dt.service.request.failure_count, p50 and p90 of dt.service.request.response_time (microseconds). Spans are not all stored, so never count requests in them: use them for failures (the exception in span.events, the logs with that trace_id) in the problem's minutes and for single traces.",
+      withUrl
+        ? `2) The user action Davis names, not the application's average - whole and unsampled, in this single query: fetch user.events, from: ..., to: ... (the problem and the same length before it, at most an hour each) | filter ${inApps} and contains(url.path, "its path without domain and query string", caseSensitive: false) | fieldsAdd period = "problem" or "before" by start_time, slow = duration over 2s | sort duration desc | summarize { total = count(), over2s = countIf(slow), over10s = countIf(duration over 10s), slowSessions = countDistinct(if(slow, dt.rum.session.id)), p50 = percentile(duration, 50), p90 = percentile(duration, 90), slowest = collectArray(if(slow, record(start_time, duration, ${slowFields})), maxLength: 5) }, by: { period, geo.country.iso_code, device.type, characteristics.classifier }. No limit: it drops groups. Query again only for a split still missing (client.isp), with this filter. Name the threshold and segment of every count.`
+        : "",
+      withoutUrl || !withUrl
+        ? `${withUrl ? "   Actions" : "2) What Davis names, not the application's average. Actions"} without a URL (Load, Xhr) read everything: samplingRatio: 100 for the problem and the same length before it, by country, device.type and client.isp (multiply count() by the ratio, never sessions). Then one unsampled query over the slowest minutes, at most 15: total, over 2 s, over 10 s, sessions and the slowest records${withUrl ? "" : ` with ${slowFields}`}. Maxima, "none over 10 s", "not reproduced" and "noise" need that one.${withUrl ? "" : " Once a URL is known, filter contains(url.path, \"...\", caseSensitive: false) instead: cheap, no sampling."}`
+        : "",
+      "3) The backend services the action calls, from metrics by: { endpoint.name, dt.entity.service }, filter: contains(endpoint.name, the last part of the action's path, caseSensitive: false), against the time before: dt.service.request.count, dt.service.request.failure_count, p50 and p90 of dt.service.request.response_time (microseconds). Failures are extrapolated (one stored failure can count as 64): an increase only if the rate is clearly above the same hours of the last 7 days. Never count requests in spans, not all are stored: spans are for the exception (span.events) and logs (trace_id) of failures in the problem's minutes, and for single traces.",
       // Four problems on tenant B named one airport-lookup XHR. Its backend answered in 30-70 ms; in three
       // of them the slow requests were mostly one country's, slow every day from 20:00 to 02:00 UTC (first
       // byte 2.2 s against 0.4 s by day) while its neighbours were not. The metric scans nothing.
-      "5) If one country is slow: step 1's metrics for it and a neighbouring country, without scalar, from: now() - 7d, interval: 1h. Slow at the same hours on most days while the neighbour is not = a standing condition of that country's traffic or route, not this incident: say since when, look at its client.isp (proxies, VPNs or bots are possible, not proven) and suggest the CDN and bot management logs of those hours. Few requests per hour make averages noise.",
+      "4) If one country is slow: step 1's metrics for it and a neighbouring country, without scalar, from: now() - 7d, interval: 1h. Slow at the same hours on most days while the neighbour is not = a standing condition of that country's traffic or route, not this incident: say since when, look at its client.isp (proxies, VPNs or bots are possible, not proven) and suggest the CDN and bot management logs of those hours. Few requests per hour make averages noise.",
       // P-2612873: Davis named South Korea, Asia and desktop browsers. Assist found Korea unchanged, then
       // called the alert a product of one European country's daily slow hours, which Davis had not named.
-      "Judge the segments Davis names (country, device, action) first. A slow segment outside them is a separate finding, reported after that, and this alert's cause only with direct evidence - the same hours are not enough.",
+      "Judge the segments Davis names (country, device, action) first. A slow segment outside them is a separate finding, reported after that with its own action, and this alert's cause only with direct evidence - the same hours are not enough.",
       // 74 RUM problems over 14 days on four tenants. Descriptions of a "Web application" carry figures
       // and RUM Classic's names: P-2612735 said ~42 s for "Load in Europe" where user.events had 28 s with
       // 31% of the actions cut at 50 s. Those of a "Frontend" carry no figures; P-2612753's CLS rested on
@@ -561,7 +567,7 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     "If calls remain, recurrence: the same event.name in the last 7 days on any affected entity above, not only the root cause (fetch dt.davis.problems, dt.davis.is_duplicate == false, expand affected_entity_ids, keep those ids); list problem ids with start times. About the same time of day on several days points to a scheduled job or test scenario. For a threshold alert, read the triggering metric itself, not its description.",
     "Judge whether it needs attention: synthetic, test-origin, or steadily recurring alerts with no correlating logs are noise - say so.",
     // The heading stays "Verdict": the workflow cuts a report down to what follows it (VERDICT_HEADING).
-    "Answer: a Verdict first, at most four short lines: what is happening (kind of problem, entity, since when), impact, cause or \"not confirmed\", what to do; then checks run (filter, range, record count incl. 0); timeline from the earliest anomaly; root cause with evidence and DQL; impact; remediation; prevention (only what would have stopped this alert, given its value and segment); evidence links from the list below. Say so if the data does not support a conclusion.",
+    "Answer: a Verdict first, at most four short lines: what is happening (kind of problem, entity, since when), impact, cause or \"not confirmed\", what to do; then checks run (filter, range, record count incl. 0); timeline from the earliest anomaly; root cause with evidence and DQL; impact; remediation; prevention (only what would have stopped this alert, given its value and segment; cause not confirmed = prevention not confirmed); evidence links from the list below. Say so if the data does not support a conclusion.",
     ...linkLines(problem, environmentUrl),
     // A workflow keeps only the agent's last message. On P-2611156 (diw85600) the SRE agent wrote its
     // report, then closed with "위 보고서가 최종 분석 결과입니다" and a summary - and the annotation got

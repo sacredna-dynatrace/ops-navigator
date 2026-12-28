@@ -839,7 +839,8 @@ analyses on tenant B read 67-175 GB each, mostly in a few unsampled queries over
 (22-39 GB each). `dt.system.events` with `event.kind == "QUERY_EXECUTION_EVENT"` shows it per query
 (`scanned_bytes`, `sampling_ratio`, `client.application_context`).
 
-- **Filters hardly help.** 3 minutes: 1.48 GB unfiltered, 1.26 GB with application and classifier, the
+- **Filters hardly help** - wrong for a text condition on the plain field, see 1.1.11 below: these had
+  `lower()` around it. 3 minutes: 1.48 GB unfiltered, 1.26 GB with application and classifier, the
   same with a `url.path` condition. `geo.region.name` did: 35 minutes at 1.5-3.3 GB.
 - **Sampling does.** 12 minutes: 12.4 GB unsampled, 1.8 GB at `samplingRatio: 10`, 0.2 GB at 100, with
   the same p50 and p90 per country. 31,120 sampled requests against about 3.2 million in the metric.
@@ -900,6 +901,27 @@ minutes unsampled a second time (14.7 GB), only to count the 90 slow records per
   and keeps an endpoint without failures in the result.
 - **Prevention must fit the alert.** A minimum absolute threshold was advised for a value of 32 s.
 - Expected for the same problem: about 23 GB (calculated, not measured).
+
+### lower() around a field reads everything (1.1.11)
+
+The 1.1.10 run on P-2612873 read 33.4 GB, 29.4 of it in two unsampled reads of the same 14 minutes. The cause
+was the filter that the prompt gave, not the missing sampling:
+
+| Filter on `url.path`, unsampled | Range | GB | Records / over 2 s / over 10 s |
+| --- | --- | --- | --- |
+| `contains(lower(url.path), "...")` | 14 min | 14.68 | 673 / 90 / 3 |
+| `matchesPhrase(url.path, "...")` | 14 min | 2.56 | 673 / 90 / 3 |
+| `contains(url.path, "...", caseSensitive: false)` | 28 min | 2.98 | 1,299 / 169 / 6 |
+
+- **Use `caseSensitive: false`, never `lower()`**, on `user.events`. An action with eight times the
+  calls read 6.0 GB for 28 minutes. One minute already reads 2.2 GB, so one query over both periods costs
+  little more than one over either.
+- **So the named action is read whole.** At ratio 100 the busier action showed 2 and 0 requests over 10 s;
+  there were 97 and 62. Sampling stays only for actions without a URL ("Load", "Xhr").
+- **A `limit` after `summarize` drops groups silently**: `limit 40` lost 11 of 673 records.
+- **Service metrics extrapolate failures.** "4 to 128 failures" was two stored failed spans with
+  `supportability.atm_sampling_ratio` 64. Compare the rate with the same hours of other days.
+- Expected for the same problem: about 3.4 GB (calculated, not measured with Assist).
 
 ### Keeping the prompt short (1.1.8)
 
