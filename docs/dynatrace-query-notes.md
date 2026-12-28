@@ -832,6 +832,23 @@ country's desktop Chrome; the fourth stayed unexplained.
 - Most of that traffic had no `client.isp` or a hosting-like one. That suggests proxies or automated
   clients and proves neither.
 
+### What a RUM analysis reads from user.events (1.1.5)
+
+Reads of `user.events` are billed by bytes ("Digital Experience Monitoring - Query"). Five Assist
+analyses on tenant B read 67-175 GB each, mostly in a few unsampled queries over the whole window
+(22-39 GB each). `dt.system.events` with `event.kind == "QUERY_EXECUTION_EVENT"` shows it per query
+(`scanned_bytes`, `sampling_ratio`, `client.application_context`).
+
+- **Filters hardly help.** 3 minutes: 1.48 GB unfiltered, 1.26 GB with application and classifier, the
+  same with a `url.path` condition. `geo.region.name` did: 35 minutes at 1.5-3.3 GB.
+- **Sampling does.** 12 minutes: 12.4 GB unsampled, 1.8 GB at `samplingRatio: 10`, 0.2 GB at 100, with
+  the same p50 and p90 per country. 31,120 sampled requests against about 3.2 million in the metric.
+- **It samples records, not sessions**: 31,120 requests came from 12,231 sessions. Do not multiply
+  distinct sessions, and do not read one session or action from a sample. User actions were 233
+  records at 100, so one action's figures need 10.
+- **`dt.frontend.request.*` finds the segment for 0 bytes**: P-2612757's slow country had p90 14.4 s
+  against 0.45 s at home. The prompt starts there, and reads unsampled only 5 minutes of the segment.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the

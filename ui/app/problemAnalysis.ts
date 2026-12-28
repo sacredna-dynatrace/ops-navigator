@@ -414,7 +414,8 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
   // what it impacted, and the service steps find the cause.
   const serviceRoot = problem.origin === "root" && !(problem.rootId ?? "").startsWith("APPLICATION-");
   const rum = apps.length > 0 && !serviceRoot;
-  const impacted = apps.length > 0 && serviceRoot ? `Impacted web applications (an effect, not the cause): ${list(apps)} - their users' side is in user.events (dt.rum.application.entity).` : "";
+  const impacted = apps.length > 0 && serviceRoot ? `Impacted web applications (an effect, not the cause): ${list(apps)} - their users' side is in the dt.frontend.* metrics and user.events (dt.rum.application.entity; large and billed by bytes read, so add samplingRatio: 100 to its fetch).` : "";
+  const inApps = `in(dt.rum.application.entity, ${apps.map((id) => `"${id}"`).join(", ")})`;
   const sources = rum
     ? [
       // P-2612757 (tenant B): Davis named one user action on desktop browsers; Assist analyzed the
@@ -422,8 +423,15 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       // The slowdown was a few hundred desktop sessions from one country whose requests waited seconds
       // for their first byte while the backend answered in 0.17 s - visible only split by segment and
       // by request phase. The facts below were each checked on that problem's data.
-      "First count user.events for the application in the window: 0 means it reports through RUM Classic only, which Grail does not hold - say so, work from Davis's description and go on to the backend services.",
-      `Steps: 1) the user action and browser Davis's description names, in user.events where dt.rum.application.entity in (${list(apps)}) - not the application's overall average; match the action case-insensitively on url.path (contains(lower(url.path), "giftcardlist")): Davis writes it in lower case, user.events as the page sent it (giftcardlist against GiftCardList); 2) split it by geo.country.iso_code, client.isp, browser.name and device.type: a slowdown in one segment while the others stay fast is that segment's network, not the backend; 3) dt.frontend.* metrics and the backend services it calls.`,
+      // One analysis read 67-175 GB of user.events, billed per GB, mostly in a few unsampled queries over
+      // the whole window. Filters hardly cut that (1.48 to 1.26 GB on 3 minutes); samplingRatio 100 read
+      // 0.2 GB for 12.4 with the same p50 and p90 per country, and the metrics named P-2612757's slow
+      // country (p90 14.4 s against 0.45 s at home) without reading anything.
+      `Reading cost: user.events is billed by the bytes read and this data is large (5 GB per 5 minutes for one application); filters hardly reduce it, a shorter time range and sampling do. So:
+- First the metrics, which read nothing: timeseries { requests = sum(dt.frontend.request.count, scalar: true), avg = avg(dt.frontend.request.duration, scalar: true), p90 = percentile(dt.frontend.request.duration, 90, scalar: true) }, by: { geo.country.iso_code }, filter: ${inApps}, from: the window's start, to: its end - then by: { device.type, browser.name }, and both for the same length of time before. Milliseconds; user.events durations are nanoseconds. No requests at all: confirm with one sampled user.events count - 0 there too means the application reports through RUM Classic only, which Grail does not hold: say so, work from Davis's description and go on to the backend services.
+- Every user.events query over the whole window, or comparing with the time before, is sampled: fetch user.events, from: ..., to: ..., samplingRatio: 100. Multiply count() by the ratio; percentiles and shares stay as they are. Under about 100 sampled records for the action or segment, use samplingRatio: 10. It samples single records, not sessions: never multiply distinct sessions or users, and never read one session or action from a sample.
+- Unsampled only for detail - the slowest action, one session, request phases, distinct sessions: at most 5 minutes around the slow moment, filtered to the action and segment found. Ask several things in one query.`,
+      `Steps, after the metrics: 1) the user action and browser Davis's description names, in user.events where dt.rum.application.entity in (${list(apps)}) - not the application's overall average; match the action case-insensitively on url.path (contains(lower(url.path), "giftcardlist")): Davis writes it in lower case, user.events as the page sent it (giftcardlist against GiftCardList); 2) split it by the segments the metrics showed and by client.isp: a slowdown in one segment while the others stay fast is that segment's network, not the backend; 3) the backend services it calls.`,
       // 74 RUM problems over 14 days on four tenants. Descriptions of a "Web application" carry figures
       // and RUM Classic's names: P-2612735 said ~42 s for "Load in Europe" where user.events had 28 s with
       // 31% of the actions cut at 50 s. Those of a "Frontend" carry no figures; P-2612753's CLS rested on
@@ -432,7 +440,7 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       // Four problems on tenant B named one airport-lookup XHR. Its backend answered in 30-70 ms; in three
       // of them the slow requests were mostly one country's, slow every day from 20:00 to 02:00 UTC (first
       // byte 2.2 s against 0.4 s by day) while its neighbours were not. The metric scans nothing.
-      `Daily pattern of a slow country: once step 2 shows one, check whether it is slow at the same hours every day - timeseries { duration = avg(dt.frontend.request.duration), requests = sum(dt.frontend.request.count) }, by: { geo.country.iso_code }, filter: in(dt.rum.application.entity, ${apps.map((id) => `"${id}"`).join(", ")}) and in(geo.country.iso_code, "the slow country", "a neighbouring one"), from: now() - 7d, interval: 1h. It reads no user.events and is in milliseconds (user.events durations are nanoseconds). Slow at the same hours on most days while the neighbour is not means a standing condition of that country's traffic or its route, not this problem's incident: say since when, look at client.isp for that traffic (proxies, VPNs or automated clients are possible, not proven by it), and suggest checking the CDN and bot management logs for those hours. Few requests per hour make the average noise.`,
+      `Daily pattern of a slow country: once one shows, check whether it is slow at the same hours every day - timeseries { duration = avg(dt.frontend.request.duration), requests = sum(dt.frontend.request.count) }, by: { geo.country.iso_code }, filter: ${inApps} and in(geo.country.iso_code, "the slow country", "a neighbouring one"), from: now() - 7d, interval: 1h. Slow at the same hours on most days while the neighbour is not means a standing condition of that country's traffic or its route, not this problem's incident: say since when, look at client.isp for that traffic (proxies, VPNs or automated clients are possible, not proven by it), and suggest checking the CDN and bot management logs for those hours. Few requests per hour make the average noise.`,
       "RUM facts (user.events):",
       "- Requests (characteristics.classifier \"request\"; failed ones are \"error\") carry user_action.instance_id, view.instance_id and page.instance_id: read the slowest instance of the named action whole - its requests and errors, longest first.",
       "- Request phases, where characteristics.has_w3c_resource_timings == true (nanoseconds from the request's start): before sending = performance.request_start - performance.fetch_start; waiting for the first byte = performance.response_start - performance.request_start; download = performance.response_end - performance.response_start. A long wait while the backend span is fast points at the network, CDN or edge between the browser and the backend.",
@@ -445,7 +453,6 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       "- Few sessions can lift an average: beside it give p50, how many requests or actions passed 10 s and how many distinct dt.rum.session.id sent them. One or two sessions are not a slowdown for everyone in the segment - say so.",
       "- Connections held open on purpose (SSE, streaming, long polling: the same URL lasting minutes, often status 0) are not slow requests: leave them out of duration figures, and compare their number with the minutes before - about the same before and during means they are not the cause.",
       "- http.response.status_code 0 = no response (blocked, aborted or timed out in the browser). A user action with dt.support.is_capped_duration == true or user_action.complete_reason \"timeout\" was cut at the cap, not answered slowly: say whether such actions are in a duration figure.",
-      "- user.events is large: query only the window below and filter dt.rum.application.entity and characteristics.classifier first (one application read 5 GB per 5 minutes).",
     ]
     : [
       // With no scope, "find the hosts or namespaces first" sent Assist hunting for a scope that did
@@ -478,7 +485,7 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     // Checked only on a 0-row result: verifying every name up front cost calls the analysis needed.
     "A wrong field or metric name returns 0 rows without an error. Only when a query returns 0 rows, check the name before treating it as evidence:",
     "- Fields: fetch the source in the window | limit 1 | fieldsKeep \"*keyword*\".",
-    "- Values: countIf(isNotNull(fieldname)) over the window - not fieldsSummary (counts records, so absent fields look full), not a 1-record sample.",
+    `- Values: countIf(isNotNull(fieldname)) over the window${rum ? " (user.events: sampled)" : ""} - not fieldsSummary (counts records, so absent fields look full), not a 1-record sample.`,
     `- Metrics and dimensions: fetch metric.series | filter startsWith(metric.key, "${rum ? "dt.frontend." : "dt.service."}").`,
     // Verified facts that Assist got wrong. The external-service one: a 94% failing "service"
     // (mdpt.co.kr) had no spans in three days - it is a domain the app calls, seen only as client spans
