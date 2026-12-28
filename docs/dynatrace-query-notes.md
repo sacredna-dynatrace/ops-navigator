@@ -855,6 +855,19 @@ analyses on tenant B read 67-175 GB each, mostly in a few unsampled queries over
 - **`dt.frontend.request.*` finds the segment for 0 bytes**: around P-2612784 the slow country had
   p90 14.4 s against 0.45 s at home. The prompt starts there, and reads unsampled at most 10 minutes.
 
+### A duration compared with a number is never true (1.1.7)
+
+`countIf(duration > 10000000000)` returns 0 and `filter duration > 10000000000` returns no rows, whatever
+the data; the only sign is a warning ("This part of the expression is a long, but ... it has to be a
+duration"). Of a 13 s and a 1 s value it counted 0; `duration > 10s` and
+`toLong(duration) > 10000000000` counted 1.
+
+Assist wrote the number form in both runs on P-2612861 and reported "0 over 10 s" (1.1.5) and "0 over
+2 s" beside a maximum of 13.7 s (1.1.6); three requests were over 2 s. So the sample was not the only
+reason for the first 0. The prompt had said that these durations are nanoseconds, which invites the number;
+it now asks for duration literals. The same answer said that slow requests concentrated in VPN-like ISPs:
+3 of the 17 over 1 s. It now has to give such counts.
+
 ### Analyze problem as a workflow
 
 The same prompt runs from a workflow, defined in `ui/app/analyzeWorkflow.ts` and created from the
