@@ -923,6 +923,24 @@ was the filter that the prompt gave, not the missing sampling:
   `supportability.atm_sampling_ratio` 64. Compare the rate with the same hours of other days.
 - Expected for the same problem: about 3.4 GB (calculated, not measured with Assist).
 
+### Actions without a URL, records near Davis's value, and recurrence (1.1.12)
+
+The 1.1.11 prompt read 6.16 GB on P-2612873 (33.4 before) with every figure right, and 8.07 GB on
+P-2612860 ("Xhr in California", 53.46 s), where the verdict was not.
+
+- **Page loads and one state's XHR read as little as a URL**: `user_action.type == "hard_navigation"` 3.2 GB
+  for 28 minutes, `geo.region.name` with `performance.initiator_type` 2.6 GB for 20. Only XHR of a
+  country, continent or browser still needs sampling. Page loads are grouped by continent: by country the
+  result was 185 KB.
+- **Look before the start for Davis's value.** The 5 minutes of P-2612860 had no request over 10 s; the 15
+  before had ten of about 54 s, all from one phone session whose responses had ended within 7 s: a
+  suspended page. The prompt counts the records within 10% of Davis's value (`davisDuration` reads it from
+  the description) and takes at least 15 minutes before the start.
+- **The same event name is not a recurrence.** Of 14 "User action duration degradation" problems in 7 days
+  only one named that action. For P-2612873 it was 3 days of 7, not every day.
+- **The app writes the times into the query.** "period by start_time" in words cost two invalid queries.
+- `normalTrace` in the same query replaces a separate read for normal requests' trace ids (2.3 GB).
+
 ### Keeping the prompt short (1.1.8)
 
 Rules added problem by problem had taken the RUM prompt to 14,054 characters. It is now about 8,000, and

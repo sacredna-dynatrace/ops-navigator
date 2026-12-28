@@ -389,6 +389,17 @@ export const answerLanguageLine = (language: string | null): string => {
   return "Answer in Korean, in the polite formal style (합니다/습니다체) throughout: every sentence and list item ends like '확인합니다', '필요합니다', '권장합니다'. Never use the plain style (한다/이다체) such as '확인해야 한다', '필요하다', '권장한다'. Table cells hold values or short noun phrases such as '5건', '정상', '메모리 부족' - do not add '확인합니다' or other verbs to them. Short noun-phrase headings and labels may also stay as they are.";
 };
 
+/**
+ * The slowest "current response time" in Davis's description, in milliseconds: "(~53.46 s)", "(32.15 s)",
+ * "(1 min 15 s)", "(850 ms)". Null when it gives none, as for a "Frontend" problem.
+ */
+export const davisDuration = (description: string | undefined): number | null => {
+  const values = [...(description ?? "").matchAll(/current response time \(~?\s*(?:(\d+) min)?\s*(?:([\d.]+) (ms|s))?\)/gi)]
+    .map(([, minutes, value, unit]) => Number(minutes ?? 0) * 60_000 + Number(value ?? 0) * (unit === "ms" ? 1 : 1000))
+    .filter((ms) => ms > 0);
+  return values.length > 0 ? Math.max(...values) : null;
+};
+
 export const explainPrompt = (problem: AnalysisProblem, language: string | null, scope: LogScope, zone: string | null, environmentUrl: string | null = null): string => {
   const start = Date.parse(problem.start);
   const end = Date.parse(problem.end);
@@ -420,12 +431,30 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
   // applies: the RUM Classic words Davis used in this description, database and failure advice only for
   // service problems. With no description, all of them stay.
   const says = (words: RegExp) => !problem.description || words.test(problem.description);
-  // "user action /api/... in Asia" and "user action loading of page /blank" have a URL to filter by,
-  // "user action Load in Europe" and "user action Xhr and Desktop Browser" have not. With no action named, the second.
+  // "user action /api/... in Asia" and "user action loading of page /blank" have a URL to filter by. "Load
+  // in Europe" and "Xhr in California" have not, but a filter that reads as little; only "Xhr and Desktop
+  // Browser" has none. With no action named, the forms without a URL.
   const actions = problem.description?.match(/\buser action [^\n]*/gi) ?? [];
   const withUrl = actions.some((action) => /\/\w/.test(action));
   const withoutUrl = actions.some((action) => /\b(load|xhr)\b/i.test(action) && !/\/\w/.test(action));
-  const slowFields = "client.isp, dt.rum.session.id, user_action.complete_reason, http.response.status_code, visibility.state, dt.support.is_capped_duration, performance.fetch_start, performance.request_start, performance.response_start, performance.response_end, trace.id";
+  const named = actions.filter((action) => !/\/\w/.test(action));
+  const load = withoutUrl ? named.some((action) => /\bload\b/i.test(action)) : !withUrl;
+  const xhr = withoutUrl ? named.some((action) => /\bxhr\b/i.test(action)) : !withUrl;
+  // The query's own times: with "by start_time" in words, two of Assist's queries were invalid. At least
+  // 15 minutes before the start: an alert opens after the records that raised it. P-2612860 (53.46 s,
+  // "Xhr in California") had no slow request in its 5 minutes and ten of about 54 s, one suspended phone
+  // session's, 6 minutes before them.
+  const stop = Math.min(!problem.active && Number.isFinite(end) ? end : Date.now(), start + 60 * 60_000);
+  const lead = Math.max(15 * 60_000, stop - start);
+  const second = (time: number) => `${new Date(time).toISOString().slice(0, 19)}Z`;
+  const range = hasWindow ? `from: "${second(start - lead)}", to: "${second(stop)}"` : "from: ..., to: ...";
+  const davis = davisDuration(problem.description);
+  const near = davis ? `duration from ${Math.round(davis * 0.9)}ms to ${Math.round(davis * 1.1)}ms` : "";
+  const filters = [
+    withUrl ? 'contains(url.path, "its path without domain and query string", caseSensitive: false)' : "",
+    load ? 'for "Load" (page loads) user_action.type == "hard_navigation", with geo.continent.name in place of geo.country.iso_code' : "",
+    xhr ? 'for "Xhr" in a state or province in(performance.initiator_type, "xmlhttprequest", "fetch") and geo.region.name == "its name"' : "",
+  ].filter(Boolean).join("; ");
   const sources = rum
     ? [
       // user.events is billed per GB. lower() around url.path kept Grail from pruning: 14 minutes of
@@ -436,24 +465,24 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       // count. No limit on the groups: limit 40 dropped 11 of the 673 records without a word.
       // Backend counts come from the metric: stored spans fell to 42% while the requests rose by 36%. The
       // metric extrapolates too: two stored failures, weighted 64 each, were reported as "4 to 128".
+      // 28 minutes of page loads read 3.2 GB, 20 minutes of one state's XHR 2.6 GB. By country the page
+      // loads came back as 185 KB, more than Assist can use: hence by continent.
       // P-2612757 (tenant B): Davis named one user action on desktop browsers; Assist analyzed the
       // application's average, found the backend fast and stopped at "the cause cannot be confirmed".
       // The slowdown was a few hundred desktop sessions from one country whose requests waited seconds
       // for their first byte while the backend answered in 0.17 s - visible only split by segment and
       // by request phase. Davis writes giftcardlist where the page sent GiftCardList: hence caseSensitive: false.
       "Steps (user.events is billed by the bytes read: a condition on the plain field cuts them, lower() around the field does not):",
-      `1) Metrics, which read nothing: timeseries { requests = sum(dt.frontend.request.count, scalar: true), avg = avg(dt.frontend.request.duration, scalar: true), p90 = percentile(dt.frontend.request.duration, 90, scalar: true) }, by: { geo.country.iso_code }, filter: ${inApps}, from: ..., to: ... - for the window and the same length before, then by: { device.type, browser.name }. Values are milliseconds. No requests: count user.events once with samplingRatio: 100; 0 there too means RUM Classic only, which Grail does not hold - say so and work from Davis's description and the backend services.`,
-      withUrl
-        ? `2) The user action Davis names, not the application's average - whole and unsampled, in this single query: fetch user.events, from: ..., to: ... (the problem and the same length before it, at most an hour each) | filter ${inApps} and contains(url.path, "its path without domain and query string", caseSensitive: false) | fieldsAdd period = "problem" or "before" by start_time, slow = duration over 2s | sort duration desc | summarize { total = count(), over2s = countIf(slow), over10s = countIf(duration over 10s), slowSessions = countDistinct(if(slow, dt.rum.session.id)), p50 = percentile(duration, 50), p90 = percentile(duration, 90), slowest = collectArray(if(slow, record(start_time, duration, ${slowFields})), maxLength: 5) }, by: { period, geo.country.iso_code, device.type, characteristics.classifier }. No limit: it drops groups. Query again only for a split still missing (client.isp), with this filter. Name the threshold and segment of every count.`
-        : "",
-      withoutUrl || !withUrl
-        ? `${withUrl ? "   Actions" : "2) What Davis names, not the application's average. Actions"} without a URL (Load, Xhr) read everything: samplingRatio: 100 for the problem and the same length before it, by country, device.type and client.isp (multiply count() by the ratio, never sessions). Then one unsampled query over the slowest minutes, at most 15: total, over 2 s, over 10 s, sessions and the slowest records${withUrl ? "" : ` with ${slowFields}`}. Maxima, "none over 10 s", "not reproduced" and "noise" need that one.${withUrl ? "" : " Once a URL is known, filter contains(url.path, \"...\", caseSensitive: false) instead: cheap, no sampling."}`
+      `1) Metrics, which read nothing: timeseries { requests = sum(dt.frontend.request.count, scalar: true), avg = avg(dt.frontend.request.duration, scalar: true), p90 = percentile(dt.frontend.request.duration, 90, scalar: true) }, by: { geo.country.iso_code }, filter: ${inApps}, from: ..., to: ... - for the window and the same length before, then by: { device.type, browser.name }. Values are milliseconds. No requests here nor in user.events (samplingRatio: 100) = RUM Classic only, which Grail does not hold: say so and work from the backend services.`,
+      `2) What Davis names, not the application's average - whole and unsampled, in this single query: fetch user.events, ${range} | filter ${inApps} and FILTER | fieldsAdd period = if(start_time at or after toTimestamp("${hasWindow ? second(start) : "the start"}"), "problem", else: "before"), slow = duration over 2s${near ? `, near = ${near}` : ""} | sort duration desc | summarize { total = count(), over2s = countIf(slow), over10s = countIf(duration over 10s), slowSessions = countDistinct(if(slow, dt.rum.session.id)), ${near ? "nearDavis = countIf(near), nearSessions = countDistinct(if(near, dt.rum.session.id)), " : ""}p50 = percentile(duration, 50), p90 = percentile(duration, 90), normalTrace = takeLast(trace.id), slowest = collectArray(if(slow, record(start_time, duration, url.path, client.isp, dt.rum.session.id, user_action.complete_reason, http.response.status_code, visibility.state, dt.support.is_capped_duration, performance.fetch_start, performance.request_start, performance.response_start, performance.response_end, trace.id)), maxLength: 5) }, by: { period, geo.country.iso_code, device.type, characteristics.classifier }. FILTER = ${filters}. Periods can differ in length: compare shares and percentiles. No limit: it drops groups. Query again only for a missing split (client.isp), with this filter. Name the threshold and segment of every count.`,
+      xhr
+        ? "   Only an \"Xhr\" for a country, continent or browser reads everything: samplingRatio: 100 by country, device.type and client.isp (multiply count() by the ratio, never sessions), then this query over the slowest minutes, at most 15. Maxima and \"not reproduced\" need that one."
         : "",
       "3) The backend services the action calls, from metrics by: { endpoint.name, dt.entity.service }, filter: contains(endpoint.name, the last part of the action's path, caseSensitive: false), against the time before: dt.service.request.count, dt.service.request.failure_count, p50 and p90 of dt.service.request.response_time (microseconds). Failures are extrapolated (one stored failure can count as 64): an increase only if the rate is clearly above the same hours of the last 7 days. Never count requests in spans, not all are stored: spans are for the exception (span.events) and logs (trace_id) of failures in the problem's minutes, and for single traces.",
       // Four problems on tenant B named one airport-lookup XHR. Its backend answered in 30-70 ms; in three
       // of them the slow requests were mostly one country's, slow every day from 20:00 to 02:00 UTC (first
       // byte 2.2 s against 0.4 s by day) while its neighbours were not. The metric scans nothing.
-      "4) If one country is slow: step 1's metrics for it and a neighbouring country, without scalar, from: now() - 7d, interval: 1h. Slow at the same hours on most days while the neighbour is not = a standing condition of that country's traffic or route, not this incident: say since when, look at its client.isp (proxies, VPNs or bots are possible, not proven) and suggest the CDN and bot management logs of those hours. Few requests per hour make averages noise.",
+      "4) If one country is slow: step 1's metrics for it and a neighbouring country, without scalar, from: now() - 7d, interval: 1h. Slow at the same hours on most days while the neighbour is not = a standing condition of that country's traffic or route, not this incident: say since when and suggest the CDN and bot management logs of those hours (proxies, VPNs or bots are possible, not proven).",
       // P-2612873: Davis named South Korea, Asia and desktop browsers. Assist found Korea unchanged, then
       // called the alert a product of one European country's daily slow hours, which Davis had not named.
       "Judge the segments Davis names (country, device, action) first. A slow segment outside them is a separate finding, reported after that with its own action, and this alert's cause only with direct evidence - the same hours are not enough.",
@@ -462,10 +491,9 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       // 31% of the actions cut at 50 s. Those of a "Frontend" carry no figures; P-2612753's CLS rested on
       // 4-9 pages per 10 minutes. A web view application on tenant D had neither user.events nor dt.frontend.*.
       [
-        "Davis's figures for a \"Web application\" are RUM Classic's and uncapped; user.events cuts actions at 50 s and names them differently: do not try to reproduce the number, compare the same action and segment with the time before.",
+        "Davis's figures for a \"Web application\" are RUM Classic's and uncapped; user.events cuts actions at 50 s and names them differently: compare the same action and segment with the time before.",
         "Its words: Desktop Browser = device.type desktop; Europe = geo.continent.name; a country = geo.country.name; a state or province = geo.region.name; Android 17 = os.name and os.version.",
-        says(/\bload\b/i) ? "\"Load\" = a page load: user_action.type \"hard_navigation\", named \"Load /path\"." : "",
-        says(/\bxhr\b/i) ? "\"Xhr\" = all XHR actions, no URL: filter performance.initiator_type \"xmlhttprequest\" or \"fetch\" instead of url.path." : "",
+        near ? "nearDavis counts records within 10% of Davis's value. Most of the slowest records of the segment Davis names, in either period = the likely cause (not proven): say how many, from how many sessions, and whether the page was suspended." : "",
         says(/\bfrontend\b/i) ? "A \"Frontend\" without figures is a baseline on dt.frontend.* metrics: read that metric with its sample size - a handful of pages per interval is noise." : "",
       ].filter(Boolean).join(" "),
       "Reading slow requests:",
@@ -476,8 +504,8 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
       // An SSE connection of about 900 s was there before and during the problem alike.
       "- Not slow responses: a suspended page (performance.response_end far shorter than duration, visibility.state \"background\", or several requests of one session ending together); connections held open on purpose (SSE, streaming, long polling: one URL for minutes, often status 0) - leave them out of durations and compare their number with the time before; actions cut at the cap (dt.support.is_capped_duration == true, user_action.complete_reason \"timeout\"). http.response.status_code 0 = no response.",
       // P-2612861: "mostly VPN-like ISPs" was 3 of the 17 requests over 1 s.
-      "- Say how many sessions sent the slow ones: one or two are not a slowdown for everyone. Say that they concentrate in an ISP, country or network type only with counts (3 of 17 slow) well above its share of all requests.",
-      "- trace.id leads to backend spans only if a few normal requests' ids find some (fetch spans | filter trace.id == toUid(\"the id\")). If none do, the link is not available here - no proof that a request missed the backend.",
+      "- One or two sessions are not a slowdown for everyone. Slow ones concentrate in an ISP, country or network type only with counts (3 of 17 slow) well above its share of all requests.",
+      "- trace.id leads to backend spans only if some normalTrace ids find some (fetch spans | filter trace.id == toUid(\"the id\")). If none do, the link is missing here: no proof that a request missed the backend.",
     ]
     : [
       // With no scope, "find the hosts or namespaces first" sent Assist hunting for a scope that did
@@ -564,10 +592,12 @@ export const explainPrompt = (problem: AnalysisProblem, language: string | null,
     // Any affected entity, not the root cause: on P-2611156 the SRE agent filtered by the root
     // (SERVICE-52AC…), found 2 problems a week apart and called it weekly - the alert fired daily, on
     // CustomerFrontendREST every day, with a different root cause on most days.
-    "If calls remain, recurrence: the same event.name in the last 7 days on any affected entity above, not only the root cause (fetch dt.davis.problems, dt.davis.is_duplicate == false, expand affected_entity_ids, keep those ids); list problem ids with start times. About the same time of day on several days points to a scheduled job or test scenario. For a threshold alert, read the triggering metric itself, not its description.",
+    // P-2612860: 14 problems of one name in 7 days were called daily noise; none of the others named its
+    // action and segment, and the next day's "recurrence" was another company's service.
+    `If calls remain, recurrence: the same event.name in the last 7 days on any affected entity above, not only the root cause (fetch dt.davis.problems, dt.davis.is_duplicate == false, expand affected_entity_ids, keep those ids); list problem ids with start times. ${rum ? "Add event.description and count only those that name the same user action: another action is another problem, not a recurrence. Say on how many of the 7 days. " : ""}About the same time of day on several days points to a scheduled job or test scenario. For a threshold alert, read the triggering metric itself, not its description.`,
     "Judge whether it needs attention: synthetic, test-origin, or steadily recurring alerts with no correlating logs are noise - say so.",
     // The heading stays "Verdict": the workflow cuts a report down to what follows it (VERDICT_HEADING).
-    "Answer: a Verdict first, at most four short lines: what is happening (kind of problem, entity, since when), impact, cause or \"not confirmed\", what to do; then checks run (filter, range, record count incl. 0); timeline from the earliest anomaly; root cause with evidence and DQL; impact; remediation; prevention (only what would have stopped this alert, given its value and segment; cause not confirmed = prevention not confirmed); evidence links from the list below. Say so if the data does not support a conclusion.",
+    `Answer: a Verdict first${language === "Korean" ? " (heading: 판정)" : ""}, at most four short lines: what is happening (kind of problem, entity, since when), impact, cause or "not confirmed", what to do; then checks run (filter, range, record count incl. 0); timeline from the earliest anomaly; root cause with evidence and DQL; impact; remediation; prevention (only what would have stopped this alert, given its value and segment; cause not confirmed = prevention not confirmed); evidence links from the list below. Say so if the data does not support a conclusion.`,
     ...linkLines(problem, environmentUrl),
     // A workflow keeps only the agent's last message. On P-2611156 (diw85600) the SRE agent wrote its
     // report, then closed with "위 보고서가 최종 분석 결과입니다" and a summary - and the annotation got
