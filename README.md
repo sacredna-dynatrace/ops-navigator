@@ -172,6 +172,8 @@ RUM 애플리케이션 → 서비스 → Kubernetes 워크로드 / 프로세스 
 
 ### Service flow
 
+![Service flow 화면: easyTravel의 RUM 애플리케이션에서 진입 서비스를 거쳐 호출 깊이 4까지 이어지는 서비스 호출 관계. 호출 관계가 없는 서비스는 흐리게 표시](docs/images/service-flow.png)
+
 모든 RUM 애플리케이션과 서비스의 호출 관계를 호출 깊이 순으로 왼쪽에서 오른쪽으로 그립니다.
 
 - **시작점:** 전체, RUM 애플리케이션 하나, 서비스 하나 중에서 고릅니다.
@@ -182,6 +184,8 @@ RUM 애플리케이션 → 서비스 → Kubernetes 워크로드 / 프로세스 
 - 데이터베이스와 외부 서비스 호출도 나옵니다. 선에는 호출량을 표시하지 않습니다.
 
 ### Infra map
+
+![Infra map의 Servers 층: 호스트와 Kubernetes 노드를 클러스터와 가용 영역별 상자에 담고 평균 CPU 사용률을 막대로 표시](docs/images/infra-map.png)
 
 모든 서버·워크로드·프로세스를 블록으로 그리고 묶음별 상자에 담습니다. 세 층 사이에서는 선택이 이어집니다. 서버를 고르고 층을 바꾸면 그
 서버의 워크로드나 프로세스만 보입니다.
@@ -287,6 +291,8 @@ RUM 애플리케이션 → 서비스 → Kubernetes 워크로드 / 프로세스 
   고객 계정의 과금은 아직 확인하지 못했습니다. 위 금액은 고객 계정이면 과금된다고 보고 계산했습니다.
 
 ## Security
+
+![Security 화면: 신호 분류별 타일, 담당 그룹별 현황, 심각도순 신호 표, 오른쪽의 Dynatrace 보안 앱 링크](docs/images/security.png)
 
 웹 접근 로그, Windows 보안 로그, Linux 인증 로그와 Dynatrace Application Security에서 확인이 필요한 신호를 찾아, 담당 그룹별로
 모아 보여 줍니다. 기본 기간은 6시간입니다.
@@ -604,7 +610,8 @@ Automation 페이지가 만든 workflow는 앱이 아니라 **workflow를 만든
 제외되어 있으니 이 설정을 유지해 주세요.
 
 README나 문서에 넣는 스크린샷에는 고객 tenant의 서비스 이름, 계정 ID, 태그, 문제 제목이 보이지 않게 해
-주세요. `docs/images/starfield.png`는 이름이 없는 차트 부분만 잘라 넣은 것입니다.
+주세요. `docs/images/starfield.png`는 이름이 없는 차트 부분만 잘라 넣은 것이고,
+`security.png`와 `infra-map.png`는 호스트, 클러스터, 계정 이름을 `demo-…`로 바꾼 것입니다.
 
 ## 라이선스
 
