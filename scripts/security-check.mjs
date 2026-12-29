@@ -383,6 +383,10 @@ console.log("IP trace");
   const order = many.traces.map((item) => `${item.ip}:${item.mark}`).join(" ");
   if (order !== "198.51.100.7:critical 10.0.0.5:null 203.0.113.5:null" || many.missing.join() !== "192.0.2.1" || many.summary.failedLogons !== 97 || many.steps.length !== 4) fail(`trace of several addresses: ${order}, missing ${many.missing.join()}`);
   else ok("several addresses: judged apart, the marked one first");
+  const mixed = trace.buildTraces([other(web(1, "other", true, 50), "203.0.113.5"), other(web(2, "probe_path", false, 1), "203.0.113.5"), other(web(3, "auth_denied", false, 2), "203.0.113.5"), other(web(4, "injection", true, 1), "203.0.113.5"), other(auth(5, "ssh session", 3), "203.0.113.5"), other(auth(6, "logon failed", 3), "203.0.113.5")], ["203.0.113.5"], null).steps;
+  const kinds = (filter) => trace.filterSteps(mixed, filter).map((step) => step.kind).join(" ");
+  if (kinds("notable") !== "probe_path auth_denied injection logon failed" || kinds("suspect") !== "injection" || trace.filterSteps(mixed, "all").length !== 6) fail(`trace filters: ${kinds("notable")} / ${kinds("suspect")}`);
+  else ok("filters: everyday traffic hidden, suspected success alone");
   let refused = false;
   try { trace.traceQuery(['1.2.3.4', '1.2.3.4") or true']); } catch { refused = true; }
   if (refused) ok("only addresses get into a query");

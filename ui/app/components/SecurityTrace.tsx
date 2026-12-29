@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@dynatrace/strato-components/buttons";
 import { Chip } from "@dynatrace/strato-components/content";
-import { Switch } from "@dynatrace/strato-components/forms";
+import { ToggleButtonGroup } from "@dynatrace/strato-components/forms";
 import { Sheet } from "@dynatrace/strato-components/overlays";
 import { DataTable, type DataTableColumnDef } from "@dynatrace/strato-components/tables";
 import { ExternalLinkIcon } from "@dynatrace/strato-icons";
 import { getIntentLink } from "@dynatrace-sdk/navigation";
 import { forSecurityWindow, securityWindowOf, type SecurityQueryOptions } from "../hooks/useSecuritySignals";
-import { TRACE_CAP, TRACE_HOURS, buildTraces, summaryText, traceQuery, traceWindow, traceableIps, type IpTrace, type TraceStep } from "../securityTrace";
+import { TRACE_CAP, TRACE_HOURS, buildTraces, filterSteps, summaryText, traceQuery, traceWindow, traceableIps, type IpTrace, type TraceFilter, type TraceStep } from "../securityTrace";
 import type { SecFinding } from "../securitySignals";
 
 type Metadata = { grail?: { scannedBytes?: number } } | undefined;
@@ -29,7 +29,7 @@ const COLUMNS: DataTableColumnDef<TraceStep>[] = [
   { id: "last", header: "끝", accessor: "last", width: 90, cell: ({ rowData }) => <DataTable.DefaultCell>{clock(rowData.last)}</DataTable.DefaultCell> },
   { id: "host", header: "서버", accessor: "host", width: "1fr", minWidth: 130 },
   { id: "title", header: "활동", accessor: "title", width: "1fr", minWidth: 150 },
-  { id: "mark", header: "강조", accessor: (row) => (row.mark === "critical" ? 0 : row.mark === "warning" ? 1 : 2), width: 110, cell: ({ rowData }) => <DataTable.DefaultCell>{rowData.mark ? <Chip size="condensed" color={rowData.mark}>{markLabel(rowData)}</Chip> : ""}</DataTable.DefaultCell> },
+  { id: "mark", header: "성공 의심", accessor: (row) => (row.mark === "critical" ? 0 : row.mark === "warning" ? 1 : 2), width: 110, cell: ({ rowData }) => <DataTable.DefaultCell>{rowData.mark ? <Chip size="condensed" color={rowData.mark}>{markLabel(rowData)}</Chip> : ""}</DataTable.DefaultCell> },
   { id: "count", header: "건수", accessor: "count", alignment: "right", width: 120, cell: ({ rowData }) => <DataTable.DefaultCell>{rowData.count.toLocaleString("ko-KR")}{rowData.posts > 0 ? ` (POST ${rowData.posts.toLocaleString("ko-KR")})` : ""}</DataTable.DefaultCell> },
   { id: "statuses", header: "응답", accessor: (row) => row.statuses.join(", "), width: 90 },
   { id: "details", header: "경로·계정 (일부)", accessor: (row) => row.details.join("  "), width: "2fr", minWidth: 220 },
@@ -42,7 +42,7 @@ const strongest = (trace: IpTrace) => trace.steps.find((step) => step.mark === t
 /** One row an address, the ones to look at first on top. */
 const IP_COLUMNS: DataTableColumnDef<IpTrace>[] = [
   { id: "ip", header: "IP", accessor: "ip", width: "1fr", minWidth: 140 },
-  { id: "mark", header: "강조", accessor: (row) => (row.mark === "critical" ? 0 : row.mark === "warning" ? 1 : 2), width: 120, cell: ({ rowData }) => { const step = strongest(rowData); return <DataTable.DefaultCell>{rowData.mark && step ? <Chip size="condensed" color={rowData.mark}>{markLabel(step)}</Chip> : ""}</DataTable.DefaultCell>; } },
+  { id: "mark", header: "성공 의심", accessor: (row) => (row.mark === "critical" ? 0 : row.mark === "warning" ? 1 : 2), width: 120, cell: ({ rowData }) => { const step = strongest(rowData); return <DataTable.DefaultCell>{rowData.mark && step ? <Chip size="condensed" color={rowData.mark}>{markLabel(step)}</Chip> : ""}</DataTable.DefaultCell>; } },
   { id: "failed", header: "로그온 실패", accessor: (row) => row.summary.failedLogons, alignment: "right", width: 110, cell: ({ rowData }) => <DataTable.DefaultCell>{n(rowData.summary.failedLogons)}</DataTable.DefaultCell> },
   { id: "logons", header: "로그온 성공", accessor: (row) => row.summary.logons, alignment: "right", width: 110, cell: ({ rowData }) => <DataTable.DefaultCell>{n(rowData.summary.logons)}</DataTable.DefaultCell> },
   { id: "requests", header: "웹 요청", accessor: (row) => row.summary.requests, alignment: "right", width: 100, cell: ({ rowData }) => <DataTable.DefaultCell>{n(rowData.summary.requests)}</DataTable.DefaultCell> },
@@ -56,11 +56,12 @@ type Traces = ReturnType<typeof buildTraces>;
 
 const TraceResult = ({ result, traces, noWebFiles }: { result: Result; traces: Traces; noWebFiles: boolean }) => {
   const [chosen, setChosen] = useState<string | null>(null);
-  const [markedOnly, setMarkedOnly] = useState(false);
+  const [filter, setFilter] = useState<TraceFilter>("all");
   const several = result.ips.length > 1;
   const steps = useMemo(() => (chosen === null ? traces.steps : traces.traces.find((trace) => trace.ip === chosen)?.steps ?? []), [traces, chosen]);
-  const marked = useMemo(() => steps.filter((step) => step.mark !== null), [steps]);
-  const isFiltered = markedOnly && marked.length > 0;
+  const notable = useMemo(() => filterSteps(steps, "notable"), [steps]);
+  const suspect = useMemo(() => filterSteps(steps, "suspect"), [steps]);
+  const shown = filter === "all" ? steps : filter === "notable" ? notable : suspect;
   return (
     <>
       <p className="security-evidence-title">
@@ -80,14 +81,20 @@ const TraceResult = ({ result, traces, noWebFiles }: { result: Result; traces: T
       <h3 className="security-trace-heading">시간순 행적 <span className="automation-note">{chosen ?? (several ? "모든 IP" : result.ips[0])}</span></h3>
       <div className="security-links">
         {chosen !== null && <Button size="condensed" onClick={() => setChosen(null)}>모든 IP 보기</Button>}
-        <Switch value={isFiltered} onChange={setMarkedOnly} disabled={marked.length === 0}>강조된 것만 보기 ({marked.length})</Switch>
+        <ToggleButtonGroup value={filter} onChange={(value) => setFilter(value as TraceFilter)} aria-label="행적 걸러 보기">
+          <ToggleButtonGroup.Item value="all">전체 ({n(steps.length)})</ToggleButtonGroup.Item>
+          <ToggleButtonGroup.Item value="notable">공격·로그온만 ({n(notable.length)})</ToggleButtonGroup.Item>
+          <ToggleButtonGroup.Item value="suspect">성공 의심만 ({n(suspect.length)})</ToggleButtonGroup.Item>
+        </ToggleButtonGroup>
         <Button as="a" href={getIntentLink({ "dt.query": result.query }, "dynatrace.notebooks", "view-query")} target="_blank" rel="noopener noreferrer" size="condensed">쿼리를 노트북에서 열기<Button.Suffix><ExternalLinkIcon /></Button.Suffix></Button>
       </div>
-      <DataTable data={isFiltered ? marked : steps} columns={several ? MULTI_COLUMNS : COLUMNS} sortable resizable fullWidth lineWrap>
-        <DataTable.EmptyState>읽은 로그에서 이 IP를 찾지 못했습니다.</DataTable.EmptyState>
+      <DataTable data={shown} columns={several ? MULTI_COLUMNS : COLUMNS} sortable resizable fullWidth lineWrap>
+        <DataTable.EmptyState>{steps.length === 0 ? "읽은 로그에서 이 IP를 찾지 못했습니다." : "이 조건에 맞는 행이 없습니다."}</DataTable.EmptyState>
         <DataTable.Pagination defaultPageSize={50} pageSizeOptions={[25, 50, 100]} />
       </DataTable>
       <ul className="security-trace-notes">
+        <li>공격·로그온만: 공격으로 보이는 요청, 접근 거부(401/403), 로그온과 계정 변경입니다. 일반 요청과 SSH 연결·종료는 숨깁니다.</li>
+        <li>성공 의심만: DB 오류를 낸 요청, 웹셸 의심, 2xx로 응답한 공격 요청, 5번 이상 실패한 뒤의 로그온, 외부 IP의 로그온입니다. 괄호 안은 건수가 아니라 묶은 행의 수입니다.</li>
         <li>같은 IP가 같은 서버에서 한 같은 활동은 10분 안에 이어지면 한 줄로 묶습니다.</li>
         <li>여러 사람이 함께 쓰는 IP(회사, 통신사)이면 한 사람의 행적이 아닐 수 있습니다.</li>
         {noWebFiles

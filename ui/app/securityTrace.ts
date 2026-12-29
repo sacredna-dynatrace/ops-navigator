@@ -163,6 +163,12 @@ export const summaryText = (summary: TraceSummary): string => {
   return parts.join(" · ");
 };
 
+/** Steps that are not everyday traffic: "all", "notable" (attacks, refusals, logons, account changes) or "suspect" (marked). */
+export type TraceFilter = "all" | "notable" | "suspect";
+const EVERYDAY = ["other", "ssh session", "sudo", "su"];
+export const filterSteps = (steps: TraceStep[], filter: TraceFilter): TraceStep[] =>
+  filter === "all" ? steps : steps.filter((step) => step.mark !== null || (filter === "notable" && !EVERYDAY.includes(step.kind)));
+
 export type IpTrace = { ip: string; steps: TraceStep[]; summary: TraceSummary; first: string; last: string; mark: TraceMark };
 const RANK = { critical: 0, warning: 1 } as const;
 const rank = (mark: TraceMark) => (mark === null ? 2 : RANK[mark]);
