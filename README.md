@@ -213,7 +213,7 @@ RUM 애플리케이션 → 서비스 → Kubernetes 워크로드 / 프로세스 
 
 ## Starfield
 
-![Starfield 화면: 밤하늘 위에 요청을 별로 찍은 응답시간 산점도, 실패는 붉은 십자, 위쪽 초과 띠, 오른쪽 분포 막대와 p50·p95·p99·평균선](docs/images/starfield.png)
+![Starfield 화면: 최근 10분의 요청 5,454건을 별로 찍은 응답시간 산점도(로그 축). 위쪽은 8초 초과 띠, 오른쪽은 분포 막대와 p50·p95·p99·평균선](docs/images/starfield.png)
 
 선택한 시간 창의 요청을 별 하나씩으로 찍습니다. 가로축은 요청이 끝난 시각, 세로축은 걸린 시간입니다.
 영역을 드래그하면 그 안의 요청 목록이 나오고, 각 트레이스를 Distributed Tracing 앱의 새 탭으로 엽니다.
@@ -611,8 +611,7 @@ Automation 페이지가 만든 workflow는 앱이 아니라 **workflow를 만든
 제외되어 있으니 이 설정을 유지해 주세요.
 
 README나 문서에 넣는 스크린샷에는 고객 tenant의 서비스 이름, 계정 ID, 태그, 문제 제목이 보이지 않게 해
-주세요. `docs/images/starfield.png`는 이름이 없는 차트 부분만 잘라 넣은 것이고, `blast-radius.png`,
-`overview.png`, `security.png`, `infra-map.png`는 호스트, 클러스터, 계정 이름을 `demo-…`로 바꾸거나 도메인을 뺀 것입니다.
+주세요. `docs/images/`의 `blast-radius.png`, `overview.png`, `security.png`, `infra-map.png`는 호스트, 클러스터, 계정 이름을 `demo-…`로 바꾸거나 도메인을 뺀 것입니다.
 
 ## 라이선스
 
