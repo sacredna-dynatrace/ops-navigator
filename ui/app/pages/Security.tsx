@@ -22,6 +22,7 @@ import { resolveTimeframe } from "../hooks/useTopologyData";
 import { TRIAGE_EVENT_TYPE, TRIAGE_LABELS, TRIAGE_ORDER, useSecurityPrefs, useSecurityTriage, type Triage, type TriageStatus } from "../hooks/useSecurityTriage";
 import { Masker, analysisQueries, findingSection, questionsFor, sectionOf, securityPrompt, securityQuestion, type AnalysisSection } from "../securityAnalysis";
 import { evidenceLines, investigationPayload, investigationQueries, remediationUnits, type EvidenceQuery } from "../securityEvidence";
+import { traceableIps } from "../securityTrace";
 import { scanPatterns, type PatternScanResult } from "../securityPatternScan";
 import { OWNER_HOST_GROUP, SEC_CATEGORIES, SEC_CATEGORY_TITLES, ownerOf, type SecCategory, type SecFinding, type SecSeverity } from "../securitySignals";
 import { LIFECYCLE_AS_OF, type LifecycleStats } from "../securityLifecycle";
@@ -504,6 +505,8 @@ const FindingDetails = ({ finding, owner, triage, window, options, onSave, isSav
         <dt>조치</dt><dd>{finding.action}</dd>
         <dt>호스트</dt><dd>{finding.hosts.length > 0 ? finding.hosts.join(", ") : "-"}</dd>
         {finding.ips.length > 0 && <><dt>출발지 IP</dt><dd>{finding.ips.join(", ")}</dd></>}
+        {traceableIps(finding).length > 0 && <><dt>IP 행적</dt><dd><SecurityTrace finding={finding} windowTo={window.to} options={options} runQuery={runQuery} /></dd></>}
+        {finding.accountCount !== null && <><dt>시도한 계정</dt><dd>{fmt(finding.accountCount)}개: {finding.accounts.join(", ")}{finding.accountCount > finding.accounts.length ? " …" : ""}</dd></>}
         {finding.xff && <><dt>XFF 전체</dt><dd>{finding.xff} · 앞의 값은 위조 가능</dd></>}
         {finding.requests !== null && <><dt>이 IP의 전체 요청</dt><dd>{finding.requests.toLocaleString()}건 · 성공(2xx) {(finding.served ?? 0).toLocaleString()}건 · 거부(401/403) {finding.count.toLocaleString()}건</dd></>}
         {finding.statuses.length > 0 && <><dt>{finding.category === "appsec" ? "위험도·CVE" : isLifecycle(finding) ? "지원 종료·버전" : "응답 코드"}</dt><dd>{finding.statuses.join(", ")}</dd></>}
@@ -512,7 +515,6 @@ const FindingDetails = ({ finding, owner, triage, window, options, onSave, isSav
         {!isLifecycle(finding) && <><dt>처음·마지막</dt><dd>{kst(finding.first)} ~ {kst(finding.last)}</dd></>}
       </dl>
       <SecurityAnalyze finding={finding} owner={owner} window={window} />
-      <SecurityTrace finding={finding} windowTo={window.to} options={options} runQuery={runQuery} />
       {remediation !== null ? <><RemediationUnits evidence={remediation} kubernetes={finding.kind === "appsec_kubernetes"} /><VulnerabilityRows evidence={evidence} /></> : <>
         <EvidenceRows evidence={evidence} />
         <InvestigationQueries finding={finding} queries={queries} />

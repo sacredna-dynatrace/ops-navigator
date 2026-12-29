@@ -190,7 +190,7 @@ const LEAK = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b
     if (!analysis.KIND_QUESTIONS[kind]?.length) fail(`Assist questions: kind ${kind} has none - add them to KIND_QUESTIONS`);
   }
   ok(`Assist questions: all ${Object.keys(core.SEC_KINDS).length} kinds have their own`);
-  const base = { kind: "probe_path", category: "web", severity: "low", subject: "x", group: "-", hosts: ["h"], source: "s", count: 10, before: null, usual: false, external: true, ips: ["203.0.113.7"], xff: "", statuses: [], sizes: [], defaultPage: false, success: false, first: "", last: "", sample: "", key: "k", title: "t", why: "w", action: "a" };
+  const base = { kind: "probe_path", category: "web", severity: "low", subject: "x", group: "-", hosts: ["h"], source: "s", count: 10, before: null, usual: false, external: true, ips: ["203.0.113.7"], xff: "", accounts: [], accountCount: null, statuses: [], sizes: [], defaultPage: false, success: false, first: "", last: "", sample: "", key: "k", title: "t", why: "w", action: "a" };
   const cases = [
     [{ statuses: ["302"] }, /only with redirects/],
     [{ statuses: ["403", "404"] }, /refused \(4xx\/5xx\) every time/],
@@ -367,11 +367,13 @@ console.log("IP trace");
   const expected = "probe_path:100:null probe_path:1:warning logon failed:6:null logon succeeded:1:critical probe_path:5:null webshell:2:critical";
   if (got !== expected) fail(`trace steps: ${got}`);
   else if (steps[0].last !== at(2, 50) || steps[0].details.length !== 2) fail("trace: joined minutes lose their end or paths");
-  else if (JSON.stringify(summary) !== JSON.stringify({ events: 115, hosts: ["app-01", "web-01"], attacks: 108, answeredAttacks: 3, logons: 1, failedLogons: 6 })) fail(`trace summary: ${JSON.stringify(summary)}`);
+  else if (JSON.stringify(summary) !== JSON.stringify({ events: 115, requests: 108, hosts: ["app-01", "web-01"], attacks: 108, answeredAttacks: 3, logons: 1, failedLogons: 6 })) fail(`trace summary: ${JSON.stringify(summary)}`);
   else ok("minutes joined into steps, success marked, totals right");
   const shell = trace.buildTrace([web(1, "probe_path", true, 9), auth(5, "logon succeeded", 1)], "10.0.0.5", "access.log");
   if (shell.steps.some((step) => step.mark !== null)) fail("trace: a default page's 2xx and an internal logon are no marks");
   else ok("default page and internal logon not marked");
+  if (/공격/.test(trace.summaryText({ events: 9, requests: 0, hosts: ["a"], attacks: 0, answeredAttacks: 0, logons: 0, failedLogons: 9 })) || !/웹 요청 108건.*2xx 응답 3건.*로그온 실패 6건/.test(trace.summaryText(summary))) fail("trace: the summary must name only the logs the address is in");
+  else ok("summary names only the logs the address is in");
   const query = trace.traceQuery("203.0.113.5");
   if (!query.includes('or ip == "203.0.113.5"') || !query.includes("| parse tail,") || query.split("| summarize").length !== 2) fail("trace: the web query lost web_access.dql's source IP lines");
   else ok("web query keeps the findings' source IP and kinds");

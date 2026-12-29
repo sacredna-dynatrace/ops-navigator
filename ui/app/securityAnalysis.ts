@@ -202,6 +202,11 @@ export const KIND_QUESTIONS: Record<string, string[]> = {
     "Which accounts are targeted and with which logon type (network, RDP, service), and do they exist?",
     "Is there a successful logon for the same account or source after the failures?",
   ],
+  win_spray: [
+    "Do the names look like a dictionary (admin, test, department names) or like real accounts of this company - which would mean the list leaked?",
+    "Did the same address, or another in its range, ever log on successfully, and to which account?",
+    "Why can this address reach the logon service at all (RDP, SMB), and what closes it?",
+  ],
   win_lockout: [
     "Which source caused the lockout (the caller computer), and is it a stale saved credential (a service, a mapped drive, a phone) or guessing?",
   ],

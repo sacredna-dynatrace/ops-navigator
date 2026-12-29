@@ -1998,3 +1998,17 @@ rows for all ten queries compared (tenant D and my-env). "이 IP가 나온 모�
 - A /24 is searched by its prefix ("a.b.c."): `contains` and `matchesPhrase` found the same records and read the
   same (3.99 GB an hour), so `contains` stays.
 - Accounts are still searched with the words around them ("for admin "), not as phrases.
+
+### One address, many accounts (1.1.18, 2026-12-29, briefing v12)
+
+`windows_auth.dql` grouped failed logons by account, so one address trying 78 names made 78 rows, all high.
+
+- An address that tried five accounts or more **in the window** is one `win_spray` finding with its count of accounts;
+  the 24 hours before do not decide it. The rest stay by account. On my-env 104 findings became 9; the failures add
+  up to the same 6,979, for the same 0.69 GB. Other events' rows did not change (tenant D).
+- `collectArray` of the records per address and `expand` give each row its address's number of accounts without a
+  second read of the logs.
+- Windows does not tell "Administrator" from "administrator": both the query and the finding's key use the lower case,
+  and the row shows the spelling seen most. The evidence query searches with `caseSensitive: false`.
+- From an internal address it is medium with a note: a remote desktop or VDI server collects its users' typing errors.
+- Triage of the folded rows, and of accounts written with capitals, starts again: their keys changed.

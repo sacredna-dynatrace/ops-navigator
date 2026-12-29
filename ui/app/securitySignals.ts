@@ -55,6 +55,9 @@ export type SecFinding = {
   ips: string[];
   /** Web: one request's whole X-Forwarded-For list when it held three addresses or more; the left ones can be made up. */
   xff: string;
+  /** win_spray: the accounts one address tried - at most 20 names, and how many there were. */
+  accounts: string[];
+  accountCount: number | null;
   statuses: string[];
   /** Web: the body sizes of its 2xx answers (at most five); empty where the log has none. */
   sizes: string[];
@@ -127,6 +130,11 @@ export const SEC_KINDS: Record<string, Kind> = {
     category: "logon", severity: "medium",
     Korean: { title: "Windows 로그온 실패", why: "Windows 보안 로그의 로그온 실패(4625)입니다.", action: "계정과 출발지가 알려진 사용자·서버인지 확인하고, 반복되면 계정 잠금 정책과 RDP·SMB 노출을 점검하세요." },
     English: { title: "Windows logon failure", why: "Failed logons (4625) in the Windows Security log.", action: "Check that the account and source are known; if it repeats, review the lockout policy and RDP/SMB exposure." },
+  },
+  win_spray: {
+    category: "logon", severity: "medium",
+    Korean: { title: "여러 계정 무작위 대입", why: "한 IP가 Windows 계정 이름을 5개 이상 바꿔 가며 로그온에 실패했습니다(4625).", action: "외부 IP이면 방화벽에서 막고 RDP·SMB 외부 노출을 닫으세요. 같은 IP의 로그온 성공(4624)이 있는지도 확인하세요." },
+    English: { title: "Password spraying", why: "One IP failed to log on with five or more Windows account names (4625).", action: "Block an external IP at the firewall and close RDP/SMB to the internet; check whether the same IP ever logged on (4624)." },
   },
   win_lockout: {
     category: "logon", severity: "medium",
@@ -279,7 +287,7 @@ type Draft = Omit<SecFinding, "title" | "why" | "action"> & { notes: string[] };
 
 const draft = (kind: string, fields: Partial<Draft>): Draft => ({
   key: "", kind, category: SEC_KINDS[kind]?.category ?? "system", severity: SEC_KINDS[kind]?.severity ?? "medium",
-  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, requests: null, served: null, before: null, usual: false, external: null, ips: [], xff: "", statuses: [], sizes: [], defaultPage: false, success: false,
+  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, requests: null, served: null, before: null, usual: false, external: null, ips: [], xff: "", accounts: [], accountCount: null, statuses: [], sizes: [], defaultPage: false, success: false,
   first: "", last: "", sample: "", notes: [], ...fields,
 });
 
@@ -299,6 +307,8 @@ const fold = (drafts: Draft[], identity: (item: Draft) => string, subject?: (ite
       subject: subject ? subject(items) : top.subject,
       hosts: unique(items.flatMap((item) => item.hosts)),
       ips: unique(items.flatMap((item) => item.ips)),
+      accounts: unique(items.flatMap((item) => item.accounts)).slice(0, 20),
+      accountCount: items.reduce<number | null>((most, item) => (item.accountCount === null ? most : Math.max(most ?? 0, item.accountCount)), null),
       xff: items.find((item) => item.xff)?.xff ?? "",
       statuses: unique(items.flatMap((item) => item.statuses)),
       sizes: unique(items.flatMap((item) => item.sizes)).slice(0, 5),
@@ -429,14 +439,17 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
 
 const windowsDrafts = (records: SecRecord[], hours: number, prevHours: number): Draft[] => {
   const drafts = records.flatMap((record) => {
-    const kind = WINDOWS_KINDS[str(record.event)];
+    const spray = str(record.spray_ip);
+    const kind = spray && str(record.event) === "4625" ? "win_spray" : WINDOWS_KINDS[str(record.event)];
     if (!kind) return [];
     const ips = list(record.ips);
     return [draft(kind, {
-      subject: str(record.account) || str(record.object) || "-",
+      subject: spray || str(record.account) || str(record.object) || "-",
       group: str(record.group) || "-",
       source: "Windows Security",
       hosts: list(record.host),
+      accounts: spray ? list(record.accounts) : [],
+      accountCount: spray ? num(record.tried) : null,
       ips,
       external: ips.length > 0 ? ips.some((ip) => !isInternalIp(ip)) : null,
       count: num(record.now),
@@ -446,8 +459,10 @@ const windowsDrafts = (records: SecRecord[], hours: number, prevHours: number): 
       sample: str(record.sample),
     })];
   });
+  // Windows does not tell "Administrator" from "administrator"; the key must not change with the spelling.
+  const subjectKey = (item: Draft) => (item.kind === "win_logon_fail" ? item.subject.toLowerCase() : item.subject);
   // One account or service across hosts of a group is one change rolled out, not one per host.
-  return fold(drafts, (item) => [item.kind, item.group, item.subject].join("|")).flatMap((item) => {
+  return fold(drafts, (item) => [item.kind, item.group, subjectKey(item)].join("|")).flatMap((item) => {
     if (item.count === 0) return [];
     const notes: string[] = [];
     let severity = item.severity;
@@ -458,8 +473,9 @@ const windowsDrafts = (records: SecRecord[], hours: number, prevHours: number): 
       notes.push("usual");
     }
     if (item.kind === "win_logon_fail" && item.count < 5 && item.external !== true) severity = "low";
-    if (item.kind === "win_logon_fail" && item.external === true) severity = "high";
-    return [{ ...item, severity, usual, notes, key: [item.kind, item.group, item.subject, item.source].join("|") }];
+    if ((item.kind === "win_logon_fail" || item.kind === "win_spray") && item.external === true) severity = "high";
+    if (item.kind === "win_spray" && item.external === false) notes.push("shared_source");
+    return [{ ...item, severity, usual, notes, key: [item.kind, item.group, subjectKey(item), item.source].join("|") }];
   });
 };
 
@@ -733,6 +749,7 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     db_single: "공격 문자열은 보이지 않았습니다. 따옴표가 든 정상 입력일 수도 있지만, 그 페이지는 SQL 인젝션에 취약합니다.",
     guessed: "같은 IP에서 로그온이 5번 이상 실패했고, 실패가 시작된 뒤 로그온에 성공했습니다. 암호가 뚫렸을 수 있습니다.",
     git_ssh: "git 계정은 보통 git 명령만 실행할 수 있어 개발자의 push·pull일 가능성이 큽니다.",
+    shared_source: "내부 IP입니다. 여러 사용자가 함께 쓰는 서버(원격 데스크톱, VDI, 웹 로그인 서버)이면 각자의 입력 실수가 모인 것일 수 있습니다.",
     xff_chain: "X-Forwarded-For에 IP가 3개 이상인 요청이 있습니다. 프록시를 여러 대 거치면 정상이지만, 앞의 값은 보낸 쪽이 위조할 수 있습니다. 이 IP를 차단하기 전에 목록의 오른쪽 값(CDN이나 로드밸런서가 붙인 값)을 확인하세요.",
     internal: "내부 IP입니다. git 클라이언트의 인증 협상이나 내부 도구일 가능성이 큽니다.",
     refused: "모두 4xx/5xx로 거부되었습니다.",
@@ -758,6 +775,7 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     db_single: "No attack string was seen. It may be ordinary input with a quote in it, but the page is open to SQL injection.",
     guessed: "The same IP failed to log on five times or more, and a logon succeeded after the failures began: the password may have been guessed.",
     git_ssh: "The git account usually runs git commands only: most likely developers' pushes and pulls.",
+    shared_source: "An internal IP: on a server many users share (remote desktop, VDI, a web logon server) it may be their own typing errors added up.",
     xff_chain: "Some requests carried three or more addresses in X-Forwarded-For. Several proxies in a row do that too, but the values on the left can be made up by the caller: check those on the right (added by the CDN or load balancer) before blocking this IP.",
     internal: "An internal IP - most likely git clients negotiating credentials or an internal tool.",
     refused: "All refused with 4xx/5xx.",
@@ -805,7 +823,9 @@ export function buildSecurityFindings(input: SecInput, language: SecLanguage): {
     }
     // The part on hosts that installed updates: its own subject, so the two rows of one event read apart.
     if (notes.includes("with_update")) rest.subject += language === "Korean" ? " (업데이트와 함께)" : " (with update)";
-    const why = [text.why, ...notes.map((note) => NOTES[language][note]).filter(Boolean)].join(" ");
+    const tried = rest.accountCount === null ? "" : language === "Korean" ? `시도한 계정 ${String(rest.accountCount)}개${rest.accounts.length > 0 ? `(${rest.accounts.slice(0, 5).join(", ")}${rest.accountCount > 5 ? " 등" : ""})` : ""}.` : `${String(rest.accountCount)} accounts tried${rest.accounts.length > 0 ? ` (${rest.accounts.slice(0, 5).join(", ")}${rest.accountCount > 5 ? ", ..." : ""})` : ""}.`;
+    const why = [text.why, tried, ...notes.map((note) => NOTES[language][note])]
+      .filter(Boolean).join(" ");
     const served = notes.includes("refused") || notes.includes("redirected") ? NOT_SERVED_ACTION[language] : notes.includes("default_page") ? DEFAULT_PAGE_ACTION[language] : null;
     // The briefing shows the action, not the why: a library moved by Davis's assessment says so there.
     const vulnerability = notes.includes("vuln_raised") ? VULN_RAISED_ACTION[language] : notes.includes("vuln_lowered") ? VULN_LOWERED_ACTION[language] : null;

@@ -75,7 +75,7 @@ export type TraceStep = {
   /** Request paths (web) or accounts (logons), at most eight. */
   details: string[]; statuses: string[]; ok: boolean; first: string; last: string; mark: TraceMark;
 };
-export type TraceSummary = { events: number; hosts: string[]; attacks: number; answeredAttacks: number; logons: number; failedLogons: number };
+export type TraceSummary = { events: number; requests: number; hosts: string[]; attacks: number; answeredAttacks: number; logons: number; failedLogons: number };
 
 type Row = Record<string, unknown>;
 const str = (value: unknown) => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
@@ -137,8 +137,19 @@ export const buildTrace = (rows: Row[], ip: string, defaultPageSource: string | 
   return {
     steps,
     summary: {
-      events: total(() => true), hosts: Array.from(new Set(steps.map((step) => step.host))).sort(), attacks: total(isAttack), answeredAttacks: total((step) => isAttack(step) && step.ok),
+      events: total(() => true), requests: total((step) => step.from === "web"), hosts: Array.from(new Set(steps.map((step) => step.host))).sort(), attacks: total(isAttack), answeredAttacks: total((step) => isAttack(step) && step.ok),
       logons: total((step) => step.kind === "logon succeeded"), failedLogons: total((step) => step.kind === "logon failed"),
     },
   };
+};
+
+const n = (value: number) => value.toLocaleString("ko-KR");
+/** One line of what was found, naming only the logs the address is in: "attacks 0" beside 3,393 failed logons read as no attack. */
+export const summaryText = (summary: TraceSummary): string => {
+  if (summary.events === 0) return "읽은 로그에 이 IP가 없음";
+  const parts = [`서버 ${n(summary.hosts.length)}대`];
+  if (summary.requests > 0) parts.push(`웹 요청 ${n(summary.requests)}건${summary.attacks > 0 ? ` (공격으로 보이는 요청 ${n(summary.attacks)}건, 그중 2xx 응답 ${n(summary.answeredAttacks)}건)` : ""}`);
+  if (summary.failedLogons + summary.logons > 0) parts.push(`로그온 실패 ${n(summary.failedLogons)}건, 성공 ${n(summary.logons)}건`);
+  if (parts.length === 1) parts.push(`${n(summary.events)}건`);
+  return parts.join(" · ");
 };

@@ -15,8 +15,22 @@ fetch logs, from: "{PREV_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_
 | fieldsAdd account = trim(account), object = if(winlog.eventid == "5038", arrayLast(splitString(trim(file), "\\")), else: trim(object))
 // Per-user service instances (CDPUserSvc_38fcd3b1) are installed at every logon - Windows, not a change.
 | filter not (winlog.eventid == "4697" and isNotNull(object) and matchesPattern(object, "LD '_' [0-9a-f]{5,12}"))
+// Failed logons by source address first: an address that tried five accounts or more in the window is one
+// finding (password spraying), whatever the names - on my-env one address had made 78 rows, all high. The
+// rest stay by account. Windows does not tell "Administrator" from "administrator": the lower case groups.
+| fieldsAdd source_ip = if(winlog.eventid == "4625", toString(ip)), account_key = if(winlog.eventid == "4625", lower(account), else: account)
 | summarize { now = countIf(period == "now"), before = countIf(period == "before"), ips = collectDistinct(ip, maxLength: 10),
     sample = takeMax(substring(content, from: 0, to: 400)), first = min(timestamp), last = max(timestamp) },
-    by: { event = winlog.eventid, host = host.name, group = dt.host_group.id, account, object }
+    by: { event = winlog.eventid, host = host.name, group = dt.host_group.id, account, account_key, object, source_ip }
+| summarize { tried = countDistinct(if(now > 0 and account_key != "" and account_key != "-", account_key)), items = collectArray(record(host, group, account_key, account, object, now, before, ips, sample, first, last)) }, by: { event, source_ip }
+| fieldsAdd spray_ip = if(tried >= 5, source_ip)
+| expand item = items
+| fieldsAdd host = item[host], group = item[group], object = item[object], account_key = if(isNull(spray_ip), item[account_key]), name = item[account], now = item[now], before = item[before], ips = item[ips], sample = item[sample], first = item[first], last = item[last]
+| summarize { now = sum(now), before = sum(before), spelling = takeMax(record(seen = now + before, name)), tried = takeMax(if(isNotNull(spray_ip), tried)), accounts = collectDistinct(if(isNotNull(spray_ip) and now > 0, name), maxLength: 20),
+    sources = collectDistinct(source_ip, maxLength: 10), ips = takeAny(ips), sample = takeMax(sample), first = min(first), last = max(last) },
+    by: { event, host, group, account_key, object, spray_ip }
+// The account as it was written most often.
+| fieldsAdd ips = if(event == "4625", sources, else: ips), account = if(isNull(spray_ip), spelling[name])
+| fieldsRemove sources, account_key, spelling
 | sort now desc
 | limit 1000

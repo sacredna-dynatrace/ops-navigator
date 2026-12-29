@@ -138,9 +138,11 @@ const patternLines = (finding: SecFinding, window: EvidenceWindow) => {
   return `${fetchLogs(window)}\n| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}${program ? `\n| filter contains(content, ${q(program)})` : ""}${piece ? `\n| filter contains(content, ${q(piece)})` : ""}`;
 };
 
-const windowsIds = (finding: SecFinding) => Object.keys(WINDOWS_KINDS).filter((id) => WINDOWS_KINDS[id] === finding.kind);
+const windowsIds = (finding: SecFinding) => (finding.kind === "win_spray" ? ["4625"] : Object.keys(WINDOWS_KINDS).filter((id) => WINDOWS_KINDS[id] === finding.kind));
+/** A failed logon's account in any spelling ("Administrator", "administrator"); a spray's subject is its address. */
+const namesSubject = (finding: SecFinding, subject: string) => (finding.kind === "win_spray" ? names(subject) : finding.kind === "win_logon_fail" ? `contains(content, ${q(subject)}, caseSensitive: false)` : `contains(content, ${q(subject)})`);
 const windowsLines = (finding: SecFinding, window: EvidenceWindow) => {
-  const subject = finding.subject !== "-" ? `\n| filter contains(content, ${q(finding.subject)})` : "";
+  const subject = finding.subject !== "-" ? `\n| filter ${namesSubject(finding, finding.subject)}` : "";
   return `${fetchLogs(window)}\n| filter in(winlog.eventid, ${set(windowsIds(finding))})${hostFilter(finding)}${subject}`;
 };
 
@@ -370,18 +372,27 @@ ${FAILED_FIRST}`));
 const windowsInvestigation = (finding: SecFinding, window: EvidenceWindow): EvidenceQuery[] => {
   const span = ownSpan(finding, window, 7 * DAY);
   const week = before(finding, window, 7 * DAY, false);
-  const subject = finding.subject !== "-" ? finding.subject : "";
+  const subject = finding.subject !== "-" && finding.kind !== "win_spray" ? finding.subject : "";
   const queries = [query("raw", "원본 로그", rawNote(finding), span, `${windowsLines(finding, span)}\n| sort timestamp desc\n${LINE_FIELDS}\n| limit 1000`)];
   if (subject) {
     const logon = finding.kind === "win_logon_fail" || finding.kind === "win_lockout";
     queries.push(query("subject", logon ? "이 계정의 로그온·잠금 (7일)" : "이 대상의 보안 이벤트 (7일)", logon ? "4624(성공)가 실패 뒤에 있으면 암호가 맞았다는 뜻" : "만든·바꾼 계정이 그 뒤 로그온했는지(4624)", week, `${fetchLogs(week)}
 | filter in(winlog.eventid, ${set(logon ? ["4624", "4625", "4740", "4767"] : WINDOWS_INVESTIGATION_IDS)})
-| filter contains(content, ${q(subject)})
+| filter ${namesSubject(finding, subject)}
 | summarize { events = count(), first = min(timestamp), last = max(timestamp) }, by: { winlog.eventid, host.name }
 | sort last desc`));
   }
   const ips = finding.ips.filter(isIp).slice(0, 5);
-  if (finding.kind === "win_logon_fail" && ips.length > 0) {
+  if (finding.kind === "win_spray" && ips.length > 0) {
+    queries.push(query("logons", "같은 IP의 로그온 성공 (7일, 모든 Windows 서버)", "한 줄이라도 있으면 뚫린 계정이 있다는 뜻 - 그 계정과 서버부터 확인", week, `${fetchLogs(week)}
+| filter in(winlog.eventid, {"4624", "4648"})
+| filter ${namesAny(ips)}
+| parse content, "DATA ('새 로그온:' | 'New Logon:' | '자격 증명이 사용된 계정:' | 'Account Whose Credentials Were Used:') DATA ('계정 이름:' | 'Account Name:') SPACE* LD:account"
+| summarize { logons = count(), first = min(timestamp), last = max(timestamp) }, by: { winlog.eventid, host.name, account = trim(account) }
+| sort last desc
+| limit 200`));
+  }
+  if ((finding.kind === "win_logon_fail" || finding.kind === "win_spray") && ips.length > 0) {
     queries.push(query("targets", "같은 IP가 노린 계정", "여러 계정이면 암호 대입(spraying)", span, `${fetchLogs(span)}
 | filter winlog.eventid == "4625"
 | filter ${namesAny(ips)}

@@ -194,7 +194,7 @@ ui/app/automationWorkflows.ts       # Automation page: create intent, finding wo
 ui/app/githubIssueWorkflow.ts       # Problem → GitHub Issue template: SRE agent report + error logs filed as an issue, one per problem
 ui/app/securitySignals.ts           # Security findings and the weekly report (no imports): judged once for the page and the workflow
 ui/app/securityEvidence.ts          # A finding's log lines (shown on a click) and its Investigations queries (view-multi-query intent)
-ui/app/securityTrace.ts             # "IP 행적 보기" on a finding (no SDK imports): one IP's requests and logons over six hours, web_access.dql's head reused; components/SecurityTrace.tsx shows it
+ui/app/securityTrace.ts             # "IP 행적 보기" on a finding (no SDK imports): one IP's requests and logons over six hours, web_access.dql's head reused; components/SecurityTrace.tsx shows it in a sheet
 ui/app/securityAnalysis.ts          # "Assist로 분석" on a finding: the panel's evidence, addresses masked, as an Assist prompt (no SDK imports)
 ui/app/securityLifecycle.ts         # The Security page's S/W 수명주기 tile: runtimes and OS past or near end of support, one endoflife.date table (no runtime imports); lifecycle.dql feeds it (LIFECYCLE_QUERY)
 api/lifecycle-table.function.ts     # App function: fetches the lifecycle table from endoflife.date (outbound list must allow it); ui/app/hooks/useLifecycleReference.ts keeps it in app state, a week at a time, bundled table as fallback
