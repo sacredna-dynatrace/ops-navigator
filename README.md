@@ -140,7 +140,7 @@ Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 �
 
 ## Topology
 
-![Application topology 화면: 요약 타일, External callers에서 서비스·워크로드·호스트로 이어지는 트래픽 맵, 상세 패널](docs/images/overview.png)
+![Application topology 화면: 요약 타일과 트래픽 맵의 Overview. RUM 애플리케이션, 서비스, 워크로드·프로세스, 인프라의 모든 노드를 네 열의 블록으로 그리고, 문제가 열린 호스트는 빨간색으로 표시](docs/images/overview.png)
 
 위에는 요약 타일이 있고, 아래는 세 가지 보기 중 하나입니다. 타일은 RUM 애플리케이션, 서비스, 워크로드·프로세스, 인프라, 문제의
 수와 그중 문제가 열린 수를 보여 줍니다. 타일을 누르면 해당 Dynatrace 앱이 열리고, 실행한 DQL도 볼 수 있습니다.
@@ -611,7 +611,7 @@ Automation 페이지가 만든 workflow는 앱이 아니라 **workflow를 만든
 
 README나 문서에 넣는 스크린샷에는 고객 tenant의 서비스 이름, 계정 ID, 태그, 문제 제목이 보이지 않게 해
 주세요. `docs/images/starfield.png`는 이름이 없는 차트 부분만 잘라 넣은 것이고,
-`security.png`와 `infra-map.png`는 호스트, 클러스터, 계정 이름을 `demo-…`로 바꾼 것입니다.
+`overview.png`, `security.png`, `infra-map.png`는 호스트, 클러스터, 계정 이름을 `demo-…`로 바꾸거나 도메인을 뺀 것입니다.
 
 ## 라이선스
 
