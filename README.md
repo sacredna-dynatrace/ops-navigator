@@ -2,14 +2,25 @@
 
 > 이전 이름은 Overview Dashboard(앱 id `my.overview.dashboard`)입니다. 0.0.149부터 앱 id가 `my.ops.navigator`로 바뀌어 새 앱으로 설치됩니다.
 
-Dynatrace AppEngine 앱입니다. 네 페이지로 구성됩니다.
+시스템이 어떻게 연결되어 있고 문제가 어디로 퍼지는지 보여 주고, 원인 분석을 AI에게 맡길 수 있는 Dynatrace AppEngine
+앱입니다. 다섯 페이지로 구성됩니다.
 
 | 페이지 | 경로 | 하는 일 |
 | --- | --- | --- |
 | **Blast radius** | `/blast-radius` (첫 화면) | Davis 문제 하나를 근본 원인 중심의 고리로 그려 영향 범위를 보여 줌 |
-| **Topology** | `/topology` | RUM 애플리케이션 → 서비스 → Kubernetes 워크로드 / 프로세스 그룹 → 인프라의 트래픽 맵 |
+| **Topology** | `/topology` | 연결 관계를 세 가지 보기로 그림. 트래픽 맵(RUM → 서비스 → 워크로드·프로세스 → 인프라), 서비스 호출 흐름(Service flow), 서버·워크로드·프로세스 현황(Infra map) |
 | **Starfield** | `/starfield` | 요청 하나하나를 별로 찍은 응답시간 산점도. 영역을 드래그해 트레이스를 엶 |
-| **Automation** | `/automation` | 운영에 바로 쓸 workflow를 이 환경에 만듦. 인프라 최적화 리포트, 문제 → GitHub 이슈 |
+| **Security** | `/security` | 로그와 Application Security에서 찾은 보안 신호를 담당 그룹별로 모아 처리 상태를 남김. 지원이 끝나는 S/W도 보여 줌 |
+| **Automation** | `/automation` | 운영에 바로 쓸 workflow 네 가지를 이 환경에 만듦. 인프라 최적화 리포트, 모닝 브리핑, 주간 보안 브리핑, 문제 → GitHub 이슈 |
+
+AI 분석은 네 곳에서 씁니다. 답을 만드는 것은 모두 Dynatrace 안의 AI이고, 앱이 외부 AI로 데이터를 보내지 않습니다.
+
+| 버튼 | 위치 | 하는 일 |
+| --- | --- | --- |
+| **Analyze problem** | Blast radius | Davis 문제의 원인을 Dynatrace Assist가 조회하며 분석 |
+| **SRE agent로 분석** | Blast radius | 같은 질문을 내장 SRE agent가 분석하고 결과를 문제 주석으로 남김 |
+| **Analyze with Assist** | Topology의 상세 패널 | 빨간 노드가 왜 빨간지, 앱이 모은 근거로 분석 |
+| **Assist로 분석** | Security | 보안 신호가 공격인지 오탐인지, 성공했는지 분석 |
 
 쿼리를 고치기 전에 [docs/dynatrace-query-notes.md](docs/dynatrace-query-notes.md)를 먼저 읽어 주세요.
 에러 없이 틀린 숫자를 내는 플랫폼 동작과, 각 설계 결정의 근거(실측 수치 포함)가 정리되어 있습니다.
@@ -20,13 +31,27 @@ Dynatrace AppEngine 앱입니다. 네 페이지로 구성됩니다.
 [presentation/OpsNavigator소개.html](presentation/OpsNavigator%EC%86%8C%EA%B0%9C.html)에는 Ops Navigator가 왜 필요하고 무엇을 하는지 보여 주는 슬라이드형 소개 페이지가 있습니다.
 이미지와 스타일이 파일 하나에 모두 들어 있어서 브라우저로 바로 열 수 있습니다.
 
-## 공통: 세그먼트와 태그 필터
+## 공통 기능
 
-Blast radius, Topology, Starfield 세 페이지는 상단에 세그먼트 선택과 서비스 태그 필터가 있습니다. 한 페이지에서 고른 값은 다른 페이지로
-옮겨 가도 유지됩니다. 새로 고침하면 초기화됩니다.
+- **세그먼트:** Automation을 뺀 모든 페이지 상단에서 고릅니다. 엔티티 목록이나 Blast radius의 의존 관계 그래프처럼 좁히면
+  안 되는 쿼리에는 적용하지 않습니다.
+- **태그 필터:** Blast radius, Topology, Starfield에 있습니다. 여러 개를 고르면 **OR**로 묶입니다. 서비스 태그가 기준이며,
+  Blast radius는 문제에 연결된 엔티티의 태그, Infra map은 호스트·노드·프로세스 그룹의 태그를 씁니다.
+- 한 페이지에서 고른 세그먼트와 태그는 다른 페이지로 옮겨 가도 유지되고, 새로 고침하면 초기화됩니다.
+- **자동 새로 고침:** Blast radius, Topology, Security에서 1분·5분·15분·1시간 간격을 고르면 다음 갱신까지 남은 시간이 표시됩니다.
+- **다크 테마:** Dynatrace의 테마 설정을 따릅니다. 앱 버전은 모든 페이지의 오른쪽 위에 표시됩니다.
+- **쿼리 오류와 잘린 결과를 숨기지 않습니다.** 쿼리 하나가 실패해도 나머지 화면은 나오고, 조회 상한에 닿은 결과는 배너로 알립니다.
 
-- 태그는 여러 개를 고르면 **OR**로 묶입니다. 하나라도 가진 서비스가 대상입니다.
-- 엔티티 목록이나 Blast radius의 의존 관계 그래프처럼 좁히면 안 되는 쿼리는 세그먼트를 적용하지 않습니다.
+### 관리자 설정
+
+Settings 앱의 **Ops Navigator** 항목에서 이 환경의 모든 사용자에게 적용할 값을 정합니다. 앱 설정 쓰기 권한이 있는 사용자만 바꿀 수 있습니다.
+
+| 설정 | 기본값 | 설명 |
+| --- | --- | --- |
+| Show the Starfield page | 켜짐 | 요청 이름과 소요 시간을 보여 주면 안 되는 환경에서는 끔 |
+| Scan limit per query (GB) | 50 | Security 페이지의 쿼리 하나가 읽을 수 있는 양. 닿으면 그때까지 읽은 결과와 안내를 보여 줌 |
+| Include /var/log/messages | 꺼짐 | "처음 보는 패턴 찾기"에 이 파일도 포함. 큰 환경에서는 읽는 양이 크게 늘어남 |
+| Buckets holding the auth logs | 비어 있음(전체) | 인증 로그를 전용 버킷으로 모았다면 그 버킷만 읽어 비용을 줄임. 인증 로그가 있는 버킷을 모두 적어야 함 |
 
 ## Blast radius
 
@@ -54,6 +79,8 @@ Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 �
 - 가운데가 근본 원인이고, 바깥 고리로 갈수록 그것에 의존하는 엔티티입니다.
 - 빨간 노드와 선은 **Davis가 영향을 확인한** 엔티티입니다. 근본 원인에 의존하지만 Davis가 표시하지 않은
   엔티티는 흐리게, RUM 애플리케이션은 보라색, 실행 관계(runs on)는 점선으로 그립니다.
+- 근본 원인이 호출하는 쪽에서 실패하고 있는 의존 서비스도 함께 그립니다. 영향받은 서비스 여러 개가 같은 의존 서비스를
+  호출하면 점선 고리로 표시합니다. Davis가 지목한 서비스보다 원인에 더 가까울 수 있기 때문입니다.
 - 근본 원인 없이 함께 일어난 이벤트(concurrent event)는 인과 관계가 없으므로 의존 관계를 펼치지 않습니다.
 - 노드를 누르면 Dynatrace의 해당 엔티티 화면이 열립니다.
 
@@ -68,12 +95,23 @@ Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 �
 
 **Analyze problem → Assist**
 
-- **Analyze problem**을 누르면 이 문제의 정보로 만든 질문을 Dynatrace Assist에 보내 바로 실행합니다.
-  스크린샷 왼쪽처럼 Assist가 에러 로그, 메트릭, 트레이스, 이벤트, 재발 여부 순으로 분석 계획을 세우고
-  결론을 고른 언어로 답합니다. 답변 언어는 버튼 옆에서 고르며, 브라우저에 기억됩니다.
-- 질문에는 엔티티 ID만 넣고 이름은 넣지 않습니다. 로그 범위를 좁히는 데 필요한 Kubernetes 네임스페이스와
-  워크로드 이름만 포함합니다. 질문을 만드는 규칙은 [ui/app/problemAnalysis.ts](ui/app/problemAnalysis.ts)에
+- **Analyze problem**을 누르면 이 문제의 정보로 만든 질문을 Dynatrace Assist에 보내 바로 실행합니다. 답변은 **판정**(무슨 일인지,
+  영향, 원인, 조치)으로 시작하고, 실행한 확인, 시간순 경과, 근거, 재발 여부, 예방책이 이어집니다.
+- 채팅에는 한 줄 질문만 보입니다. 분석 순서와 근거는 보이지 않는 보조 컨텍스트로 함께 전달됩니다. 답변 언어(한국어, English,
+  Auto)는 버튼 옆에서 고르며, 브라우저에 기억됩니다.
+- 분석 순서는 문제의 종류에 맞춰 달라집니다.
+  - **서비스 문제:** 에러 로그부터 메트릭, 트레이스 순으로 봅니다. 실패는 엔드포인트별 건수와 함께 세고, 가장 안쪽 예외와 로그에서
+    이유를 찾고, 누가 보낸 요청인지 확인합니다. 데이터베이스가 느려진 문제는 호출한 서비스의 스팬으로 분석합니다.
+  - **웹 애플리케이션(RUM) 문제:** Davis가 지목한 액션과 지역·기기를 먼저 보고, 문제 전 시간과 비교합니다. 느린 응답과 백그라운드로
+    멈춘 페이지, 한두 세션만의 지연을 구분하고, 백엔드 메트릭과 국가별 반복 시간대를 확인합니다.
+- **New RUM 데이터가 있으면 New RUM만으로 판정합니다.** 없으면 Classic RUM을 쓰되, Grail에는 Classic RUM의 메트릭과 세션이 없어서
+  Davis 이벤트에 적힌 수치와 백엔드 서비스로 분석합니다.
+- **조회 비용:** `user.events`는 읽은 양만큼 과금되므로 메트릭을 먼저 보고, 지목된 액션만 필터로 걸러 읽습니다. 트래픽이 많은
+  웹사이트의 RUM 문제 하나를 분석할 때 약 6 GB를 읽었습니다(1.1.12에서 잰 한 건).
+- 질문에는 엔티티 ID를 쓰고 이름은 넣지 않습니다. 다만 Davis가 쓴 문제 제목과 설명, 로그 범위를 좁히는 데 필요한 Kubernetes
+  네임스페이스와 워크로드 이름은 들어갑니다. 질문을 만드는 규칙은 [ui/app/problemAnalysis.ts](ui/app/problemAnalysis.ts)에
   있으며, 아래 SRE agent 분석도 같은 질문을 씁니다.
+- Assist가 "쿼리를 실행할 수 없다"고 답하면 조회 도구가 없는 채팅 모드로 열린 것입니다. 새 대화로 다시 분석하세요.
 
 **SRE agent로 분석 / 자동 분석 설정**
 
@@ -104,19 +142,69 @@ Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 �
 
 ![Application topology 화면: 요약 타일, External callers에서 서비스·워크로드·호스트로 이어지는 트래픽 맵, 상세 패널](docs/images/overview.png)
 
-네 열로 토폴로지 맵을 그리고, 요약 타일, 노드별 상세 정보, Davis 예측을 함께 보여 줍니다.
+위에는 요약 타일이 있고, 아래는 세 가지 보기 중 하나입니다. 타일은 RUM 애플리케이션, 서비스, 워크로드·프로세스, 인프라, 문제의
+수와 그중 문제가 열린 수를 보여 줍니다. 타일을 누르면 해당 Dynatrace 앱이 열리고, 실행한 DQL도 볼 수 있습니다.
 
-- 노드와 요청량은 메트릭에서, 관계는 Smartscape에서, 문제는 `dt.davis.problems`에서 가져옵니다.
-- 맵에서는 Pod를 소속 Kubernetes 워크로드 단위로 묶어서 보여 줍니다. 상단 타일은 계속 Pod 단위로 셉니다.
-- Kubernetes 밖에서 도는 서비스는 워크로드 대신 실행 중인 프로세스 그룹과 그 호스트를 보여 줍니다.
-- 서비스 → 워크로드 트래픽은 입자가 흐르는 Sankey 띠로 그립니다. 값은 `dt.service.request.count`를
-  `k8s.workload.name`으로 나눈 것입니다.
-- RUM 애플리케이션과 연결되지 않은 진입 서비스는 점선으로 그린 **External callers** 노드에서 트래픽을
-  받는 것으로 표시합니다. 이 노드는 모니터링 대상 엔티티가 아니라 화면 표시용 가상 노드입니다.
-- 맵 검색, 열마다 그릴 노드 수(브라우저에 기억), 정렬 기준을 고를 수 있습니다. 화면에서 빠진 서비스 수도
-  함께 표시합니다.
-- 타일은 tenant의 **전체 인벤토리**를, 맵은 트레이스가 닿은 **관계**만 그립니다. 두 숫자가 다른 것은
-  정상입니다.
+| 보기 | 주소 | 답하는 질문 |
+| --- | --- | --- |
+| **트래픽 맵** | `/topology` | 사용자 요청이 어느 서비스를 거쳐 어느 서버까지 가는가 |
+| **Service flow** | `/topology?view=flow` | 서비스끼리 어떤 순서로 호출하고, 어디가 실패하거나 느린가 |
+| **Infra map** | `/topology?view=infra` | 서버·워크로드·프로세스 중 어디가 한계에 가까운가 |
+
+세 보기 모두 확대·이동과 전체 화면을 지원합니다. 노드를 고르면 옆에 상세 패널이 열리고, 다른 보기의 같은 대상으로 넘어갈 수 있습니다.
+
+### 트래픽 맵
+
+RUM 애플리케이션 → 서비스 → Kubernetes 워크로드 / 프로세스 그룹 → 인프라의 네 열로 그립니다.
+
+- **캔버스 세 가지:** **Overview**(기본)는 모든 노드를 작은 블록으로 한 화면에 담습니다. **Fit to width**는 이름과 수치가 있는 상자로
+  그립니다. **Top N**은 열마다 상위 노드만 골라 트래픽을 입자가 흐르는 띠로 그립니다.
+- 노드와 요청량은 메트릭에서, 관계는 Smartscape와 기존 엔티티 모델에서, 문제는 `dt.davis.problems`에서 가져옵니다.
+- Pod는 소속 워크로드 단위로 묶습니다. Kubernetes 밖의 서비스는 실행 중인 프로세스 그룹과 그 호스트로 잇습니다. AWS Fargate는
+  컨테이너 태스크를 서버로 그립니다.
+- RUM 애플리케이션과 연결되지 않은 진입 서비스는 Top N에서 점선으로 그린 **External callers** 노드에서 트래픽을 받습니다. 화면 표시용
+  가상 노드이며 모니터링 대상 엔티티가 아닙니다.
+- Classic RUM 애플리케이션도 그립니다. Grail에 요청 메트릭이 없어서 요청량은 표시하지 않습니다.
+- **연결되지 않은 노드**도 기본으로 보여 줍니다. 인프라 전용 모드의 호스트처럼 연결이 없는 이유를 아는 경우에는 상세 패널에 적습니다.
+- 열린 문제가 있는 노드와 워크로드는 빨갛게 그리고, 맵에 그릴 수 없는 대상의 문제는 따로 목록으로 알려 줍니다.
+- **Selected path only**는 고른 노드가 지나는 경로만 남깁니다.
+- 타일은 tenant의 **전체 인벤토리**를, 맵의 선은 확인된 **관계**만 보여 줍니다. 두 숫자가 다른 것은 정상입니다.
+
+### Service flow
+
+모든 RUM 애플리케이션과 서비스의 호출 관계를 호출 깊이 순으로 왼쪽에서 오른쪽으로 그립니다.
+
+- **시작점:** 전체, RUM 애플리케이션 하나, 서비스 하나 중에서 고릅니다.
+- **빨간색 기준:** 실패율(기본 5%), 응답 시간 p50(기본 500 ms)이나 p95(기본 1,000 ms), 열린 문제 중에서 고르고 임계값을 바꿉니다.
+  선택은 브라우저에 기억됩니다.
+- **Overview**와 **Fit to width** 캔버스가 있습니다. **Hide idle**(분당 0.1건 미만), **Hide no-call services**, **Selected path only**로
+  줄여 볼 수 있습니다.
+- 데이터베이스와 외부 서비스 호출도 나옵니다. 선에는 호출량을 표시하지 않습니다.
+
+### Infra map
+
+모든 서버·워크로드·프로세스를 블록으로 그리고 묶음별 상자에 담습니다. 세 층 사이에서는 선택이 이어집니다. 서버를 고르고 층을 바꾸면 그
+서버의 워크로드나 프로세스만 보입니다.
+
+| 층 | 대상 | 묶는 기준 | 빨간색 기준(기본값) |
+| --- | --- | --- | --- |
+| **Servers** | 호스트, Kubernetes 노드, Fargate 태스크 | 클러스터, 호스트 그룹, 가용 영역, OS, 태그 | CPU 80%, 메모리 90%, 디스크 90%, 열린 문제 |
+| **Kubernetes** | 워크로드(사용량을 자기 제한과 비교) | 네임스페이스, 클러스터, 종류 | 메모리 90%, CPU 90%, 부족한 Pod, 열린 문제 |
+| **Processes** | Kubernetes 밖의 프로세스 그룹 | 기술(Java, nginx 등), 서버의 묶음이나 태그 | 서버 전체의 CPU 50%, 메모리 50%, 열린 문제 |
+
+한 번에 한 가지 기준을 고르고 임계값을 바꿀 수 있습니다. **Red only**는 빨간 블록만 남기고, 시스템 네임스페이스나 OS·에이전트 프로세스는
+스위치로 숨깁니다.
+
+### 상세 패널과 Analyze with Assist
+
+- 상세 패널에는 종류에 맞는 수치(응답 시간, 실패율, CPU·메모리와 요청·제한, 디스크, 네트워크, 사용자와 오류)와 Dynatrace 링크가 나옵니다.
+- 트래픽 맵의 서비스와 호스트에는 **Davis 예측**이 있습니다. 지난 24시간으로 앞으로 3시간의 요청량이나 CPU를 예측합니다.
+- 노드가 빨간색이면 패널이 어떤 기준을 얼마나 넘었는지 먼저 말해 줍니다. 요청이 적으면 "작은 표본"이라고 표시합니다.
+- **Analyze with Assist**는 서비스, 호스트, 프로세스 그룹, 워크로드, RUM 애플리케이션에서 쓸 수 있습니다. 누르면 앱이 이전 구간과의
+  비교, 엔드포인트, 호출 대상, 실패한 스팬, 에러 로그 수, 자원, 최근 7일의 문제를 모아 Assist에 넘깁니다.
+- 실패가 한 건뿐이어도 예외, 스택 트레이스의 애플리케이션 코드 위치, 트레이스 경로, 로그까지 확인합니다. 에이전트가 없는 외부 서비스와
+  데이터베이스는 호출한 쪽의 스팬으로 봅니다.
+- 이 분석은 버튼을 누를 때만 raw span과 로그를 읽습니다. 요청이 많은 외부 서비스 하나에서 스팬 조회에 약 0.6 GB를 읽었습니다.
 
 ## Starfield
 
@@ -150,9 +238,11 @@ Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 �
 - **언어:** 화면 문구는 Dynatrace 사용자 언어 설정을 따릅니다. 한국어면 한글, 그 밖에는 영어입니다.
   문구는 [ui/app/starfieldText.ts](ui/app/starfieldText.ts)에 모여 있습니다.
 
+관리자는 이 페이지를 [설정](#관리자-설정)에서 숨길 수 있습니다.
+
 ### Starfield 조회 비용
 
-이 앱에서 raw span을 읽는 곳은 Starfield 한 곳뿐입니다. 트레이스 조회는 스캔한 양만큼 "Traces - Query"로
+이 앱에서 raw span을 계속 읽는 페이지는 Starfield뿐입니다(노드 분석은 버튼을 누를 때만 읽습니다). 트레이스 조회는 스캔한 양만큼 "Traces - Query"로
 과금되므로 다음을 알아 두세요. 수치는 한 tenant에서 실측한 값입니다.
 
 - 10분 창을 한 번 읽으면 약 0.5 GiB를 스캔합니다.
@@ -196,21 +286,84 @@ Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 �
 - list price 기준이라 실제 금액은 계약 단가에 따라 다릅니다. `@dynatrace.com` 계정의 조회에는 billing 이벤트가 없었고,
   고객 계정의 과금은 아직 확인하지 못했습니다. 위 금액은 고객 계정이면 과금된다고 보고 계산했습니다.
 
+## Security
+
+웹 접근 로그, Windows 보안 로그, Linux 인증 로그와 Dynatrace Application Security에서 확인이 필요한 신호를 찾아, 담당 그룹별로
+모아 보여 줍니다. 기본 기간은 6시간입니다.
+
+### 찾는 신호
+
+| 분류 | 신호 |
+| --- | --- |
+| 웹 공격 시도 | 공격 도구(sqlmap, nikto, nuclei 등), 인젝션·경로 조작, 민감 파일 탐색 |
+| 접근 거부 | 한 IP가 반복해서 받은 401/403 |
+| 로그온 | Windows·SSH 로그온 실패, 계정 잠금, root 직접 로그온, sudo 거부, 인증 로그에 들어온 공격 문자열 |
+| 계정·권한 | 계정 생성·활성화, 암호 재설정, 권한 그룹에 구성원 추가, Linux 계정·그룹 변경 |
+| 시스템 변경 | 감사 로그 삭제, 서비스 설치, 예약 작업 생성, 코드 무결성 실패, 처음 보는 로그 패턴, 새로 로그를 보내기 시작한 Windows 서버 |
+| Application Security | 애플리케이션 공격, 취약한 라이브러리, Kubernetes 노드 취약점, 다른 보안 제품의 탐지. 이 기능을 쓰는 환경에서만 나옴 |
+
+- 심각도는 높음·중간·낮음입니다. 내부 IP의 접근 거부, 모두 거부된 탐색, 평소에도 있던 Windows 이벤트처럼 위험이 낮은 것은 한 단계 낮춥니다.
+- 2xx로 응답했어도 없는 경로에 늘 주는 기본 페이지면 "파일이 내려간 것"으로 보지 않습니다.
+- 라이브러리 취약점은 Davis의 평가(공개된 공격 코드, 취약한 함수 사용, 외부 노출)를 함께 봅니다.
+- 앱이 모르는 종류의 신호도 버리지 않고 "기타 보안 신호"로 보여 줍니다.
+
+### 신호를 처리하는 순서
+
+1. **담당 기준**을 고릅니다. 호스트 그룹이나 호스트 태그로 묶고, 값이 없는 호스트에 쓸 두 번째 기준도 정할 수 있습니다. **내 담당 그룹**을
+   고르면 그 그룹만 보입니다.
+2. 신호를 누르면 이유, 조치, 근거 로그가 나옵니다. 여기서 이어서 조사합니다.
+   - **Investigations에서 조사:** 준비된 쿼리를 설명 주석과 함께 Investigations로 넘깁니다. 쿼리 하나씩 노트북에서 열 수도 있습니다.
+   - 취약점은 **Vulnerabilities 앱**의 해당 항목으로 열리고, 버전과 애플리케이션 단위의 업그레이드 목록이 함께 나옵니다.
+   - **Assist로 분석:** 근거를 모으고 IP, URL 쿼리 문자열, 이메일을 가린 뒤 공격·스캔·오탐 여부, 성공 여부, 조치를 묻습니다.
+3. **처리 상태**(확인, 조치 중, 조치 완료, 정상)와 메모를 남깁니다. 이 환경의 모든 사용자에게 보이고, 바꿀 때마다 Grail에 이력이
+   한 건 남습니다(bizevents, 기본 보존 35일). 처리한 신호가 다시 잡히면 "다시 발생"으로 표시합니다.
+
+**처음 보는 패턴 찾기**는 버튼을 누를 때만 실행합니다. 인증 로그의 메시지 형태와 Windows 이벤트를 앞 기간과 비교해, 없던 것과 5배
+이상 늘어난 것을 찾습니다. 비교 기준을 저장해 두므로 다음부터는 새로 쌓인 시간만 읽습니다.
+
+### S/W 수명주기
+
+지금(최근 30분) 실행 중인 런타임과 호스트 OS 가운데 지원이 끝났거나 1년 안에 끝나는 것을 보여 줍니다. 로그를 읽지 않습니다.
+
+- 끝났으면 높음, 6개월 안이면 중간, 1년 안이면 낮음입니다.
+- 대상은 Java(배포사별), .NET, Node.js, Python, PHP, Tomcat, nginx, Apache HTTP Server와 Linux·Windows Server입니다. 버전을 알 수
+  없는 런타임은 "버전 미상"으로 표시합니다.
+- 기준일은 [endoflife.date](https://endoflife.date)에서 일주일마다 받습니다. 외부 연결을 제한하는 환경이면 Settings → General →
+  External requests에 `endoflife.date`를 추가하세요. 받지 못하면 앱에 내장된 표로 판정하고 그렇게 표시합니다.
+
+### Security 조회 비용
+
+로그 조회는 읽은 양만큼 과금됩니다. 로그가 많은 한 환경에서는 6시간 기준으로 약 31 GB를 읽었습니다.
+
+- 상단에 쿼리별로 읽은 양이 나옵니다. 쿼리당 상한은 [관리자 설정](#관리자-설정)에서 정합니다.
+- 웹 접근 로그는 파일 이름을 먼저 찾아 그 파일만 읽습니다. 6시간이 넘는 기간은 표본으로 읽으므로 건수가 추정치이고, 몇 번뿐인 시도는
+  빠질 수 있습니다.
+- 인증 로그를 OpenPipeline에서 전용 버킷으로 모으고 관리자 설정에 적으면 읽는 양이 줄어듭니다.
+
 ## Automation
 
 ![Automation 화면: Infrastructure Optimization 카드. 이 환경에 만들어진 workflow의 상태(Draft, Private, 템플릿 v22), 저장된 설정, 마지막 실행 결과와 최근 리포트 링크](docs/images/automation.png)
 
-운영에 바로 쓸 수 있는 Dynatrace workflow를 이 환경에 만드는 페이지입니다. 카드는 두 개입니다.
-**[Ops Navigator] Infrastructure Optimization**과 [Problem → GitHub Issue](#problem--github-issue)입니다.
+운영에 바로 쓸 수 있는 Dynatrace workflow를 이 환경에 만드는 페이지입니다. 카드는 네 개입니다.
+
+| 카드 | 실행 | 결과 |
+| --- | --- | --- |
+| [Infrastructure Optimization](#infrastructure-optimization) | 스케줄을 직접 지정 | 비용을 줄이고 위험을 낮추는 인프라 리포트 |
+| [모닝 브리핑](#모닝-브리핑) | 매일 정한 시각 | 어제 하루의 시스템 상황 |
+| [Security Briefing](#security-briefing) | 매주 정한 요일·시각 | 지난 7일의 보안 신호와 리뷰 안건 |
+| [Problem → GitHub Issue](#problem--github-issue) | 오류 문제가 열릴 때 | 분석과 에러 로그를 담은 GitHub 이슈 |
+
+카드에는 이 환경에 이미 만들어진 workflow의 상태(Draft/Deploy, Private), 템플릿 버전, 저장된 설정, 마지막 실행 결과, 최근 결과 링크가
+나옵니다. 템플릿이 새 버전이면 **새 버전으로 다시 만들기**(예: v30로 다시 만들기)가 나타납니다. 모든 workflow는 **Draft**로 저장되므로 **Run**으로 시험한 뒤
+**Deploy**해야 자동으로 실행됩니다.
+
+### Infrastructure Optimization
 
 **Infrastructure Optimization**은 Kubernetes, 호스트, 디스크, 네트워크 사용률을 조회해 비용을 줄이고 위험을
 낮추는 최적화 리포트를 만들고, Dynatrace 생성형 AI가 핵심 조치를 요약합니다. Dynatrace의 Infrastructure
 Optimization Agent 템플릿을 바탕으로 쿼리와 리포트를 고친 것입니다.
 
-카드에는 이 환경에 이미 만들어진 workflow가 보입니다. 상태(Draft/Deploy, Private), 템플릿 버전, 저장된 설정,
-마지막 실행 결과, 최근 리포트(노트북) 링크가 함께 나옵니다. 템플릿이 새 버전이면 **v<N>로 다시 만들기**가 나타납니다.
-
-### 만드는 법
+#### 만드는 법
 
 1. **분석 범위**를 고릅니다. 페이지가 영역마다 최근 하루 데이터가 있는지 미리 확인합니다. 데이터가 없는 영역은
    경고가 표시되고, 고르면 리포트에 "수집하지 못함"으로 나옵니다. 네트워크는 네트워크 장비 extension이 있어야 합니다.
@@ -221,7 +374,7 @@ Optimization Agent 템플릿을 바탕으로 쿼리와 리포트를 고친 것�
 3. 이메일이면 받는 사람(To, CC, BCC)을 넣고, **리포트 언어**(한국어/영어)를 고릅니다.
 4. **워크플로 만들기**를 누르면 Workflows 앱이 새 탭에서 정의가 채워진 상태로 열립니다. 거기서 저장합니다.
 
-### 만든 뒤 할 일
+#### 만든 뒤 할 일
 
 - 저장하면 만든 사람의 권한으로 실행되는 **Private** workflow가 됩니다. 공유하려면 Workflows 앱에서 Public으로 바꾸세요.
 - 저장한 workflow는 **Draft**입니다. Draft에서는 스케줄 트리거가 동작하지 않습니다. **Run**으로 한 번 시험해 본 뒤
@@ -235,7 +388,7 @@ Optimization Agent 템플릿을 바탕으로 쿼리와 리포트를 고친 것�
   `davis-copilot:conversations:execute`, `email:emails:send`, `document:documents:write`,
   `automation:workflows:read`, `automation:workflows:write`
 
-### 동작 방식
+#### 동작 방식
 
 ![Workflow 구성: 쿼리 10개가 동시에 실행되고, rank_actions, summary_prompt, publish_notebook, compose_email, email_report 순으로 이어짐](docs/images/automation-workflow.png)
 
@@ -255,7 +408,7 @@ Optimization Agent 템플릿을 바탕으로 쿼리와 리포트를 고친 것�
 - 실행 한 번에 AI 호출은 1회입니다. 쿼리는 메트릭과 엔티티만 읽고 raw span이나 로그는 읽지 않습니다.
   diw85600 기준으로 실행 시간은 약 25초입니다.
 
-### 분석 기준
+#### 분석 기준
 
 | 영역 | 데이터 | 기준 |
 | --- | --- | --- |
@@ -284,7 +437,7 @@ Optimization Agent 템플릿을 바탕으로 쿼리와 리포트를 고친 것�
 - 일부 컨테이너에만 제한이 있는 Pod는 제한을 판단하지 않습니다. 이름 없는 컨테이너 시계열(init 컨테이너)은 계산에서 뺍니다.
 - 각 판정 유형의 의미 문장은 [ui/app/infraReportText.ts](ui/app/infraReportText.ts)의 `MEANINGS`에 있습니다.
 
-### 리포트 읽는 법
+#### 리포트 읽는 법
 
 - **값은 Pod 하나 기준입니다.** 워크로드 표의 사용량, 요청, 제한, 권장값은 모두 레플리카 하나(컨테이너 합계)의
   값이고, Pod 수는 따로 표시합니다. 권장값 칸의 **유지**는 현재 설정을 그대로 두라는 뜻입니다.
@@ -296,7 +449,7 @@ Optimization Agent 템플릿을 바탕으로 쿼리와 리포트를 고친 것�
 - **판단 기준:** 영역마다 리포트 끝에 그 영역을 어떻게 판단했는지 쉬운 말로 적습니다. p90·p95의 뜻, 피크와
   평균 중 무엇으로 판단했는지, 임계값이 들어 있습니다.
 
-### 템플릿을 고칠 때
+#### 템플릿을 고칠 때
 
 - 쿼리는 [infra-queries/](infra-queries/)에 파일 하나씩 있습니다. 고친 뒤 `npm run gen:infra-queries`로
   [ui/app/infraOptimizationQueries.ts](ui/app/infraOptimizationQueries.ts)를 다시 만드세요. 이 파일은 직접 고치지 않습니다.
@@ -305,6 +458,37 @@ Optimization Agent 템플릿을 바탕으로 쿼리와 리포트를 고친 것�
   과거 숫자 오류 사례를 확인합니다.
 - 템플릿 버전은 [ui/app/infraOptimizationWorkflow.ts](ui/app/infraOptimizationWorkflow.ts)의
   `INFRA_TEMPLATE_VERSION`입니다. 버전마다 바뀐 내용이 그 위 주석에 있습니다. 작업 규칙은 [AGENTS.md](AGENTS.md)를 보세요.
+
+### 모닝 브리핑
+
+어제 하루(KST 00:00~24:00)를 문제, 서비스, 인프라, 사용자, 특이 변동의 다섯 섹션과 핵심 조치로 정리해 이메일이나 노트북으로 보냅니다.
+
+- **평소와 비교합니다.** 문제와 ERROR 로그 유형은 지난 7일과 비교해 **새 유형**, **급증**(3배 이상), **만성**(7일 중 5일 이상)으로 나눕니다.
+  서비스와 사용자는 지난주 같은 요일과 비교합니다.
+- **전체 판단:** 프로세스 크래시, 7일 이상 열린 문제, 평균 CPU 70% 초과 호스트, 새로 5% 이상 실패하는 서비스가 있으면 위험입니다. 평소와 다른
+  항목이 있으면 주의, 없으면 정상입니다.
+- **사용자 섹션**은 합성 모니터링을 뺀 실사용자만 셉니다. 자사 도메인의 오류율, 불만 비율, Core Web Vitals를 봅니다.
+- 숫자와 판단은 쿼리와 스크립트가 정하고, AI는 핵심 조치 요약에만 씁니다.
+- 카드에서 실행 시각, 전달 방식, 언어, 로그·RUM 샘플링 비율을 고릅니다. 지난 날짜를 보려면 Run할 때 Input의 `date`에 KST 날짜를 넣으세요.
+- 채팅에서 이 workflow를 실행하는 skill이 [morning_skill.txt](morning_skill.txt)에 있습니다.
+- Authorization settings를 제한했다면 허용할 권한:
+  `storage:buckets:read`, `storage:events:read`, `storage:logs:read`, `storage:bizevents:read`, `storage:metrics:read`,
+  `storage:entities:read`, `storage:user.events:read`, `davis-copilot:conversations:execute`, `email:emails:send`,
+  `document:documents:write`, `automation:workflows:read`, `automation:workflows:write`
+
+### Security Briefing
+
+실행한 날 0시(KST) 직전 7일의 보안 신호를 이메일이나 노트북으로 보냅니다. 주간 보안 리뷰 회의 자료로 쓰도록 요약, 리뷰 안건, 담당 그룹별
+현황, 신호 상세 순으로 되어 있습니다.
+
+- [Security 페이지](#security)와 같은 코드로 판정하므로 같은 기준이 적용됩니다. 문장은 신호마다 고정되어 있고 AI를 쓰지 않습니다.
+- "처음 보는 로그 패턴"도 찾습니다. S/W 수명주기는 아직 들어 있지 않습니다.
+- 카드에서 요일과 시각, 담당 그룹 기준, 전달 방식, 언어를 고릅니다. 비용은 웹 접근 로그 샘플링, 쿼리당 읽기 상한(기본 200 GB), 인증 로그
+  버킷으로 조절합니다. 리포트에 읽은 양이 나옵니다.
+- 한 주의 로그를 읽으므로 로그가 많은 환경에서는 비용이 큽니다. 한 큰 환경에서 Windows와 Linux 인증 로그를 한 주 읽는 데 각각 약 100 GB였습니다.
+- Authorization settings를 제한했다면 허용할 권한:
+  `storage:buckets:read`, `storage:logs:read`, `storage:security.events:read`, `storage:entities:read`, `email:emails:send`,
+  `document:documents:write`, `automation:workflows:read`, `automation:workflows:write`
 
 ### Problem → GitHub Issue
 
@@ -347,6 +531,31 @@ npm run start     # 개발 서버 실행. app.config.json에 지정된 tenant로
 `start`와 `deploy`가 어느 tenant로 연결될지는 [app.config.json](app.config.json)의
 `environmentUrl`이 정합니다. 다른 tenant에 배포하려면 이 값을 바꿔 주세요.
 
+## 폴더 구성
+
+| 경로 | 내용 |
+| --- | --- |
+| [ui/app/](ui/app/) | 화면, 데이터 훅, AI 질문과 workflow 템플릿 |
+| [actions/](actions/) | Workflows에서 쓰는 `build-analysis-prompt` 액션. 문제 하나의 분석 질문을 만듦 |
+| [api/](api/) | endoflife.date에서 수명주기 표를 받는 앱 함수 |
+| [settings/](settings/) | 관리자 설정의 스키마와 화면 |
+| `infra-queries/`, `morning-queries/`, `security-queries/` | 템플릿과 Security 페이지의 DQL. 파일 하나에 쿼리 하나 |
+| `infra-tests/`, `security-tests/` | 판정을 검사하는 합성 데이터 |
+| [dashboards/recurrence-heatmap.json](dashboards/recurrence-heatmap.json) | 최근 30일 문제 재발을 워크로드·프로세스·호스트별로 보는 대시보드. 앱과 별개로 가져와서 씀 |
+
+## 쿼리와 판정을 고칠 때
+
+DQL 파일을 고친 뒤 생성 명령으로 TypeScript 파일을 다시 만들고, push 전에 검사합니다. 생성된 파일은 직접 고치지 않습니다.
+
+| 영역 | 생성 | 검사 |
+| --- | --- | --- |
+| Infrastructure Optimization | `npm run gen:infra-queries` | `npm run test:infra` |
+| 모닝 브리핑 | `npm run gen:morning-queries` | `npm run test:morning` |
+| Security 페이지, Security Briefing | `npm run gen:security-queries` | `npm run test:security` |
+
+검사 명령에 `-- --live <dtctl context>`를 붙이면 그 tenant에서 쿼리를 실행한 결과로 검사합니다. 받은 결과는 git에서 제외됩니다.
+main에 push하거나 PR을 열면 GitHub Actions가 lint, 타입 검사, build를 실행합니다.
+
 ## 배포
 
 ```bash
@@ -370,16 +579,24 @@ npm run deploy
 | `storage:metrics:read` | RUM, 서비스, 호스트, Kubernetes 메트릭. Starfield 개요 띠 |
 | `storage:smartscape:read` | Smartscape 노드와 엣지 |
 | `storage:entities:read` | 기존 엔티티 모델(`dt.entity.service`의 호출자, 이름, 태그) |
-| `storage:events:read` | `dt.davis.problems` |
-| `storage:spans:read` | Starfield의 root span 조회 |
+| `storage:events:read` | Davis 문제와 이벤트, 문제 주석(SRE agent 분석 결과) |
+| `storage:spans:read` | Starfield의 root span, 노드 분석의 실패한 스팬 |
+| `storage:logs:read` | Security 페이지의 접근·인증 로그, 노드 분석의 에러 로그 |
+| `storage:security.events:read` | Security 페이지의 Application Security 신호. 없어도 페이지는 동작함 |
+| `storage:bizevents:read` | Security 신호의 처리 이력 |
 | `storage:filter-segments:read` | 세그먼트 목록과 적용 |
 | `davis:analyzers:execute` | 상세 패널의 Davis 예측 |
+| `state:app-states:read`, `state:app-states:write` | Security 신호의 처리 상태, 접근 로그 파일 목록, 패턴 비교 기준, 수명주기 표(모든 사용자가 공유) |
+| `state:user-app-states:read`, `state:user-app-states:write` | 사용자별 담당 기준과 내 담당 그룹 |
+| `app-settings:objects:read`, `app-settings:objects:write` | 관리자 설정 읽기와 저장. 저장은 사용자 본인의 권한도 있어야 함 |
 | `automation:workflows:read` | Blast radius와 Automation 페이지가 이 앱이 만든 workflow와 그 실행 기록을 찾음. 없어도 페이지는 동작하지만 상태를 보여 주지 못함 |
-| `storage:events:write` | Blast radius의 **SRE agent로 분석**이 on demand workflow를 실행하는 비즈니스 이벤트를 보냄 |
-| `storage:user.events:read` | 선언만 되어 있음. 현재 user event를 읽는 쿼리는 없음 |
+| `storage:events:write` | Blast radius의 **SRE agent로 분석**이 on demand workflow를 실행하는 비즈니스 이벤트를 보냄. Security 처리 상태를 바꿀 때 이력을 남김 |
+| `storage:user.events:read` | RUM 이벤트 조회용으로 선언됨 |
 
-Automation 페이지가 만든 workflow는 앱이 아니라 **workflow를 만든 사람의 권한**으로 실행됩니다. 그 권한은 위
-[만든 뒤 할 일](#만든-뒤-할-일)에 있습니다.
+Automation 페이지가 만든 workflow는 앱이 아니라 **workflow를 만든 사람의 권한**으로 실행됩니다. 필요한 권한은
+[Automation](#automation)의 각 항목에 있습니다.
+
+`Analyze problem`과 `Analyze with Assist`, `Assist로 분석`에서 Assist가 실행하는 쿼리는 앱의 scope가 아니라 **누른 사용자의 권한**을 씁니다.
 
 ## 커밋하면 안 되는 것
 
