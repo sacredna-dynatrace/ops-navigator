@@ -504,7 +504,7 @@ const FindingDetails = ({ finding, owner, triage, window, options, onSave, isSav
         <dt>근거</dt><dd>{finding.why}</dd>
         <dt>조치</dt><dd>{finding.action}</dd>
         <dt>호스트</dt><dd>{finding.hosts.length > 0 ? finding.hosts.join(", ") : "-"}</dd>
-        {finding.ips.length > 0 && <><dt>출발지 IP</dt><dd>{finding.ips.join(", ")}</dd></>}
+        {finding.ips.length > 0 && <><dt>출발지 IP</dt><dd>{finding.ips.slice(0, 10).join(", ")}{finding.ips.length > 10 ? ` 외 ${finding.ips.length - 10}개` : ""}</dd></>}
         {traceableIps(finding).length > 0 && <><dt>IP 행적</dt><dd><SecurityTrace finding={finding} windowTo={window.to} options={options} runQuery={runQuery} /></dd></>}
         {finding.accountCount !== null && <><dt>시도한 계정</dt><dd>{fmt(finding.accountCount)}개: {finding.accounts.join(", ")}{finding.accountCount > finding.accounts.length ? " …" : ""}</dd></>}
         {finding.xff && <><dt>XFF 전체</dt><dd>{finding.xff} · 앞의 값은 위조 가능</dd></>}

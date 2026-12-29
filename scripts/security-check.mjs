@@ -357,28 +357,34 @@ function checkLifecycle(name, records, now, window) {
 console.log("IP trace");
 {
   const at = (minute, second = 0) => new Date(Date.UTC(2026, 11, 29, 1, minute, second)).toISOString();
-  const web = (minute, kind, ok, count, more = {}) => ({ part: "web", kind, ok, host: "web-01", source: "access.log", count: String(count), posts: "0", details: ["/a" + minute], statuses: [ok ? "200" : "404"], first: at(minute), last: at(minute, 50), ...more });
-  const auth = (minute, kind, count) => ({ part: "linux", kind, host: "app-01", source: "/var/log/secure", count, details: ["admin"], first: at(minute), last: at(minute, 10) });
-  const { steps, summary } = trace.buildTrace([
+  const web = (minute, kind, ok, count, more = {}) => ({ who: "203.0.113.5", part: "web", kind, ok, host: "web-01", source: "access.log", count: String(count), posts: "0", details: ["/a" + minute], statuses: [ok ? "200" : "404"], first: at(minute), last: at(minute, 50), ...more });
+  const auth = (minute, kind, count) => ({ who: "203.0.113.5", part: "linux", kind, host: "app-01", source: "/var/log/secure", count, details: ["admin"], first: at(minute), last: at(minute, 10) });
+  const { steps, summary } = trace.buildTraces([
     web(2, "probe_path", false, 40), web(1, "probe_path", false, 60), web(30, "probe_path", false, 5), web(3, "probe_path", true, 1), web(40, "webshell", true, 2, { posts: "2" }),
     auth(10, "logon failed", 6), auth(12, "logon succeeded", 1),
-  ], "203.0.113.5", null);
+  ], ["203.0.113.5"], null);
   const got = steps.map((step) => `${step.kind}:${step.count}:${step.mark}`).join(" ");
   const expected = "probe_path:100:null probe_path:1:warning logon failed:6:null logon succeeded:1:critical probe_path:5:null webshell:2:critical";
   if (got !== expected) fail(`trace steps: ${got}`);
   else if (steps[0].last !== at(2, 50) || steps[0].details.length !== 2) fail("trace: joined minutes lose their end or paths");
   else if (JSON.stringify(summary) !== JSON.stringify({ events: 115, requests: 108, hosts: ["app-01", "web-01"], attacks: 108, answeredAttacks: 3, logons: 1, failedLogons: 6 })) fail(`trace summary: ${JSON.stringify(summary)}`);
   else ok("minutes joined into steps, success marked, totals right");
-  const shell = trace.buildTrace([web(1, "probe_path", true, 9), auth(5, "logon succeeded", 1)], "10.0.0.5", "access.log");
+  const shell = trace.buildTraces([web(1, "probe_path", true, 9), auth(5, "logon succeeded", 1)].map((row) => ({ ...row, who: "10.0.0.5" })), ["10.0.0.5"], "access.log");
   if (shell.steps.some((step) => step.mark !== null)) fail("trace: a default page's 2xx and an internal logon are no marks");
   else ok("default page and internal logon not marked");
   if (/공격/.test(trace.summaryText({ events: 9, requests: 0, hosts: ["a"], attacks: 0, answeredAttacks: 0, logons: 0, failedLogons: 9 })) || !/웹 요청 108건.*2xx 응답 3건.*로그온 실패 6건/.test(trace.summaryText(summary))) fail("trace: the summary must name only the logs the address is in");
   else ok("summary names only the logs the address is in");
-  const query = trace.traceQuery("203.0.113.5");
-  if (!query.includes('or ip == "203.0.113.5"') || !query.includes("| parse tail,") || query.split("| summarize").length !== 2) fail("trace: the web query lost web_access.dql's source IP lines");
+  const query = trace.traceQuery(["203.0.113.5", "198.51.100.7"]);
+  if (!query.includes('array("198.51.100.7", "203.0.113.5")') || !query.includes("| parse tail,") || query.split("| summarize").length !== 2) fail("trace: the web query lost web_access.dql's source IP lines");
   else ok("web query keeps the findings' source IP and kinds");
+  // Several addresses: one's failures must not mark another's logon; the marked one comes first.
+  const other = (row, who) => ({ ...row, who });
+  const many = trace.buildTraces([other(auth(1, "logon failed", 90), "203.0.113.5"), other(auth(9, "logon succeeded", 1), "10.0.0.5"), other(auth(2, "logon failed", 7), "198.51.100.7"), other(auth(8, "logon succeeded", 1), "198.51.100.7")], ["203.0.113.5", "10.0.0.5", "198.51.100.7", "192.0.2.1"], null);
+  const order = many.traces.map((item) => `${item.ip}:${item.mark}`).join(" ");
+  if (order !== "198.51.100.7:critical 10.0.0.5:null 203.0.113.5:null" || many.missing.join() !== "192.0.2.1" || many.summary.failedLogons !== 97 || many.steps.length !== 4) fail(`trace of several addresses: ${order}, missing ${many.missing.join()}`);
+  else ok("several addresses: judged apart, the marked one first");
   let refused = false;
-  try { trace.traceQuery('1.2.3.4") or true'); } catch { refused = true; }
+  try { trace.traceQuery(['1.2.3.4', '1.2.3.4") or true']); } catch { refused = true; }
   if (refused) ok("only addresses get into a query");
   else fail("trace: a text that is no address got into the query");
   const window = trace.traceWindow({ last: at(0) }, at(0), Date.parse(at(30)));

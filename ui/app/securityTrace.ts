@@ -1,5 +1,5 @@
 /**
- * "IP 행적": what one source IP did on every server around a finding, in order (no SDK imports).
+ * "IP 행적": what a finding's source IPs did on every server around it, in order (no SDK imports).
  *
  * Runs on a click only, over six hours of the access logs, the Linux auth logs and the Windows logon
  * events. The access log part is web_access.dql's own head, so a request is attributed and judged
@@ -13,11 +13,13 @@ export type TraceSource = "web" | "linux" | "windows";
 const TRACE_SOURCES: TraceSource[] = ["web", "linux", "windows"];
 export const TRACE_HOURS = 6;
 /** Rows, one a minute per host, file and kind; a full result lost its end. */
-export const TRACE_CAP = 2000;
+export const TRACE_CAP = 20000;
+/** Addresses read at once. */
+export const TRACE_IPS = 50;
 const HOUR = 3600000;
 
 /** The addresses of a finding that can be traced, the finding's own order. */
-export const traceableIps = (finding: SecFinding): string[] => finding.ips.filter(isIp).slice(0, 20);
+export const traceableIps = (finding: SecFinding): string[] => finding.ips.filter(isIp).slice(0, TRACE_IPS);
 
 /** Six hours up to an hour after the finding was last seen: what led to it, and what followed. */
 export const traceWindow = (finding: SecFinding, windowTo: string, now: number): { from: string; to: string } => {
@@ -37,21 +39,28 @@ const replaceOnce = (text: string, anchor: string, by: string) => {
 const LINE = 'line = splitString(replacePattern(content, "LF SPACE+", " "), "\\n")';
 
 /**
- * One query for all three logs, with web_access.dql's placeholders still in it. With matchesPhrase on
- * the address Grail read the same 1.45 GB of an hour on tenant D for one log or for every log, so three
- * queries cost three times one. Access log records are split into lines; the others stay whole.
+ * One query for all three logs and every address, with web_access.dql's placeholders still in it. With
+ * matchesPhrase on the address Grail read the same for one log as for every log, so a query per log or per
+ * address costs that many times one. The logs are named first: 50 busy clients read 9.75 GB of six hours
+ * on tenant D, 36 without. Access log records are split into lines; the others stay whole.
  */
-export const traceQuery = (ip: string): string => {
-  if (!isIp(ip)) throw new Error(`not an IP address: ${ip}`);
+export const traceQuery = (ips: string[]): string => {
+  const wrong = ips.find((ip) => !isIp(ip));
+  if (ips.length === 0 || wrong !== undefined) throw new Error(`not an IP address: ${wrong ?? "-"}`);
+  const phrases = ips.map((ip) => `matchesPhrase(content, ${q(ip)})`).join(" or ");
+  // Once as an array: a query holds 1,000 expressions, and 40 addresses named three times were too many.
+  // The longest first: 1.2.3.4 is also in 11.2.3.45.
+  const wanted = ips.slice().sort((a, b) => b.length - a.length).map(q).join(", ");
   // matchesPhrase matches whole addresses: contains() of 1.2.3.4 is also in 11.2.3.45.
-  let head = replaceOnce(webHead(), "| filter in(log.source, {WEB_SOURCES})", `| filter matchesPhrase(content, ${q(ip)})
-| fieldsAdd part = if(in(log.source, {WEB_SOURCES}), "web", else: if(in(log.source, ${LINUX_SOURCES}), "linux", else: if(in(winlog.eventid, {"4624", "4625", "4648"}), "windows")))
-| filter isNotNull(part)`);
+  let head = replaceOnce(webHead(), "| filter in(log.source, {WEB_SOURCES})", `| filter in(log.source, {WEB_SOURCES}) or in(log.source, ${LINUX_SOURCES}) or in(winlog.eventid, {"4624", "4625", "4648"})
+| filter ${phrases}
+| fieldsAdd part = if(in(log.source, ${LINUX_SOURCES}), "linux", else: if(isNotNull(winlog.eventid), "windows", else: "web"))`);
   head = replaceOnce(head, LINE, `part, winlog.eventid, ${LINE.replace("line = ", 'line = if(part == "web", ')}, else: array(content))`);
-  head = replaceOnce(head, "\n| expand line", `\n| expand line\n| filter contains(line, ${q(ip)})`);
+  head = replaceOnce(head, "\n| expand line", `\n| expand line\n| fieldsAdd wanted = array(${wanted})\n| filter iAny(contains(line, wanted[]))`);
   return `${head}
-// Only requests this address sent - not those that name it further right in X-Forwarded-For.
-| filter part != "web" or ip == ${q(ip)}
+// Only requests an address sent - not those that name it further right in X-Forwarded-For.
+| fieldsAdd who = if(part == "web", if(in(ip, wanted), ip), else: arrayFirst(arrayRemoveNulls(iCollectArray(if(contains(line, wanted[]), wanted[])))))
+| filter isNotNull(who)
 // One record holds many lines and one timestamp: the line's own time (IIS writes UTC), unless it is far off.
 | parse line, "LD '[' HTTPDATE:t1 ']'"
 | parse line, "SPACE? TIMESTAMP('yyyy-MM-dd HH:mm:ss'):t2"
@@ -64,14 +73,14 @@ ${LINUX_ACCOUNT}
 | fieldsAdd kind = if(part == "web", kind, else: if(part == "linux", outcome, else: if(winlog.eventid == "4624", "logon succeeded", else: if(winlog.eventid == "4625", "logon failed", else: "explicit credentials")))),
     detail = if(part == "web", page, else: if(part == "linux", account, else: trim(winAccount))), ok = part == "web" and coalesce(ok, false), code = if(part == "web", status), post = part == "web" and (contains(l, "\\"post ") or contains(l, " post "))
 | summarize { count = count(), posts = countIf(post), details = collectDistinct(detail, maxLength: 5), statuses = collectDistinct(code, maxLength: 5), first = min(at), last = max(at) },
-    by: { part, minute = bin(at, 1m), kind, ok, host = host.name, source = if(part == "windows", "Windows Security", else: log.source) }
+    by: { who, part, minute = bin(at, 1m), kind, ok, host = host.name, source = if(part == "windows", "Windows Security", else: log.source) }
 | sort first asc
 | limit ${TRACE_CAP}`;
 };
 
 export type TraceMark = "critical" | "warning" | null;
 export type TraceStep = {
-  from: TraceSource; kind: string; title: string; host: string; source: string; count: number; posts: number;
+  ip: string; from: TraceSource; kind: string; title: string; host: string; source: string; count: number; posts: number;
   /** Request paths (web) or accounts (logons), at most eight. */
   details: string[]; statuses: string[]; ok: boolean; first: string; last: string; mark: TraceMark;
 };
@@ -98,12 +107,12 @@ const MAX_DETAILS = 8;
  * The minutes as steps: the same kind, host, file and outcome within ten minutes is one step, so a scan
  * of 3,000 requests is a line and not 3,000. Steps are in order of their first event.
  */
-export const buildTrace = (rows: Row[], ip: string, defaultPageSource: string | null): { steps: TraceStep[]; summary: TraceSummary } => {
+const buildTrace = (rows: Row[], ip: string, defaultPageSource: string | null): { steps: TraceStep[]; summary: TraceSummary } => {
   const minutes = rows.map((row): TraceStep => {
     const from = TRACE_SOURCES.find((item) => item === row.part) ?? "web";
     const kind = str(row.kind) || "other";
     return {
-      from, kind, title: TITLES[kind] ?? SEC_KINDS[kind]?.Korean.title ?? kind, host: str(row.host) || "-", source: str(row.source), count: Number(row.count) || 0, posts: Number(row.posts) || 0,
+      ip, from, kind, title: TITLES[kind] ?? SEC_KINDS[kind]?.Korean.title ?? kind, host: str(row.host) || "-", source: str(row.source), count: Number(row.count) || 0, posts: Number(row.posts) || 0,
       details: list(row.details), statuses: list(row.statuses), ok: row.ok === true || row.ok === "true", first: str(row.first), last: str(row.last), mark: null,
     };
   }).sort((a, b) => Date.parse(a.first) - Date.parse(b.first));
@@ -152,4 +161,32 @@ export const summaryText = (summary: TraceSummary): string => {
   if (summary.failedLogons + summary.logons > 0) parts.push(`로그온 실패 ${n(summary.failedLogons)}건, 성공 ${n(summary.logons)}건`);
   if (parts.length === 1) parts.push(`${n(summary.events)}건`);
   return parts.join(" · ");
+};
+
+export type IpTrace = { ip: string; steps: TraceStep[]; summary: TraceSummary; first: string; last: string; mark: TraceMark };
+const RANK = { critical: 0, warning: 1 } as const;
+const rank = (mark: TraceMark) => (mark === null ? 2 : RANK[mark]);
+
+/**
+ * Every address on its own - failures of one do not mark another's logon - the ones to look at first:
+ * marked, then logged on, then by events. Addresses the logs do not hold come back in `missing`.
+ */
+export const buildTraces = (rows: Row[], ips: string[], defaultPageSource: string | null): { traces: IpTrace[]; steps: TraceStep[]; summary: TraceSummary; missing: string[] } => {
+  const byIp = new Map<string, Row[]>(ips.map((ip) => [ip, []]));
+  for (const row of rows) byIp.get(str(row.who))?.push(row);
+  const traces = Array.from(byIp.entries()).filter(([, own]) => own.length > 0).map(([ip, own]): IpTrace => {
+    const { steps, summary } = buildTrace(own, ip, defaultPageSource);
+    const last = steps.reduce((latest, step) => (Date.parse(step.last) > Date.parse(latest) ? step.last : latest), steps[0].last);
+    return { ip, steps, summary, first: steps[0].first, last, mark: steps.reduce<TraceMark>((worst, step) => (rank(step.mark) < rank(worst) ? step.mark : worst), null) };
+  }).sort((a, b) => rank(a.mark) - rank(b.mark) || b.summary.logons - a.summary.logons || b.summary.events - a.summary.events);
+  const total = (field: Exclude<keyof TraceSummary, "hosts">) => traces.reduce((sum, trace) => sum + trace.summary[field], 0);
+  return {
+    traces,
+    steps: traces.flatMap((trace) => trace.steps).sort((a, b) => Date.parse(a.first) - Date.parse(b.first)),
+    summary: {
+      events: total("events"), requests: total("requests"), hosts: Array.from(new Set(traces.flatMap((trace) => trace.summary.hosts))).sort(),
+      attacks: total("attacks"), answeredAttacks: total("answeredAttacks"), logons: total("logons"), failedLogons: total("failedLogons"),
+    },
+    missing: ips.filter((ip) => !traces.some((trace) => trace.ip === ip)),
+  };
 };

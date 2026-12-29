@@ -59,7 +59,7 @@ fetch logs, from: "{FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_BUCKE
     fails = if(item[login] and firstFail < item[last], fails, else: 0)
 // One failed logon is several audit lines (USER_AUTH or USER_ACCT, then USER_LOGIN), on some hosts next
 // to sshd's own text line: the largest of the three counts, not their sum.
-| summarize { text = sum(text), logins = sum(logins), steps = sum(steps), fails = max(fails), sources = collectDistinct(source), ips = collectDistinct(ip, maxLength: 10), accounts = collectDistinct(account, maxLength: 10),
+| summarize { text = sum(text), logins = sum(logins), steps = sum(steps), fails = max(fails), sources = collectDistinct(source), ips = collectDistinct(ip, maxLength: 50), accounts = collectDistinct(account, maxLength: 10),
     sample = takeMax(sample), first = min(first), last = max(last) },
     by: { kind, host, group, container, loginIp = if(kind == "ssh_login", toString(ip)) }
 | fieldsAdd count = arrayMax(array(text, logins, steps)), source = arrayToString(arraySort(sources), delimiter: ", ")

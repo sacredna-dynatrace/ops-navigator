@@ -27,7 +27,7 @@ fetch logs, from: "{PREV_FROM}", to: "{TO}", scanLimitGBytes: {SCAN_LIMIT}{AUTH_
 | expand item = items
 | fieldsAdd host = item[host], group = item[group], object = item[object], account_key = if(isNull(spray_ip), item[account_key]), name = item[account], now = item[now], before = item[before], ips = item[ips], sample = item[sample], first = item[first], last = item[last]
 | summarize { now = sum(now), before = sum(before), spelling = takeMax(record(seen = now + before, name)), tried = takeMax(if(isNotNull(spray_ip), tried)), accounts = collectDistinct(if(isNotNull(spray_ip) and now > 0, name), maxLength: 20),
-    sources = collectDistinct(source_ip, maxLength: 10), ips = takeAny(ips), sample = takeMax(sample), first = min(first), last = max(last) },
+    sources = collectDistinct(source_ip, maxLength: 50), ips = takeAny(ips), sample = takeMax(sample), first = min(first), last = max(last) },
     by: { event, host, group, account_key, object, spray_ip }
 // The account as it was written most often.
 | fieldsAdd ips = if(event == "4625", sources, else: ips), account = if(isNull(spray_ip), spelling[name])

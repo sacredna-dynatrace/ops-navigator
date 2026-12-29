@@ -2012,3 +2012,15 @@ rows for all ten queries compared (tenant D and my-env). "이 IP가 나온 모�
   and the row shows the spelling seen most. The evidence query searches with `caseSensitive: false`.
 - From an internal address it is medium with a note: a remote desktop or VDI server collects its users' typing errors.
 - Triage of the folded rows, and of accounts written with capitals, starts again: their keys changed.
+
+### Every address of a finding in one read (1.1.19, 2026-12-29)
+
+"IP 행적 보기" reads all addresses of the finding (up to 50) at once and shows a row per address.
+
+- On my-env 1 address or 50 read the same 0.14 GB. On tenant D the worst case, the busiest clients of a gateway over
+  six hours: 50 addresses 36.0 GB with the address filter alone, 9.75 GB with the log files named first.
+- **A query holds 1,000 expressions** (`TOO_MANY_EXPRESSIONS_IN_QUERY`): 40 addresses named in three places were too
+  many. They are named once in `matchesPhrase` and once in an array that `iAny` and `iCollectArray` compare with.
+- Each address is judged alone: failures of one do not mark another's logon as guessed.
+- Per-address counts equal those of the raw logs: 40 of 40 SSH addresses, 50 of 50 Windows ones.
+- `windows_auth.dql` and `linux_auth.dql` kept only 10 addresses per row; now 50, for the same read.

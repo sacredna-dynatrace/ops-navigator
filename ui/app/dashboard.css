@@ -643,6 +643,7 @@
 
 .security-trace { display: flex; flex-direction: column; gap: 6px; }
 .security-trace-sheet { height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; }
+.security-trace-heading { margin: 6px 0 0; font-size: 14px; }
 .security-trace-notes { margin: 0; padding-left: 18px; color: var(--dashboard-muted); font-size: 12px; line-height: 1.6; }
 .security-analyze { display: flex; flex-direction: column; gap: 6px; }
 .security-analyze-prompt { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 5px; background: var(--ops-sunken); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
