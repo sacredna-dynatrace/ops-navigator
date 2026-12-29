@@ -349,7 +349,7 @@ RUM 애플리케이션 → 서비스 → Kubernetes 워크로드 / 프로세스 
 
 ## Automation
 
-![Automation 화면: Infrastructure Optimization 카드. 이 환경에 만들어진 workflow의 상태(Draft, Private, 템플릿 v22), 저장된 설정, 마지막 실행 결과와 최근 리포트 링크](docs/images/automation.png)
+![Automation 화면: Infrastructure Optimization 카드와 Problem → GitHub Issue 카드. 이 환경에 만들어진 workflow의 상태(Draft, Private), 템플릿 버전, 저장된 설정, 마지막 실행 결과와 최근 리포트 링크](docs/images/automation.png)
 
 운영에 바로 쓸 수 있는 Dynatrace workflow를 이 환경에 만드는 페이지입니다. 카드는 네 개입니다.
 
