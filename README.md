@@ -55,7 +55,7 @@ Settings 앱의 **Ops Navigator** 항목에서 이 환경의 모든 사용자에
 
 ## Blast radius
 
-![Blast radius 화면: 왼쪽은 Analyze problem으로 열린 Assist의 분석 계획, 가운데는 문제 목록과 근본 원인 중심의 고리 그래프, 오른쪽은 영향 사용자 수와 한글 Davis 분석](docs/images/blast-radius.png)
+![Blast radius 화면: 위는 시간대별 Problem 추이, 왼쪽은 문제 목록, 가운데는 근본 원인 중심의 고리 그래프, 오른쪽은 영향 사용자 수와 SRE agent 분석, 한글 Davis 분석](docs/images/blast-radius.png)
 
 Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 의존하는 서비스·프론트엔드·워크로드를 고리로
 그립니다. 화면은 세 영역으로 나뉩니다. 위 스크린샷은 데모 환경(easyTravel)에서 찍은 것입니다.
@@ -70,7 +70,8 @@ Davis 문제를 하나 고르면 근본 원인을 가운데 두고, 그것에 �
 
 **문제 목록 (왼쪽)**
 
-- 선택한 시간 범위의 Davis 문제를 최신순으로 보여 줍니다. 문제 ID, 제목, 엔티티 이름으로 검색할 수 있습니다.
+- 선택한 시간 범위의 Davis 문제를 보여 줍니다. 정렬은 최신순(기본), 오래된 순, 영향 순(진행 중인 문제 먼저, 그다음 영향받은
+  사용자와 엔티티가 많은 순) 중에서 고릅니다. 문제 ID, 제목, 엔티티 이름으로 검색할 수 있습니다.
 - 진행 중(Open)과 종료(Closed), 범주(Availability, Error, Custom Alert 등)로 좁힐 수 있습니다.
 - 태그 필터는 문제에 연결된 엔티티의 태그(`entity_tags`)로 목록을 좁힙니다. 자동 새로 고침 간격도 고를 수 있습니다.
 
@@ -610,7 +611,7 @@ Automation 페이지가 만든 workflow는 앱이 아니라 **workflow를 만든
 제외되어 있으니 이 설정을 유지해 주세요.
 
 README나 문서에 넣는 스크린샷에는 고객 tenant의 서비스 이름, 계정 ID, 태그, 문제 제목이 보이지 않게 해
-주세요. `docs/images/starfield.png`는 이름이 없는 차트 부분만 잘라 넣은 것이고,
+주세요. `docs/images/starfield.png`는 이름이 없는 차트 부분만 잘라 넣은 것이고, `blast-radius.png`,
 `overview.png`, `security.png`, `infra-map.png`는 호스트, 클러스터, 계정 이름을 `demo-…`로 바꾸거나 도메인을 뺀 것입니다.
 
 ## 라이선스
