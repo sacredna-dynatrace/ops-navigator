@@ -941,6 +941,29 @@ P-2612860 ("Xhr in California", 53.46 s), where the verdict was not.
 - **The app writes the times into the query.** "period by start_time" in words cost two invalid queries.
 - `normalTrace` in the same query replaces a separate read for normal requests' trace ids (2.3 GB).
 
+### New RUM alone, RUM Classic without it, and a list that needs no sort (1.1.13)
+
+The 1.1.12 prompt read 6.32 GB on P-2612860 (8.07 before) and found the one suspended phone session behind
+Davis's 53 s, with no false recurrence.
+
+- **`collectArray` keeps nulls and has no order of its own.** `collectArray(if(slow, record(...)), maxLength: 5)` needs
+  `sort duration desc` before the `summarize`. Assist left the sort out, every list came back as five nulls, and
+  it read another 3.25 GB for the records. Now `arraySlice(arraySort(arrayRemoveNulls(collectArray(...)),
+  direction: "descending"), from: 0, to: 5)` with `duration` as the record's first field - records sort by their
+  first field. Same lists as with the sort, same bytes (2.60 GB; page loads of 38 minutes 3.07 GB, with 14,000
+  slow records in one group). `normalTrace` is `takeAny(if(not slow, trace.id))` for the same reason.
+- **New RUM with data is judged by New RUM alone.** Davis's figures for a "Web application" are RUM Classic's: they
+  say which action, segment and value to look for, and are not compared with `user.events`.
+- **Without New RUM, RUM Classic - as far as Grail has it.** No RUM Classic metric or session is in Grail (tenants A,
+  B, D, diw85600: `metric.series` lists only `dt.frontend.*`). What is there: Davis's events of the application
+  (`dt.davis.events` by `dt.source_entity`; value, baseline, action, segment in `event.description`) and its services
+  (`dt.entity.application`, `calls[dt.entity.service]`). The metrics themselves (`builtin:apps.web.*`) need the classic
+  metrics API and `environment-api:metrics:read`, which neither Assist nor this app has.
+- A "Frontend, name" description is New RUM's own alert: the RUM Classic line is left out.
+- **Assist sometimes answers in chat mode**, without tools: "실시간 데이터 접근 불가". `GENAI_EVENT` records in
+  `dt.system.events` say so (`skill` "chat" against "operator"). Assist's UI picks the mode, why is unknown; a second try minutes later
+  ran as operator.
+
 ### Keeping the prompt short (1.1.8)
 
 Rules added problem by problem had taken the RUM prompt to 14,054 characters. It is now about 8,000, and
