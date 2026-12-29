@@ -53,6 +53,8 @@ export type SecFinding = {
   /** External (public) IP; null when the finding has no IP. */
   external: boolean | null;
   ips: string[];
+  /** Web: one request's whole X-Forwarded-For list when it held three addresses or more; the left ones can be made up. */
+  xff: string;
   statuses: string[];
   /** Web: the body sizes of its 2xx answers (at most five); empty where the log has none. */
   sizes: string[];
@@ -277,7 +279,7 @@ type Draft = Omit<SecFinding, "title" | "why" | "action"> & { notes: string[] };
 
 const draft = (kind: string, fields: Partial<Draft>): Draft => ({
   key: "", kind, category: SEC_KINDS[kind]?.category ?? "system", severity: SEC_KINDS[kind]?.severity ?? "medium",
-  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, requests: null, served: null, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false, success: false,
+  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, requests: null, served: null, before: null, usual: false, external: null, ips: [], xff: "", statuses: [], sizes: [], defaultPage: false, success: false,
   first: "", last: "", sample: "", notes: [], ...fields,
 });
 
@@ -297,6 +299,7 @@ const fold = (drafts: Draft[], identity: (item: Draft) => string, subject?: (ite
       subject: subject ? subject(items) : top.subject,
       hosts: unique(items.flatMap((item) => item.hosts)),
       ips: unique(items.flatMap((item) => item.ips)),
+      xff: items.find((item) => item.xff)?.xff ?? "",
       statuses: unique(items.flatMap((item) => item.statuses)),
       sizes: unique(items.flatMap((item) => item.sizes)).slice(0, 5),
       count: items.reduce((sum, item) => sum + item.count, 0),
@@ -351,6 +354,7 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
     return draft(str(record.kind), {
       subject: ip || "-",
       ips: ip ? [ip] : [],
+      xff: str(record.xff),
       external: ip ? !isInternalIp(ip) : null,
       group: str(record.group) || "-",
       source: str(record.source),
@@ -416,6 +420,8 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
       severity = item.kind === "webshell" ? "low" : lower(severity);
       notes.push("default_page");
     } else if (probe && answered) notes.push("answered");
+    // Never the severity: fixed proxies in a row make long lists too (tenant D: 1,784 of 1,790).
+    if (item.xff) notes.push("xff_chain");
     if (item.kind === "webshell") success = !defaultPage;
     return { ...item, severity, notes, defaultPage, success, key: [item.kind, item.group, item.subject.split(" (")[0], item.source].join("|") };
   });
@@ -727,6 +733,7 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     db_single: "공격 문자열은 보이지 않았습니다. 따옴표가 든 정상 입력일 수도 있지만, 그 페이지는 SQL 인젝션에 취약합니다.",
     guessed: "같은 IP에서 로그온이 5번 이상 실패했고, 실패가 시작된 뒤 로그온에 성공했습니다. 암호가 뚫렸을 수 있습니다.",
     git_ssh: "git 계정은 보통 git 명령만 실행할 수 있어 개발자의 push·pull일 가능성이 큽니다.",
+    xff_chain: "X-Forwarded-For에 IP가 3개 이상인 요청이 있습니다. 프록시를 여러 대 거치면 정상이지만, 앞의 값은 보낸 쪽이 위조할 수 있습니다. 이 IP를 차단하기 전에 목록의 오른쪽 값(CDN이나 로드밸런서가 붙인 값)을 확인하세요.",
     internal: "내부 IP입니다. git 클라이언트의 인증 협상이나 내부 도구일 가능성이 큽니다.",
     refused: "모두 4xx/5xx로 거부되었습니다.",
     redirected: "2xx 없이 리다이렉트(3xx)나 거부(4xx/5xx)로만 응답했습니다. 요청한 경로의 내용은 나가지 않았습니다.",
@@ -751,6 +758,7 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     db_single: "No attack string was seen. It may be ordinary input with a quote in it, but the page is open to SQL injection.",
     guessed: "The same IP failed to log on five times or more, and a logon succeeded after the failures began: the password may have been guessed.",
     git_ssh: "The git account usually runs git commands only: most likely developers' pushes and pulls.",
+    xff_chain: "Some requests carried three or more addresses in X-Forwarded-For. Several proxies in a row do that too, but the values on the left can be made up by the caller: check those on the right (added by the CDN or load balancer) before blocking this IP.",
     internal: "An internal IP - most likely git clients negotiating credentials or an internal tool.",
     refused: "All refused with 4xx/5xx.",
     redirected: "Answered only with redirects (3xx) or refusals (4xx/5xx), no 2xx: nothing of the requested paths went out.",

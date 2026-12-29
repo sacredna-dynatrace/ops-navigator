@@ -503,6 +503,7 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
         <dt>조치</dt><dd>{finding.action}</dd>
         <dt>호스트</dt><dd>{finding.hosts.length > 0 ? finding.hosts.join(", ") : "-"}</dd>
         {finding.ips.length > 0 && <><dt>출발지 IP</dt><dd>{finding.ips.join(", ")}</dd></>}
+        {finding.xff && <><dt>XFF 전체</dt><dd>{finding.xff} · 앞의 값은 위조 가능</dd></>}
         {finding.requests !== null && <><dt>이 IP의 전체 요청</dt><dd>{finding.requests.toLocaleString()}건 · 성공(2xx) {(finding.served ?? 0).toLocaleString()}건 · 거부(401/403) {finding.count.toLocaleString()}건</dd></>}
         {finding.statuses.length > 0 && <><dt>{finding.category === "appsec" ? "위험도·CVE" : isLifecycle(finding) ? "지원 종료·버전" : "응답 코드"}</dt><dd>{finding.statuses.join(", ")}</dd></>}
         {finding.sizes.length > 0 && <><dt>2xx 응답 크기</dt><dd>{finding.sizes.join(", ")} 바이트{finding.defaultPage ? " · 없는 경로에도 같은 크기 → 기본 페이지로 보임" : ""}</dd></>}

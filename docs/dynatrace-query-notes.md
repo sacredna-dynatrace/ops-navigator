@@ -1945,3 +1945,23 @@ equal (tenant D: an hour of access logs 2.9 GB, six hours of auth logs 3.5 GB; m
 - None of the three occurred on tenant D in the windows read (access logs 6 hours, auth logs 72 hours); made-up lines
   in the real formats, put through the queries with `data record(...)`, gave the expected kinds.
 - Above 6 hours access logs are sampled: a web shell called once can be missed.
+
+### The source address behind proxies (1.1.15, 2026-12-29, briefing v11)
+
+An hour of tenant D's access logs: 2.4 million lines, 92% with two addresses in X-Forwarded-For (user, CDN), 8% with
+one, 0.07% with three or more. `web_access.dql` took the wrong address on about 92,000 of them (3.8%):
+
+- **The list at the end of the line.** Some nginx formats start with the load balancer's own address and end with
+  `"user, cdn"`. That field counts only when the first address is private and at least three quoted fields exist
+  (request, referer and User-Agent come before it) - otherwise a User-Agent that is an address would set the source.
+- **IIS and `",+"`.** The list was found by the first `",+"` of the line, which is the one in `(KHTML,+like+Gecko)`
+  of nearly every browser, so those requests got the load balancer's address. The last field is read instead.
+- **Private first.** An in-house proxy before the first public address ("10.x, 10.x, public, cdn") made an outside
+  client internal, which lowers a denial's severity. The first address that is not private is taken now.
+- **Three or more addresses.** Proxies append on the right, so the left values are the caller's word. 1,784 of the
+  1,790 long lists came through fixed proxies: the list is shown with a note and never changes the severity. A caller
+  that sends a different made-up address each time is still counted as many sources.
+- Values with a port ("a.b.c.d:4449") are not addresses to `IPADDR`; the line's other address is used.
+- The same hour before and after: the same GB (2.82) and time (9 s), no line lost its address. Findings of the
+  corrected logs have other subjects, so their triage starts again.
+- The evidence query of a /24 finding took the line's first address too; it now takes the one in the range.

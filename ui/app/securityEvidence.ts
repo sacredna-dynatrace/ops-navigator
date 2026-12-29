@@ -449,9 +449,10 @@ ${WEB_STATUS}
   ];
   if (finding.subject.includes("/24")) {
     queries.push(query("ips", "대역 안 IP별 요청", "한 IP에 몰렸는지, 여러 IP가 나눠 보냈는지", span, `${webLines(finding, span)}
-| parse content, "IPADDR:ip1"
-| parse content, "'-' SPACE IPADDR:ip2"
-| summarize { requests = count(), last = max(timestamp) }, by: { ip = toString(coalesce(ip1, ip2)) }
+// The address may stand anywhere in the line (behind a load balancer it is in X-Forwarded-For): the part after the range's prefix.
+| fieldsAdd after = splitString(content, ${q(needle)})[1]
+| parse after, "INT:last_part"
+| summarize { requests = count(), last = max(timestamp) }, by: { ip = concat(${q(needle)}, last_part) }
 | sort requests desc
 | limit 200`));
   }

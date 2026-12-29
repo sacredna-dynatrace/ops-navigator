@@ -377,7 +377,7 @@ export function buildLifecycleFindings(records: SecRecord[], now: number, langua
     const base = {
       key: ["lifecycle", entry.kind === "lifecycle_unknown" ? "unknown" : isOs ? "os" : "software", entry.product, entry.cycle, entry.group].join("|"),
       kind: entry.kind, category: "lifecycle" as const, group: entry.group, hosts, source: isOs ? text.os : text.software, provider: "",
-      count: isOs ? hosts.length : entry.processes.length, requests: null, served: null, before: null, usual: false, external: null, ips: [],
+      count: isOs ? hosts.length : entry.processes.length, requests: null, served: null, before: null, usual: false, external: null, ips: [], xff: "",
       sizes: [], defaultPage: false, success: false, first: "", sample: entry.processes.slice().sort().slice(0, 30).join("\n"),
     };
     const versionList = versions.slice(0, 5).map(([version, set]) => text.versions(version || "-", set.size));

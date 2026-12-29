@@ -55,17 +55,31 @@ fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}, scanLimit
 | fieldsAdd kind = coalesce(if(dbError, "db_error"), if(webshell, "webshell"), attack, if(status == 401 or status == 403, "auth_denied"), "other")
 | parse line, "IPADDR:ip1"
 | parse line, "'-' SPACE IPADDR:ip2"
-| parse line, "LD:beforeXff ',+'"
-| fieldsAdd ip = toString(coalesce(ip1, if(isNotNull(beforeXff), toIp(arrayLast(splitString(beforeXff, " ")))), cip, ip2))
+// The source address. Behind a load balancer it is in X-Forwarded-For: the line's first field ("a, b - -"),
+// a quoted field at the end (then the line starts with the balancer's own private address; a third quoted
+// field after the referer and the User-Agent, or a User-Agent that is an address would count), or IIS's
+// last field ("a,+b"). Of the list, the first address that is not private: an in-house proxy in front of
+// the first public one made an outside client look internal. A caller can write the values on the left, so
+// a list of three or more goes along as xff for the page to show.
+| fieldsAdd head = arrayFirst(splitString(arrayFirst(splitString(line, " [")), " - ")), tail = arrayLast(splitString(trim(line), " ")), quotes = splitString(line, "\" \"")
+| fieldsAdd quoted = if(arraySize(quotes) >= 3 and ipIsPrivate(ip1), arrayFirst(splitString(arrayLast(quotes), "\"")))
+| parse quoted, "SPACE? IPADDR:q1"
+| parse tail, "IPADDR:t1"
+| fieldsAdd forwarded = if(isNotNull(ip1) and contains(head, ","), head, else: if(isNotNull(q1), quoted, else: if(isNotNull(t1) and isNotNull(cip), tail)))
+| fieldsAdd forwarded = arrayFirst(splitString(trim(replaceString(replaceString(forwarded, "+", ""), ", ", ",")), " "))
+| fieldsAdd chain = splitString(forwarded, ",")
+| fieldsAdd ips = arrayRemoveNulls(iCollectArray(toIp(chain[])))
+| fieldsAdd public = arrayFirst(arrayRemoveNulls(iCollectArray(if(not ipIsPrivate(ips[]), ips[]))))
+| fieldsAdd ip = toString(coalesce(public, arrayFirst(ips), ip1, cip, ip2)), xff = if(arraySize(chain) >= 3, substring(replaceString(forwarded, ",", ", "), from: 0, to: 200))
 | summarize { count = count(), payloads = countIf(attack == "injection" or attack == "scanner_tool"), served = countIf(ok), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)),
-    okPaths = countDistinct(if(ok, arrayFirst(splitString(path, "?")))), okSizes = collectDistinct(if(ok, bytes), maxLength: 5), first = min(timestamp), last = max(timestamp) },
+    okPaths = countDistinct(if(ok, arrayFirst(splitString(path, "?")))), okSizes = collectDistinct(if(ok, bytes), maxLength: 5), first = min(timestamp), last = max(timestamp), xff = takeMax(xff) },
     by: { kind, ip, group = dt.host_group.id, source = log.source }
 // Single 401/403s are users mistyping or tokens expiring; 50 an IP in the window is a pattern.
 // attacks: the address's attack strings and tools in the same log - what tells a broken query apart from a bug.
-| summarize { requests = sum(count), served = sum(served), attacks = sum(payloads), items = collectArray(if(kind != "other", record(kind, count, hosts, status, sample, okPaths, okSizes, first, last))) }, by: { ip, group, source }
+| summarize { requests = sum(count), served = sum(served), attacks = sum(payloads), items = collectArray(if(kind != "other", record(kind, count, hosts, status, sample, okPaths, okSizes, first, last, xff))) }, by: { ip, group, source }
 | expand item = items
 | filter isNotNull(item)
-| fieldsAdd kind = item[kind], count = item[count], hosts = item[hosts], status = item[status], sample = item[sample], okPaths = item[okPaths], okSizes = item[okSizes], first = item[first], last = item[last]
+| fieldsAdd kind = item[kind], count = item[count], hosts = item[hosts], status = item[status], sample = item[sample], okPaths = item[okPaths], okSizes = item[okSizes], first = item[first], last = item[last], xff = item[xff]
 | fieldsRemove items, item
 | filter kind != "auth_denied" or count * {WEB_SAMPLING} >= 50
 // Denials last: a probe is often one or two requests, and tenant D's week had 1,541 denied addresses -

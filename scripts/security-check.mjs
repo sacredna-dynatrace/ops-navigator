@@ -187,7 +187,7 @@ const LEAK = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b
     if (!analysis.KIND_QUESTIONS[kind]?.length) fail(`Assist questions: kind ${kind} has none - add them to KIND_QUESTIONS`);
   }
   ok(`Assist questions: all ${Object.keys(core.SEC_KINDS).length} kinds have their own`);
-  const base = { kind: "probe_path", category: "web", severity: "low", subject: "x", group: "-", hosts: ["h"], source: "s", count: 10, before: null, usual: false, external: true, ips: ["203.0.113.7"], statuses: [], sizes: [], defaultPage: false, success: false, first: "", last: "", sample: "", key: "k", title: "t", why: "w", action: "a" };
+  const base = { kind: "probe_path", category: "web", severity: "low", subject: "x", group: "-", hosts: ["h"], source: "s", count: 10, before: null, usual: false, external: true, ips: ["203.0.113.7"], xff: "", statuses: [], sizes: [], defaultPage: false, success: false, first: "", last: "", sample: "", key: "k", title: "t", why: "w", action: "a" };
   const cases = [
     [{ statuses: ["302"] }, /only with redirects/],
     [{ statuses: ["403", "404"] }, /refused \(4xx\/5xx\) every time/],
@@ -289,6 +289,7 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
     else if (expected.hosts !== undefined && match.hosts.length !== expected.hosts) fail(`${file}: ${expected.kind} ${match.subject} on ${match.hosts.length} hosts, expected ${expected.hosts}`);
     else if (["requests", "served"].some((field) => expected[field] !== undefined && match[field] !== expected[field])) fail(`${file}: ${expected.kind} ${match.subject} has ${match.requests} requests, ${match.served} served`);
     else if (expected.success !== undefined && match.success !== expected.success) fail(`${file}: ${expected.kind} ${match.subject} success=${match.success}, expected ${expected.success} - ${expected.why ?? ""}`);
+    else if (expected.xff !== undefined && (match.xff !== expected.xff || match.why.includes("X-Forwarded-For") !== (expected.xff !== ""))) fail(`${file}: ${expected.kind} ${match.subject} xff "${match.xff}", expected "${expected.xff}"`);
     else if (expected.whyHas !== undefined && !match.why.includes(expected.whyHas)) fail(`${file}: ${expected.kind} ${match.subject} does not say "${expected.whyHas}"`);
     else if (expected.actionHas !== undefined && !match.action.includes(expected.actionHas)) fail(`${file}: ${expected.kind} ${match.subject} action does not say "${expected.actionHas}"`);
     else ok(`${file}: ${expected.kind} ${match.subject} ${match.severity}`);

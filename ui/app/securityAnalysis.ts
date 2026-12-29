@@ -147,6 +147,7 @@ export function findingSection(finding: SecFinding, owner: string, mask: Masker)
     `signal: ${finding.title} (${finding.kind}), severity ${finding.severity}${finding.usual ? ", usual pattern (seen in the window before)" : ""}`,
     `subject: ${finding.subject}; owner group: ${owner}; count: ${finding.count}${finding.before !== null ? ` (window before: ${finding.before})` : ""}`,
     finding.requests !== null ? `all requests of this address in the same log: ${finding.requests}, of them answered 2xx: ${finding.served ?? "-"}` : "",
+    finding.xff ? `X-Forwarded-For of one of its requests: ${finding.xff} - the values on the left can be made up by the caller, the ones on the right were added by proxies` : "",
     `hosts: ${finding.hosts.join(", ") || "-"}; log: ${finding.source || "-"}`,
     `first and last seen: ${finding.first || "-"} to ${finding.last || "-"}`,
     finding.statuses.length > 0 ? `${finding.category === "appsec" ? "risk and CVE" : finding.category === "lifecycle" ? "end of support, days, versions (hosts)" : "response codes"}: ${finding.statuses.join(", ")}` : "",
