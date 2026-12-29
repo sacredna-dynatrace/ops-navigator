@@ -30,6 +30,13 @@ const ms = (value: string, fallback: number) => {
 export const isIp = (value: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(value) || /^[0-9a-f:]+:[0-9a-f:]*$/i.test(value);
 const set = (values: string[]) => `{${values.map(q).join(", ")}}`;
 const anyContains = (values: string[], field = "content") => (values.length === 1 ? `contains(${field}, ${q(values[0])})` : `(${values.map((value) => `contains(${field}, ${q(value)})`).join(" or ")})`);
+/**
+ * Lines naming an address: matchesPhrase takes whole addresses (contains() of 1.2.3.4 is also in 11.2.3.45)
+ * and reads far less - an hour of every log on tenant D 1.45 GB against 3.95. A /24's "a.b.c." is no whole
+ * address; there both read the same, and contains stays.
+ */
+const names = (needle: string) => `${isIp(needle) ? "matchesPhrase" : "contains"}(content, ${q(needle)})`;
+const namesAny = (ips: string[]) => (ips.length === 1 ? names(ips[0]) : `(${ips.map(names).join(" or ")})`);
 const hostFilter = (finding: SecFinding) => (finding.hosts.length > 0 ? `\n| filter in(host.name, ${set(finding.hosts.slice(0, 20))})` : "");
 const fetchLogs = (window: EvidenceWindow) => `fetch logs, from: ${q(window.from)}, to: ${q(window.to)}`;
 const fetchEvents = (window: EvidenceWindow) => `fetch security.events, from: ${q(window.from)}, to: ${q(window.to)}`;
@@ -108,7 +115,7 @@ const linuxLines = (finding: SecFinding, window: EvidenceWindow) => {
   // A refused sudo: its account's lines, and the host's refused sudo commands (they carry no account).
   const own = accounts.length > 0 ? ` and ${finding.kind === "sudo_fail" ? `(${accountMatch(accounts)} or ${LINUX_KIND_FILTERS.sudo_command})` : accountMatch(accounts)}` : "";
   const kind = finding.kind === "sudo_fail" && accounts.length > 0 ? `(${LINUX_KIND_FILTERS.sudo_fail} or ${LINUX_KIND_FILTERS.sudo_command})` : LINUX_KIND_FILTERS[finding.kind] ?? "true";
-  const match = ips.length > 0 ? `\n| filter ${anyContains(ips)}` : `\n| filter ${kind}${own}`;
+  const match = ips.length > 0 ? `\n| filter ${namesAny(ips)}` : `\n| filter ${kind}${own}`;
   return `${fetchLogs(window)}\n| filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}${match}`;
 };
 
@@ -156,10 +163,10 @@ const DB_ERRORS = ["ora-00933", "ora-01756", "ora-00936", "ora-00907", "ora-0092
 const webLines = (finding: SecFinding, window: EvidenceWindow) => webIpLines(finding, window) + (finding.kind === "db_error" ? `\n| filter ${anyContains(DB_ERRORS, "lower(content)")}` : "") + (finding.kind === "auth_denied" ? `\n${WEB_STATUS}\n| filter status == 401 or status == 403` : "");
 const webIpLines = (finding: SecFinding, window: EvidenceWindow) => {
   const needle = webNeedle(finding);
-  const filter = needle ? `\n| filter contains(content, ${q(needle)})` : "";
+  const filter = needle ? `\n| filter ${names(needle)}` : "";
   return `${fetchLogs(window)}\n| filter log.source == ${q(finding.source)}${hostFilter(finding)}${filter}
 | fields timestamp, host.name, log.source, content = splitString(replacePattern(content, "LF SPACE+", " "), "\\n")
-| expand content${needle ? `\n| filter contains(content, ${q(needle)})` : ""}`;
+| expand content${needle ? `\n| filter ${names(needle)}` : ""}`;
 };
 
 /** Kubernetes vulnerabilities are state reports: the window's last hour is the current state. */
@@ -289,7 +296,7 @@ const query = (id: string, name: string, note: string, window: EvidenceWindow, t
 
 /** Every log line that names the IP, by host and source - the one query that reads all logs. */
 const everyLog = (needle: string, window: EvidenceWindow, id: string): EvidenceQuery => ({ ...query(id, "이 IP가 나온 모든 로그", "이 IP가 다른 서버나 로그에도 나오는지. 신호가 난 서버 밖에도 있으면 그 서버부터 확인", window, `${fetchLogs(window)}
-| filter contains(content, ${q(needle)})
+| filter ${names(needle)}
 | summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 300)) }, by: { host.name, log.source }
 | sort lines desc
 | limit 200`), caution: "모든 로그를 읽습니다. 로그가 많은 환경에서는 기간을 줄이세요." });
@@ -315,13 +322,13 @@ const linuxInvestigation = (finding: SecFinding, window: EvidenceWindow): Eviden
   if (ips.length > 0) {
     queries.push(query("outcome", "로그온 성공 여부 (7일, 모든 Linux 호스트)", "logon succeeded가 있으면 침입 가능성 - 그 호스트부터 확인", week, `${fetchLogs(week)}
 | filter in(log.source, ${LINUX_SOURCES})
-| filter ${anyContains(ips)}
+| filter ${namesAny(ips)}
 ${LINUX_OUTCOME}
 | summarize { lines = count(), first = min(timestamp), last = max(timestamp), sample = takeMax(substring(content, from: 0, to: 600)) }, by: { host.name, outcome }
 ${FAILED_FIRST}`));
     queries.push(query("accounts", "시도한 계정", "없는 계정이 많으면 무작위 대입, 실제 계정이면 표적 공격", span, `${fetchLogs(span)}
 | filter in(log.source, ${LINUX_SOURCES})${hostFilter(finding)}
-| filter ${anyContains(ips)} and ${LINUX_KIND_FILTERS.ssh_fail}
+| filter ${namesAny(ips)} and ${LINUX_KIND_FILTERS.ssh_fail}
 ${LINUX_ACCOUNT}
 | summarize { attempts = count(), last = max(timestamp) }, by: { account }
 | sort attempts desc
@@ -377,7 +384,7 @@ const windowsInvestigation = (finding: SecFinding, window: EvidenceWindow): Evid
   if (finding.kind === "win_logon_fail" && ips.length > 0) {
     queries.push(query("targets", "같은 IP가 노린 계정", "여러 계정이면 암호 대입(spraying)", span, `${fetchLogs(span)}
 | filter winlog.eventid == "4625"
-| filter ${anyContains(ips)}
+| filter ${namesAny(ips)}
 | parse content, "DATA ('로그온을 실패한 계정:' | 'Account For Which Logon Failed:') DATA ('계정 이름:' | 'Account Name:') SPACE* LD:account"
 | summarize { failures = count(), hosts = collectDistinct(host.name, maxLength: 10), last = max(timestamp) }, by: { account = trim(account) }
 | sort failures desc

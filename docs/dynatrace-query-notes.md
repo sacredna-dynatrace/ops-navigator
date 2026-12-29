@@ -1988,3 +1988,13 @@ one, 0.07% with three or more. `web_access.dql` took the wrong address on about 
   day read, so only their account names were checked, in English and Korean.
 - Lines that name the address only further right in X-Forwarded-For are left out (16 on tenant D, with a
   made-up first address). A request logged by a proxy and by the server behind it counts twice.
+
+### Address filters in the evidence queries (1.1.17, 2026-12-29)
+
+The evidence and investigation queries now find an address with `matchesPhrase` too. Old and new gave the same
+rows for all ten queries compared (tenant D and my-env). "이 IP가 나온 모든 로그" over a day of tenant D: 42.05 to
+8.30 GB. The queries that name their log file or host read the same as before: there the exact field prunes already.
+
+- A /24 is searched by its prefix ("a.b.c."): `contains` and `matchesPhrase` found the same records and read the
+  same (3.99 GB an hour), so `contains` stays.
+- Accounts are still searched with the words around them ("for admin "), not as phrases.
