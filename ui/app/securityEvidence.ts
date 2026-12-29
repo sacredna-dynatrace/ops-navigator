@@ -16,7 +16,7 @@ export type EvidenceQuery = { id: string; name: string; note: string; caution?: 
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
-const LINUX_SOURCES = `{"/var/log/secure", "/var/log/auth.log", "/var/log/messages"}`;
+export const LINUX_SOURCES = `{"/var/log/secure", "/var/log/auth.log", "/var/log/messages"}`;
 /** The Windows events an investigation reads: logons, lockouts, account and group changes, installs. */
 const WINDOWS_INVESTIGATION_IDS = ["4624", "4625", "4648", "4672", "4720", "4722", "4723", "4724", "4725", "4726", "4728", "4732", "4738", "4740", "4756", "4767", "1102", "4697", "7045", "4698", "5038"];
 const WINDOWS_CHANGE_IDS = ["4720", "4722", "4724", "4725", "4726", "4728", "4732", "4738", "4756", "1102", "4697", "7045", "4698", "5038"];
@@ -27,7 +27,7 @@ const ms = (value: string, fallback: number) => {
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 };
-const isIp = (value: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(value) || /^[0-9a-f:]+:[0-9a-f:]*$/i.test(value);
+export const isIp = (value: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(value) || /^[0-9a-f:]+:[0-9a-f:]*$/i.test(value);
 const set = (values: string[]) => `{${values.map(q).join(", ")}}`;
 const anyContains = (values: string[], field = "content") => (values.length === 1 ? `contains(${field}, ${q(values[0])})` : `(${values.map((value) => `contains(${field}, ${q(value)})`).join(" or ")})`);
 const hostFilter = (finding: SecFinding) => (finding.hosts.length > 0 ? `\n| filter in(host.name, ${set(finding.hosts.slice(0, 20))})` : "");
@@ -65,7 +65,7 @@ const linuxNeedles = (finding: SecFinding): { ips: string[]; accounts: string[] 
 };
 
 /** The account and the source of an sshd line, in its own text or in an audit line (acct="x", addr=10.0.0.9). */
-const LINUX_ACCOUNT = `| parse content, "LD ('Invalid user ' | ' for invalid user ' | ' for ' | ' user=') NSPACE:account"
+export const LINUX_ACCOUNT = `| parse content, "LD ('Invalid user ' | ' for invalid user ' | ' for ' | ' user=') NSPACE:account"
 | parse content, "LD ' acct=\\"' LD:auditAccount '\\"'"
 | fieldsAdd account = coalesce(auditAccount, account)`;
 const LINUX_SOURCE_IP = `| parse content, "LD ' from ' IPADDR:src"
@@ -90,7 +90,7 @@ const LINUX_KIND_FILTERS: Record<string, string> = {
  */
 const AUDIT_FAILED = `contains(content, " res=failed")`;
 const SU = `(contains(content, "exe=\\"/usr/bin/su\\"") or contains(content, " su[") or contains(content, " su: "))`;
-const LINUX_OUTCOME = `| fieldsAdd outcome = if(matchesPhrase(content, "Accepted") or (${AUDIT_SSH_LOGON}), "logon succeeded",
+export const LINUX_OUTCOME = `| fieldsAdd outcome = if(matchesPhrase(content, "Accepted") or (${AUDIT_SSH_LOGON}), "logon succeeded",
     else: if(${LINUX_KIND_FILTERS.ssh_fail}, "logon failed",
     else: if(${LINUX_KIND_FILTERS.sudo_fail} or ${LINUX_KIND_FILTERS.sudo_command}, "sudo failed",
     else: if(contains(content, "sudo"), "sudo",

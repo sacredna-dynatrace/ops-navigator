@@ -1965,3 +1965,26 @@ one, 0.07% with three or more. `web_access.dql` took the wrong address on about 
 - The same hour before and after: the same GB (2.82) and time (9 s), no line lost its address. Findings of the
   corrected logs have other subjects, so their triage starts again.
 - The evidence query of a /24 finding took the line's first address too; it now takes the one in the range.
+
+### One address over time ("IP 행적 보기", 1.1.16, 2026-12-29)
+
+`securityTrace.ts` runs one query on a click: six hours up to an hour after the finding was last seen.
+
+- **`matchesPhrase` on the address, not `contains`.** An hour of tenant D, the same 162 records found:
+
+  | Filter | Logs | GB |
+  | --- | --- | --- |
+  | `contains(content, ip)` | access log files by name | 2.24 |
+  | `matchesPhrase(content, ip)` | access log files by name | 1.45 |
+  | `matchesPhrase(content, ip)` | Linux auth logs, or Windows logon events | 1.45 each |
+  | `matchesPhrase(content, ip)` | every log | 1.45 |
+
+  The read does not depend on the source list, so the three logs go into one query: three would cost three
+  times as much. Six hours read 3.0 GB in 2.5 seconds; the findings' own access log query reads 2.8 GB an hour.
+- **The line's own time.** An access log record holds many lines and one timestamp, so steps would be out of
+  order: `HTTPDATE` (nginx) or the leading date (IIS, UTC) is used when it is within an hour of the record's.
+- **Checked against independent counts:** IIS 198 of 198 lines, six nginx files 1,214 of 1,214, SSH 380 of 380
+  (152 failures), Windows 4625 3,589 of 3,589. Neither tenant had a 4624 or 4648 event with an address in the
+  day read, so only their account names were checked, in English and Korean.
+- Lines that name the address only further right in X-Forwarded-For are left out (16 on tenant D, with a
+  made-up first address). A request logged by a proxy and by the server behind it counts twice.

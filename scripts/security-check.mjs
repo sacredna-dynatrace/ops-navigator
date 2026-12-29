@@ -140,6 +140,9 @@ const core = await import(pathToFileURL(coreBundle).href + "?" + Date.now());
 const evidenceBundle = join(work, "evidence.mjs");
 await build({ entryPoints: [join(root, "ui", "app", "securityEvidence.ts")], bundle: true, format: "esm", platform: "node", outfile: evidenceBundle, logLevel: "error" });
 const evidence = await import(pathToFileURL(evidenceBundle).href + "?" + Date.now());
+const traceBundle = join(work, "trace.mjs");
+await build({ entryPoints: [join(root, "ui", "app", "securityTrace.ts")], bundle: true, format: "esm", platform: "node", outfile: traceBundle, logLevel: "error" });
+const trace = await import(pathToFileURL(traceBundle).href + "?" + Date.now());
 const analysisBundle = join(work, "analysis.mjs");
 await build({ entryPoints: [join(root, "ui", "app", "securityAnalysis.ts")], bundle: true, format: "esm", platform: "node", outfile: analysisBundle, logLevel: "error" });
 const analysis = await import(pathToFileURL(analysisBundle).href + "?" + Date.now());
@@ -348,6 +351,37 @@ function checkLifecycle(name, records, now, window) {
   for (const finding of findings) levels[finding.severity]++;
   ok(`${name}: ${stats.processes} processes, ${stats.hosts} hosts -> ${findings.length} findings (high ${levels.high}, medium ${levels.medium}, low ${levels.low})`);
   return result.Korean;
+}
+
+// 3a. The IP trace: minutes joined into steps, what is marked, and the queries built on web_access.dql's head.
+console.log("IP trace");
+{
+  const at = (minute, second = 0) => new Date(Date.UTC(2026, 11, 29, 1, minute, second)).toISOString();
+  const web = (minute, kind, ok, count, more = {}) => ({ part: "web", kind, ok, host: "web-01", source: "access.log", count: String(count), posts: "0", details: ["/a" + minute], statuses: [ok ? "200" : "404"], first: at(minute), last: at(minute, 50), ...more });
+  const auth = (minute, kind, count) => ({ part: "linux", kind, host: "app-01", source: "/var/log/secure", count, details: ["admin"], first: at(minute), last: at(minute, 10) });
+  const { steps, summary } = trace.buildTrace([
+    web(2, "probe_path", false, 40), web(1, "probe_path", false, 60), web(30, "probe_path", false, 5), web(3, "probe_path", true, 1), web(40, "webshell", true, 2, { posts: "2" }),
+    auth(10, "logon failed", 6), auth(12, "logon succeeded", 1),
+  ], "203.0.113.5", null);
+  const got = steps.map((step) => `${step.kind}:${step.count}:${step.mark}`).join(" ");
+  const expected = "probe_path:100:null probe_path:1:warning logon failed:6:null logon succeeded:1:critical probe_path:5:null webshell:2:critical";
+  if (got !== expected) fail(`trace steps: ${got}`);
+  else if (steps[0].last !== at(2, 50) || steps[0].details.length !== 2) fail("trace: joined minutes lose their end or paths");
+  else if (JSON.stringify(summary) !== JSON.stringify({ events: 115, hosts: ["app-01", "web-01"], attacks: 108, answeredAttacks: 3, logons: 1, failedLogons: 6 })) fail(`trace summary: ${JSON.stringify(summary)}`);
+  else ok("minutes joined into steps, success marked, totals right");
+  const shell = trace.buildTrace([web(1, "probe_path", true, 9), auth(5, "logon succeeded", 1)], "10.0.0.5", "access.log");
+  if (shell.steps.some((step) => step.mark !== null)) fail("trace: a default page's 2xx and an internal logon are no marks");
+  else ok("default page and internal logon not marked");
+  const query = trace.traceQuery("203.0.113.5");
+  if (!query.includes('or ip == "203.0.113.5"') || !query.includes("| parse tail,") || query.split("| summarize").length !== 2) fail("trace: the web query lost web_access.dql's source IP lines");
+  else ok("web query keeps the findings' source IP and kinds");
+  let refused = false;
+  try { trace.traceQuery('1.2.3.4") or true'); } catch { refused = true; }
+  if (refused) ok("only addresses get into a query");
+  else fail("trace: a text that is no address got into the query");
+  const window = trace.traceWindow({ last: at(0) }, at(0), Date.parse(at(30)));
+  if (window.to !== at(30) || Date.parse(window.to) - Date.parse(window.from) !== 6 * 3600000) fail(`trace window ${JSON.stringify(window)}`);
+  else ok("window: six hours, never past now");
 }
 
 // 3b. Software lifecycle synthetic sets.

@@ -14,6 +14,7 @@ import { useDql } from "@dynatrace-sdk/react-hooks";
 import { Link, useSearchParams } from "react-router-dom";
 import { ASSIST_INTENT, answerLanguage, browserTimeZone, readAnswerLanguage, withContext } from "../assistPrompt";
 import { RefreshControl } from "../components/RefreshControl";
+import { SecurityTrace } from "../components/SecurityTrace";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useSecuritySettings, useWebSources } from "../hooks/useSecuritySettings";
 import { SECURITY_QUERY_LABELS, securityWindowOf, spanLabel, useSecuritySignals, type ResolvedSecurityWindow, type SecurityQueryOptions, type SecurityScan } from "../hooks/useSecuritySignals";
@@ -481,7 +482,7 @@ const StatusBar = ({ children, scans, limit, sources, window, messages, buckets,
   );
 };
 
-const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pending, historyError }: { finding: SecFinding; owner: string; triage: Triage | null; window: ResolvedSecurityWindow; onSave: (status: TriageStatus, note: string) => void; isSaving: boolean; pending: PendingTriage[]; historyError: string | null }) => {
+const FindingDetails = ({ finding, owner, triage, window, options, onSave, isSaving, pending, historyError }: { finding: SecFinding; owner: string; triage: Triage | null; window: ResolvedSecurityWindow; options: SecurityQueryOptions | null; onSave: (status: TriageStatus, note: string) => void; isSaving: boolean; pending: PendingTriage[]; historyError: string | null }) => {
   const [note, setNote] = useState(triage?.note ?? "");
   const evidence = useMemo(() => evidenceLines(finding, window), [finding, window]);
   const queries = useMemo(() => investigationQueries(finding, window), [finding, window]);
@@ -511,6 +512,7 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
         {!isLifecycle(finding) && <><dt>처음·마지막</dt><dd>{kst(finding.first)} ~ {kst(finding.last)}</dd></>}
       </dl>
       <SecurityAnalyze finding={finding} owner={owner} window={window} />
+      <SecurityTrace finding={finding} windowTo={window.to} options={options} runQuery={runQuery} />
       {remediation !== null ? <><RemediationUnits evidence={remediation} kubernetes={finding.kind === "appsec_kubernetes"} /><VulnerabilityRows evidence={evidence} /></> : <>
         <EvidenceRows evidence={evidence} />
         <InvestigationQueries finding={finding} queries={queries} />
@@ -726,7 +728,7 @@ export const Security = () => {
 
           <aside className="security-side">
             {activeFinding
-              ? <FindingDetails key={activeFinding.key} finding={activeFinding} owner={ownerFor(activeFinding)} triage={triage.triageOf(activeFinding.key)} window={window} isSaving={triage.isSaving} pending={triage.pending} historyError={triage.historyError} onSave={(status, note) => { void triage.save(activeFinding, status, note); }} />
+              ? <FindingDetails key={activeFinding.key} finding={activeFinding} owner={ownerFor(activeFinding)} triage={triage.triageOf(activeFinding.key)} window={window} options={queryOptions} isSaving={triage.isSaving} pending={triage.pending} historyError={triage.historyError} onSave={(status, note) => { void triage.save(activeFinding, status, note); }} />
               : <section className="security-details security-details-empty"><p>표에서 신호를 고르면 근거, 조치, 원본 로그와 처리 상태가 여기에 나옵니다.</p></section>}
             <section className="security-related" aria-label="관련 앱">
               <h2>더 깊이 보기: Dynatrace 보안 앱</h2>

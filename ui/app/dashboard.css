@@ -641,6 +641,12 @@
 .security-status-details ul { margin: 6px 0 2px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
 .security-patterns { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 
+.security-trace { display: flex; flex-direction: column; gap: 6px; }
+.security-trace-steps { max-height: 420px; }
+.security-trace-steps .security-trace-step { border-left: 3px solid transparent; }
+.security-trace-steps .security-trace-step.is-critical { border-left-color: var(--ops-error-ink); }
+.security-trace-steps .security-trace-step.is-warning { border-left-color: var(--ops-warning-border); }
+.security-trace-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .security-analyze { display: flex; flex-direction: column; gap: 6px; }
 .security-analyze-prompt { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 5px; background: var(--ops-sunken); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 .security-remediation { margin: 0; padding: 8px 10px 8px 26px; border-radius: 5px; background: var(--ops-sunken); font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
