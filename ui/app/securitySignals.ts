@@ -58,6 +58,8 @@ export type SecFinding = {
   sizes: string[];
   /** Web: its 2xx answers were all the size the site gives any unknown path - a default page, not a file. */
   defaultPage: boolean;
+  /** A sign that an attack got through, not only an attempt: shown as such and first in its level. */
+  success: boolean;
   first: string;
   last: string;
   sample: string;
@@ -89,6 +91,16 @@ type Kind = { category: SecCategory; severity: SecSeverity; Korean: KindText; En
 
 /** Each signal's level and its fixed words - a meaning is fixed here once, not per report. */
 export const SEC_KINDS: Record<string, Kind> = {
+  db_error: {
+    category: "web", severity: "high",
+    Korean: { title: "쿼리를 깨뜨린 요청", why: "접근 로그에 DB 문법 오류(따옴표가 닫히지 않음, 문장이 끝나지 않음 등)가 남았습니다. 입력값이 SQL 문장에 그대로 들어갔다는 뜻입니다.", action: "해당 페이지의 쿼리를 바인딩 변수로 바꾸세요. 같은 시각의 DB 감사 로그에서 이 출발지의 다른 쿼리가 성공했는지 확인하고, 공격이면 출발지를 차단하세요." },
+    English: { title: "Request that broke a query", why: "The access log holds a database syntax error (an unclosed quote, an unfinished statement): the input went into the SQL statement as it was.", action: "Change the page's query to bind variables. Check the database audit log around that time for other statements of this source that succeeded, and block the source if it is an attack." },
+  },
+  webshell: {
+    category: "web", severity: "high",
+    Korean: { title: "웹셸 의심", why: "업로드 파일이나 이미지를 두는 폴더의 스크립트(asp, php, jsp 등)가 2xx로 응답했습니다. 올린 파일이 서버에서 실행되고 있을 수 있습니다.", action: "서버에서 그 파일이 있는지, 언제 누가 만들었는지 지금 확인하세요. 배포한 파일이 아니면 서버를 격리하고 침해 대응 절차로 조사하세요. 업로드 폴더의 스크립트 실행도 막으세요." },
+    English: { title: "Possible web shell", why: "A script (asp, php, jsp) in a folder that holds uploads or images was answered with 2xx: an uploaded file may be running on the server.", action: "Check on the server now that the file exists, when it was made and by whom. If it was not deployed, isolate the server and treat it as an incident. Switch off script execution in upload folders." },
+  },
   scanner_tool: {
     category: "web", severity: "high",
     Korean: { title: "공격 도구 접근", why: "sqlmap, nikto, nuclei 같은 공격·스캔 도구의 User-Agent로 들어온 요청입니다.", action: "출발지 IP를 WAF나 보안 그룹에서 차단하고, 같은 IP의 다른 요청을 확인하세요." },
@@ -163,6 +175,11 @@ export const SEC_KINDS: Record<string, Kind> = {
     category: "logon", severity: "medium",
     Korean: { title: "SSH 로그온 실패", why: "SSH 암호·키 인증 실패나 없는 사용자로의 접속 시도입니다.", action: "출발지가 알려진 곳인지 확인하고, 외부에서 반복되면 SSH 노출(보안 그룹, 암호 인증)을 점검하세요." },
     English: { title: "SSH logon failure", why: "Failed SSH password or key logons, or logons as users that do not exist.", action: "Check the source is known; if it repeats from outside, review SSH exposure (security groups, password auth)." },
+  },
+  ssh_login: {
+    category: "logon", severity: "medium",
+    Korean: { title: "외부 IP의 SSH 로그온 성공", why: "인터넷 주소에서 SSH 로그온에 성공했습니다.", action: "계정의 주인에게 본인인지 확인하세요. 아니면 세션을 끊고 암호와 키를 바꾼 뒤 그 호스트를 조사하세요. SSH는 VPN이나 베스천으로만 열어 두는 것이 좋습니다." },
+    English: { title: "SSH logon from the internet", why: "An SSH logon from an internet address succeeded.", action: "Ask the account's owner whether it was them. If not, end the session, change the password and keys and investigate the host. Keep SSH open to a VPN or bastion only." },
   },
   root_login: {
     category: "logon", severity: "high",
@@ -260,7 +277,7 @@ type Draft = Omit<SecFinding, "title" | "why" | "action"> & { notes: string[] };
 
 const draft = (kind: string, fields: Partial<Draft>): Draft => ({
   key: "", kind, category: SEC_KINDS[kind]?.category ?? "system", severity: SEC_KINDS[kind]?.severity ?? "medium",
-  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, requests: null, served: null, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false,
+  subject: "-", group: "-", hosts: [], source: "", provider: "", count: 0, requests: null, served: null, before: null, usual: false, external: null, ips: [], statuses: [], sizes: [], defaultPage: false, success: false,
   first: "", last: "", sample: "", notes: [], ...fields,
 });
 
@@ -276,6 +293,7 @@ const fold = (drafts: Draft[], identity: (item: Draft) => string, subject?: (ite
     const top = items.reduce((a, b) => (b.count > a.count ? b : a));
     return {
       ...top,
+      notes: Array.from(new Set(items.flatMap((item) => item.notes))),
       subject: subject ? subject(items) : top.subject,
       hosts: unique(items.flatMap((item) => item.hosts)),
       ips: unique(items.flatMap((item) => item.ips)),
@@ -302,6 +320,11 @@ const DENIED_MEDIUM_PER_HOUR = 50;
 const VULNERABILITY_SCANNERS = /nessus|tenable|qualys|rapid7|openvas/i;
 /** Internet-wide survey scanners: every public server sees them. Attack tools (sqlmap, nikto, nuclei) stay high. */
 const SURVEY_SCANNERS = /zgrab|masscan/i;
+
+/** Broken queries from one external source without an attack string to be seen: POST bodies and masked values do not show. */
+const DB_ERRORS_REPEATED = 10;
+/** Refused SSH logons of one address before the one that worked: five is guessing, one or two is a typing error. */
+const GUESSED_AFTER = 5;
 
 /**
  * The sizes a log file answers unknown paths with: a record whose 2xx answers went to two or more
@@ -340,6 +363,7 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
       first: str(record.first),
       last: str(record.last),
       sample: str(record.sample),
+      notes: str(record.kind) === "db_error" && num(record.attacks) > 0 ? ["db_attack"] : [],
     });
   });
   // A scan comes from several addresses of one subnet at once: one finding per external /24.
@@ -358,7 +382,18 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
     const notServed = item.statuses.length > 0 && item.statuses.every((status) => /^[345]\d\d$/.test(status));
     const redirected = notServed && item.statuses.some((status) => /^3\d\d$/.test(status));
     let severity = item.severity;
-    const notes: string[] = [];
+    const notes: string[] = [...item.notes];
+    let success = false;
+    if (item.kind === "db_error") {
+      // An attack when the address sent attack strings too, or keeps breaking queries; else a page that
+      // cannot take an apostrophe in a name - a hole all the same, not a break-in.
+      const repeated = item.external === true && item.count >= DB_ERRORS_REPEATED;
+      success = notes.includes("db_attack") || repeated;
+      if (!success) {
+        severity = "medium";
+        notes.push("db_single");
+      } else if (!notes.includes("db_attack")) notes.push("db_repeated");
+    }
     if (item.kind === "auth_denied") {
       const perHour = item.count / Math.max(1, hours);
       severity = item.external === false ? "low" : perHour >= DENIED_HIGH_PER_HOUR ? "high" : perHour >= DENIED_MEDIUM_PER_HOUR ? "medium" : "low";
@@ -376,12 +411,13 @@ const webDrafts = (records: SecRecord[], hours: number): Draft[] => {
     }
     const probe = item.kind === "probe_path" || item.kind === "injection";
     const known = catchAll.get(item.source);
-    const defaultPage = probe && answered && item.sizes.length > 0 && known !== undefined && item.sizes.every((size) => known.has(size));
+    const defaultPage = (probe || item.kind === "webshell") && answered && item.sizes.length > 0 && known !== undefined && item.sizes.every((size) => known.has(size));
     if (defaultPage) {
-      severity = lower(severity);
+      severity = item.kind === "webshell" ? "low" : lower(severity);
       notes.push("default_page");
     } else if (probe && answered) notes.push("answered");
-    return { ...item, severity, notes, defaultPage, key: [item.kind, item.group, item.subject.split(" (")[0], item.source].join("|") };
+    if (item.kind === "webshell") success = !defaultPage;
+    return { ...item, severity, notes, defaultPage, success, key: [item.kind, item.group, item.subject.split(" (")[0], item.source].join("|") };
   });
 };
 
@@ -422,14 +458,18 @@ const windowsDrafts = (records: SecRecord[], hours: number, prevHours: number): 
 };
 
 const linuxDrafts = (records: SecRecord[]): Draft[] => {
-  const drafts = records.map((record) => {
+  const drafts = records.flatMap((record) => {
     const ips = list(record.ips);
+    // Not from the internet after all: carrier-grade NAT and link-local are not private to Grail.
+    if (str(record.kind) === "ssh_login" && !ips.some((ip) => !isInternalIp(ip))) return [];
     // Sorted: Grail collects them in any order, and the subject is part of the key.
-    const accounts = unique(list(record.accounts));
     const kind = str(record.kind);
+    const named = unique(list(record.accounts));
+    // One logon is in sshd's own line by name and in the audit line by id: the name, where there is one.
+    const accounts = kind === "ssh_login" && named.some((name) => !name.startsWith("uid ")) ? named.filter((name) => !name.startsWith("uid ")) : named;
     const container = record.container === true || record.container === "true";
-    return draft(kind, {
-      notes: container ? ["container"] : [],
+    return [draft(kind, {
+      notes: [...(container ? ["container"] : []), ...((kind === "ssh_login" || kind === "root_login") && num(record.fails) >= GUESSED_AFTER ? ["guessed"] : [])],
       subject: accounts.length > 0 && kind !== "auth_injection" ? accounts.slice(0, 3).join(", ") : ips[0] ?? "-",
       group: str(record.group) || "-",
       source: str(record.source),
@@ -440,20 +480,29 @@ const linuxDrafts = (records: SecRecord[]): Draft[] => {
       first: str(record.first),
       last: str(record.last),
       sample: str(record.sample),
-    });
+    })];
   });
-  return fold(drafts, (item) => [item.kind, item.group, item.subject, ...item.notes].join("|")).map((item) => {
+  return fold(drafts, (item) => [item.kind, item.group, item.subject, item.notes.includes("container") ? "container" : ""].join("|")).map((item) => {
     const container = item.notes.includes("container");
     let severity = container ? "low" : item.severity;
     const notes = [...item.notes];
     if (item.kind === "ssh_fail") severity = item.external === true || item.count >= 100 ? "high" : item.count < 5 ? "low" : "medium";
+    const success = notes.includes("guessed");
+    if (item.kind === "ssh_login") {
+      // git over SSH is a logon as "git" that can run nothing but git.
+      if (success) severity = "high";
+      else if (item.subject === "git") {
+        severity = "low";
+        notes.push("git_ssh");
+      }
+    }
     if (item.kind === "auth_injection" && VULNERABILITY_SCANNERS.test(item.sample)) {
       severity = "medium";
       notes.push("vuln_scanner");
     }
     // One scanner rotates its source address every day: the host and group, not the address, identify it.
     const subject = item.kind === "auth_injection" && item.ips.length > 1 ? item.ips[0] + " (" + String(item.ips.length) + " IP)" : item.subject;
-    return { ...item, subject, severity, notes, key: [item.kind, item.group, item.kind === "auth_injection" ? item.hosts.join(",") : item.subject, container ? "container" : "linux"].join("|") };
+    return { ...item, subject, severity, notes, success, key: [item.kind, item.group, item.kind === "auth_injection" ? item.hosts.join(",") : item.subject, container ? "container" : "linux"].join("|") };
   });
 };
 
@@ -673,6 +722,11 @@ const DEFAULT_PAGE_ACTION: Record<SecLanguage, string> = {
 
 const NOTES: Record<SecLanguage, Record<string, string>> = {
   Korean: {
+    db_attack: "같은 출발지가 같은 로그에서 공격 문자열이나 공격 도구도 보냈습니다. SQL 인젝션이 DB까지 닿은 것으로 보입니다.",
+    db_repeated: "공격 문자열은 보이지 않지만(요청 본문과 가려진 값은 로그에 없음) 한 출발지가 10번 이상 쿼리를 깨뜨렸습니다.",
+    db_single: "공격 문자열은 보이지 않았습니다. 따옴표가 든 정상 입력일 수도 있지만, 그 페이지는 SQL 인젝션에 취약합니다.",
+    guessed: "같은 IP에서 로그온이 5번 이상 실패했고, 실패가 시작된 뒤 로그온에 성공했습니다. 암호가 뚫렸을 수 있습니다.",
+    git_ssh: "git 계정은 보통 git 명령만 실행할 수 있어 개발자의 push·pull일 가능성이 큽니다.",
     internal: "내부 IP입니다. git 클라이언트의 인증 협상이나 내부 도구일 가능성이 큽니다.",
     refused: "모두 4xx/5xx로 거부되었습니다.",
     redirected: "2xx 없이 리다이렉트(3xx)나 거부(4xx/5xx)로만 응답했습니다. 요청한 경로의 내용은 나가지 않았습니다.",
@@ -692,6 +746,11 @@ const NOTES: Record<SecLanguage, Record<string, string>> = {
     vuln_unassessed: "Davis 평가(노출, 공격 코드, 함수 사용)를 찾지 못해 CVSS 위험도로만 판단했습니다.",
   },
   English: {
+    db_attack: "The same source also sent attack strings or used an attack tool in this log: the SQL injection seems to have reached the database.",
+    db_repeated: "No attack string shows (request bodies and masked values are not in the log), but one source broke queries ten times or more.",
+    db_single: "No attack string was seen. It may be ordinary input with a quote in it, but the page is open to SQL injection.",
+    guessed: "The same IP failed to log on five times or more, and a logon succeeded after the failures began: the password may have been guessed.",
+    git_ssh: "The git account usually runs git commands only: most likely developers' pushes and pulls.",
     internal: "An internal IP - most likely git clients negotiating credentials or an internal tool.",
     refused: "All refused with 4xx/5xx.",
     redirected: "Answered only with redirects (3xx) or refusals (4xx/5xx), no 2xx: nothing of the requested paths went out.",
@@ -744,7 +803,7 @@ export function buildSecurityFindings(input: SecInput, language: SecLanguage): {
     const vulnerability = notes.includes("vuln_raised") ? VULN_RAISED_ACTION[language] : notes.includes("vuln_lowered") ? VULN_LOWERED_ACTION[language] : null;
     return { ...rest, title: text.title, why, action: served ?? vulnerability ?? text.action };
   });
-  findings.sort((a, b) => SEC_SEVERITY_ORDER[a.severity] - SEC_SEVERITY_ORDER[b.severity] || b.count - a.count || a.key.localeCompare(b.key));
+  findings.sort((a, b) => SEC_SEVERITY_ORDER[a.severity] - SEC_SEVERITY_ORDER[b.severity] || Number(b.success) - Number(a.success) || b.count - a.count || a.key.localeCompare(b.key));
   return { findings, failed };
 }
 
@@ -772,6 +831,7 @@ const REPORT_TEXT = {
     footer: "Ops Navigator 보안 신호. 같은 내용을 앱의 Security 페이지에서 담당자별로 확인하고 처리 상태를 남길 수 있습니다.",
     more: (n: number) => "외 " + String(n) + "건은 Security 페이지에서 확인하세요.",
     hosts: (n: number) => String(n) + "대",
+    success: "성공 흔적",
   },
   English: {
     title: "[Ops Navigator] Weekly Security Briefing ",
@@ -790,6 +850,7 @@ const REPORT_TEXT = {
     footer: "Ops Navigator security signals. The Security page shows the same by group and keeps who handled what.",
     more: (n: number) => String(n) + " more on the Security page.",
     hosts: (n: number) => String(n) + " hosts",
+    success: "got through",
   },
 };
 
@@ -837,9 +898,9 @@ export function buildSecurityReport(findings: SecFinding[], failed: string[], wi
     + ((window.rowCapped ?? []).length > 0 ? "\n\n⚠️ " + t.rowCapped + ": " + (window.rowCapped ?? []).join(", ") : "");
   const agendaItems = findings.filter((finding) => finding.severity !== "low" && !finding.usual).slice(0, 10);
   const agenda = t.agenda + "\n\n" + (agendaItems.length === 0 ? t.agendaNone : agendaItems.map((finding, index) =>
-    String(index + 1) + ". **" + t.severity[finding.severity] + " · " + finding.title + "** - " + finding.subject + " (" + (groupOf(finding) || "-") + ", " + fmt(finding.count) + ")  \n   " + t.action + ": " + finding.action).join("\n"));
+    String(index + 1) + ". **" + t.severity[finding.severity] + " · " + finding.title + (finding.success ? " [" + t.success + "]" : "") + "** - " + finding.subject + " (" + (groupOf(finding) || "-") + ", " + fmt(finding.count) + ")  \n   " + t.action + ": " + finding.action).join("\n"));
   const groups = t.byGroup + "\n\n" + mdTable([t.headers.group, t.headers.high, t.headers.medium, t.headers.low, t.headers.total], groupCounts(findings, groupOf).map((entry) => [entry.group, String(entry.high), String(entry.medium), String(entry.low), String(entry.total)]));
-  const row = (finding: SecFinding) => [t.severity[finding.severity], finding.title, finding.subject, groupOf(finding) || "-", finding.hosts.length > 2 ? t.hosts(finding.hosts.length) : shortList(finding.hosts), fmt(finding.count), finding.before === null ? "-" : fmt(finding.before), kst(finding.last)];
+  const row = (finding: SecFinding) => [t.severity[finding.severity], finding.title + (finding.success ? " [" + t.success + "]" : ""), finding.subject, groupOf(finding) || "-", finding.hosts.length > 2 ? t.hosts(finding.hosts.length) : shortList(finding.hosts), fmt(finding.count), finding.before === null ? "-" : fmt(finding.before), kst(finding.last)];
   const unusual = findings.filter((finding) => !finding.usual);
   const shown = unusual.slice(0, 40);
   const details = t.details + "\n\n" + (shown.length === 0 ? t.none : mdTable(t.tableHeaders, shown.map(row)) + (unusual.length > shown.length ? "\n\n_" + t.more(unusual.length - shown.length) + "_" : ""));

@@ -1924,3 +1924,24 @@ host OS running now, `securityLifecycle.ts` judges them against one table taken 
   by a tag). The page keeps it in the user's prefs ("없으면:" next to 담당 기준, shown while a "-"
   exists); the briefing has the input `groupByFallback`. Tenant D: the last "-" lifecycle row
   went to its group.
+
+### Signs that an attack got through (1.1.14, 2026-12-29)
+
+Three kinds say an attack worked, not only that it was tried; `success` marks them ("성공 흔적"). They come from
+the lines the two queries read anyway: on the same windows the rows of the kinds before and the GB read were
+equal (tenant D: an hour of access logs 2.9 GB, six hours of auth logs 3.5 GB; my-env: a day of auth logs 0.55 GB).
+
+- **`db_error`** - classic ASP on IIS writes the database's error into the access line. `80040e14` alone is no
+  sign: tenant D's member API logs it for a wrong argument count (PLS-00306), a bug. Only the codes of a broken
+  statement count, and they are high only with attack strings from the same address or ten from one outside address.
+- **`webshell`** - a script answered 2xx from an upload or image folder. The site's own pages live there too
+  (`/admin/board/data/download.asp` on tenant D), so names of upload, download, view and thumbnail pages are left
+  out, and so is `/data/`. A site that answers every path with one page is recognised by size, as for probes.
+- **`ssh_login`** - an SSH logon from a public address: medium, high after five failures from the same address.
+  `linux_auth.dql` groups by address first, so failures on one host count for a logon on another. "git" is low.
+- **IIS lines without a query string had no status.** `LD ' - ' IPV4` stops at the first `" - "`, which is the "-"
+  of the empty query string, and DPL does not go back. Such requests' 401/403 and 2xx went uncounted. The line is
+  now parsed by its field order first.
+- None of the three occurred on tenant D in the windows read (access logs 6 hours, auth logs 72 hours); made-up lines
+  in the real formats, put through the queries with `data record(...)`, gave the expected kinds.
+- Above 6 hours access logs are sampled: a web shell called once can be missed.

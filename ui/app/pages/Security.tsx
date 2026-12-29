@@ -493,6 +493,7 @@ const FindingDetails = ({ finding, owner, triage, window, onSave, isSaving, pend
           <Chip color={SEVERITY_COLORS[finding.severity]}>{SEVERITY_LABELS[finding.severity]}</Chip>
           <h2>{finding.title}</h2>
           <TriageChip triage={triage} finding={finding} />
+          {finding.success && <Chip size="condensed" color="critical">성공 흔적</Chip>}
           {finding.usual && <Chip size="condensed" color="neutral">평소 패턴</Chip>}
         </div>
         <p className="security-subject">{finding.subject} · {owner} · {countText(finding)}{finding.before !== null ? ` (${beforeLabel(finding, window)} ${fmt(finding.before)})` : ""}</p>
@@ -600,7 +601,7 @@ export const Security = () => {
 
   const columns = useMemo<DataTableColumnDef<SecFinding>[]>(() => [
     { id: "severity", header: "심각도", width: 90, accessor: (row) => ["high", "medium", "low"].indexOf(row.severity), cell: ({ rowData }) => <DataTable.DefaultCell><Chip size="condensed" color={SEVERITY_COLORS[rowData.severity]}>{SEVERITY_LABELS[rowData.severity]}</Chip></DataTable.DefaultCell> },
-    { id: "title", header: "신호", accessor: "title", width: "1.2fr", minWidth: 150 },
+    { id: "title", header: "신호", accessor: "title", width: "1.2fr", minWidth: 150, cell: ({ rowData }) => <DataTable.DefaultCell>{rowData.success ? <><Chip size="condensed" color="critical">성공 흔적</Chip> </> : null}{rowData.title}</DataTable.DefaultCell> },
     { id: "subject", header: "대상", accessor: "subject", width: "1.2fr", minWidth: 140 },
     { id: "owner", header: groupBy ? `담당 (${groupBy})` : "담당 (호스트 그룹)", accessor: (row) => ownerFor(row), width: 140 },
     { id: "hosts", header: "호스트", accessor: (row) => row.hosts.length, alignment: "right", width: 80, cell: ({ rowData }) => <DataTable.DefaultCell>{rowData.hosts.length === 1 ? rowData.hosts[0] : rowData.hosts.length > 1 ? `${rowData.hosts.length}대` : "-"}</DataTable.DefaultCell> },

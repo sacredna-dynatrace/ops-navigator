@@ -187,7 +187,7 @@ const LEAK = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b
     if (!analysis.KIND_QUESTIONS[kind]?.length) fail(`Assist questions: kind ${kind} has none - add them to KIND_QUESTIONS`);
   }
   ok(`Assist questions: all ${Object.keys(core.SEC_KINDS).length} kinds have their own`);
-  const base = { kind: "probe_path", category: "web", severity: "low", subject: "x", group: "-", hosts: ["h"], source: "s", count: 10, before: null, usual: false, external: true, ips: ["203.0.113.7"], statuses: [], sizes: [], defaultPage: false, first: "", last: "", sample: "", key: "k", title: "t", why: "w", action: "a" };
+  const base = { kind: "probe_path", category: "web", severity: "low", subject: "x", group: "-", hosts: ["h"], source: "s", count: 10, before: null, usual: false, external: true, ips: ["203.0.113.7"], statuses: [], sizes: [], defaultPage: false, success: false, first: "", last: "", sample: "", key: "k", title: "t", why: "w", action: "a" };
   const cases = [
     [{ statuses: ["302"] }, /only with redirects/],
     [{ statuses: ["403", "404"] }, /refused \(4xx\/5xx\) every time/],
@@ -288,6 +288,7 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
     else if (expected.usual !== undefined && match.usual !== expected.usual) fail(`${file}: ${expected.kind} ${match.subject} usual=${match.usual}, expected ${expected.usual}`);
     else if (expected.hosts !== undefined && match.hosts.length !== expected.hosts) fail(`${file}: ${expected.kind} ${match.subject} on ${match.hosts.length} hosts, expected ${expected.hosts}`);
     else if (["requests", "served"].some((field) => expected[field] !== undefined && match[field] !== expected[field])) fail(`${file}: ${expected.kind} ${match.subject} has ${match.requests} requests, ${match.served} served`);
+    else if (expected.success !== undefined && match.success !== expected.success) fail(`${file}: ${expected.kind} ${match.subject} success=${match.success}, expected ${expected.success} - ${expected.why ?? ""}`);
     else if (expected.whyHas !== undefined && !match.why.includes(expected.whyHas)) fail(`${file}: ${expected.kind} ${match.subject} does not say "${expected.whyHas}"`);
     else if (expected.actionHas !== undefined && !match.action.includes(expected.actionHas)) fail(`${file}: ${expected.kind} ${match.subject} action does not say "${expected.actionHas}"`);
     else ok(`${file}: ${expected.kind} ${match.subject} ${match.severity}`);
@@ -303,6 +304,11 @@ for (const file of existsSync(synthetic) ? readdirSync(synthetic).filter((entry)
   else ok("report names a query that filled its row limit");
   if (!/sort denied asc, count desc\s*\| limit/.test(readFileSync(join(root, "security-queries", "web_access.dql"), "utf8"))) fail("web_access.dql: denials must sort last, or the row limit cuts the attacks");
   else ok("web_access.dql keeps attacks ahead of denials");
+  // The page's lines for a broken query look for the errors the query found it by.
+  const codes = (file, from, to) => { const text = readFileSync(join(root, file), "utf8"); const at = text.indexOf(from); return [...text.slice(at, text.indexOf(to, at)).matchAll(/"((?:ora-|unclosed|incorrect|quoted|구문)[^"]*)"/g)].map((match) => match[1]).sort().join(); };
+  const found = codes("security-queries/web_access.dql", "dbError =", "webshell =");
+  if (!found || found !== codes("ui/app/securityEvidence.ts", "const DB_ERRORS", ";")) fail("the database errors of web_access.dql and securityEvidence.ts differ");
+  else ok("web_access.dql and the evidence look for the same database errors");
 }
 
 // A user name with a line break stays inside its comment.

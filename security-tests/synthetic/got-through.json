@@ -1,0 +1,299 @@
+{
+ "about": "Signs that an attack got through (1.1.14): a broken query is an attack with attack strings or repetition, else a weak page; a script in an upload folder is a web shell unless the site answers everything alike; an internet SSH logon is high only after failures from the same address.",
+ "window": {
+  "from": "2026-12-29T00:00:00Z",
+  "to": "2026-12-29T06:00:00Z",
+  "label": "6h",
+  "webSampling": 1
+ },
+ "input": {
+  "web": [
+   {
+    "kind": "db_error",
+    "ip": "203.0.113.5",
+    "group": "WEB",
+    "source": "C:\\inetpub\\logs\\W3SVC1\\*.log",
+    "hosts": [
+     "web-01"
+    ],
+    "status": [
+     "500"
+    ],
+    "count": "3",
+    "attacks": "12",
+    "sampling": "1",
+    "okPaths": "1",
+    "okSizes": [],
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "GET /board/view.asp id=1'|41|80040e14|ORA-01756"
+   },
+   {
+    "kind": "db_error",
+    "ip": "198.51.100.8",
+    "group": "WEB",
+    "source": "C:\\inetpub\\logs\\W3SVC1\\*.log",
+    "hosts": [
+     "web-01"
+    ],
+    "status": [
+     "500"
+    ],
+    "count": "14",
+    "attacks": "0",
+    "sampling": "1",
+    "okPaths": "1",
+    "okSizes": [],
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "POST /login.asp |22|80040e14|ORA-00933"
+   },
+   {
+    "kind": "db_error",
+    "ip": "192.0.2.44",
+    "group": "WEB",
+    "source": "C:\\inetpub\\logs\\W3SVC1\\*.log",
+    "hosts": [
+     "web-01"
+    ],
+    "status": [
+     "500"
+    ],
+    "count": "1",
+    "attacks": "0",
+    "sampling": "1",
+    "okPaths": "1",
+    "okSizes": [],
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "GET /search.asp |22|80040e14|ORA-01756"
+   },
+   {
+    "kind": "db_error",
+    "ip": "10.1.2.3",
+    "group": "WEB",
+    "source": "C:\\inetpub\\logs\\W3SVC1\\*.log",
+    "hosts": [
+     "web-01"
+    ],
+    "status": [
+     "500"
+    ],
+    "count": "30",
+    "attacks": "0",
+    "sampling": "1",
+    "okPaths": "1",
+    "okSizes": [],
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "POST /api/m.asp |22|80040e14|ORA-00933"
+   },
+   {
+    "kind": "webshell",
+    "ip": "203.0.113.90",
+    "group": "WEB",
+    "source": "C:\\inetpub\\logs\\W3SVC1\\*.log",
+    "hosts": [
+     "web-01"
+    ],
+    "status": [
+     "200"
+    ],
+    "count": "4",
+    "attacks": "0",
+    "sampling": "1",
+    "okPaths": "1",
+    "okSizes": [],
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "POST /upload/a.asp"
+   },
+   {
+    "kind": "webshell",
+    "ip": "198.51.100.70",
+    "group": "WEB",
+    "source": "/var/log/nginx/spa.access.log",
+    "hosts": [
+     "web-01"
+    ],
+    "status": [
+     "200"
+    ],
+    "count": "1",
+    "attacks": "0",
+    "sampling": "1",
+    "okPaths": "2",
+    "okSizes": [
+     "1230"
+    ],
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "GET /uploads/shell.php"
+   }
+  ],
+  "windows": [],
+  "appsec": [],
+  "linux": [
+   {
+    "kind": "ssh_login",
+    "host": "lin-01",
+    "group": "OPS",
+    "container": false,
+    "ips": [
+     "203.0.113.200"
+    ],
+    "accounts": [
+     "admin",
+     "uid 1003"
+    ],
+    "count": "1",
+    "fails": "57",
+    "source": "/var/log/secure",
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "sshd: Accepted password"
+   },
+   {
+    "kind": "ssh_login",
+    "host": "lin-01",
+    "group": "OPS",
+    "container": false,
+    "ips": [
+     "198.51.100.201"
+    ],
+    "accounts": [
+     "kim"
+    ],
+    "count": "1",
+    "fails": "1",
+    "source": "/var/log/secure",
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "sshd: Accepted password"
+   },
+   {
+    "kind": "ssh_login",
+    "host": "lin-01",
+    "group": "OPS",
+    "container": false,
+    "ips": [
+     "198.51.100.202"
+    ],
+    "accounts": [
+     "git"
+    ],
+    "count": "1",
+    "fails": "0",
+    "source": "/var/log/secure",
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "sshd: Accepted password"
+   },
+   {
+    "kind": "ssh_login",
+    "host": "lin-01",
+    "group": "OPS",
+    "container": false,
+    "ips": [
+     "100.64.1.1"
+    ],
+    "accounts": [
+     "lee"
+    ],
+    "count": "1",
+    "fails": "0",
+    "source": "/var/log/secure",
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "sshd: Accepted password"
+   },
+   {
+    "kind": "root_login",
+    "host": "lin-01",
+    "group": "OPS",
+    "container": false,
+    "ips": [
+     "203.0.113.201"
+    ],
+    "accounts": [
+     "root"
+    ],
+    "count": "1",
+    "fails": "9",
+    "source": "/var/log/secure",
+    "first": "2026-12-29T01:00:00Z",
+    "last": "2026-12-29T02:00:00Z",
+    "sample": "sshd: Accepted password"
+   }
+  ]
+ },
+ "expect": [
+  {
+   "kind": "db_error",
+   "subject": "203.0.113.5",
+   "severity": "high",
+   "success": true,
+   "why": "attack strings from the same address"
+  },
+  {
+   "kind": "db_error",
+   "subject": "198.51.100.8",
+   "severity": "high",
+   "success": true,
+   "why": "14 broken queries from outside, payload in the POST body"
+  },
+  {
+   "kind": "db_error",
+   "subject": "192.0.2.44",
+   "severity": "medium",
+   "success": false,
+   "why": "one quote in a search box"
+  },
+  {
+   "kind": "db_error",
+   "subject": "10.1.2.3",
+   "severity": "medium",
+   "success": false,
+   "why": "an internal batch repeats its own bug"
+  },
+  {
+   "kind": "webshell",
+   "subject": "203.0.113.90",
+   "severity": "high",
+   "success": true
+  },
+  {
+   "kind": "webshell",
+   "subject": "198.51.100.70",
+   "severity": "low",
+   "success": false,
+   "whyHas": "기본 페이지"
+  },
+  {
+   "kind": "ssh_login",
+   "subject": "admin",
+   "severity": "high",
+   "success": true,
+   "why": "57 failures first; the audit line's uid is not a second account"
+  },
+  {
+   "kind": "ssh_login",
+   "subject": "kim",
+   "severity": "medium",
+   "success": false
+  },
+  {
+   "kind": "ssh_login",
+   "subject": "git",
+   "severity": "low",
+   "success": false
+  },
+  {
+   "kind": "root_login",
+   "subject": "root",
+   "severity": "high",
+   "success": true
+  }
+ ],
+ "count": 10
+}

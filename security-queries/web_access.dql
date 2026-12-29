@@ -1,4 +1,5 @@
-// Web access logs (nginx, Apache, IIS, GitLab): attack tools, injection and traversal payloads, probes
+// Web access logs (nginx, Apache, IIS, GitLab): signs that an attack got through (a query it broke, a
+// script answered from an upload folder), attack tools, injection and traversal payloads, probes
 // for files no site should serve, and 401/403 answers - per client IP, host group and log file.
 // Line by line: on tenant D one record held 130-200 access lines, and a line wrapped onto a second
 // indented line ("LF SPACE+" joins them back). Formats differ per file, so the status is the first
@@ -15,35 +16,53 @@ fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}, scanLimit
 | expand line
 | fieldsAdd l = lower(line)
 | filter not contains(l, "elb-healthchecker")
-| fieldsAdd kind = if(contains(l, "sqlmap") or contains(l, "nikto") or contains(l, "nmap scripting") or contains(l, "masscan") or contains(l, "zgrab") or contains(l, "nuclei") or contains(l, "wpscan") or contains(l, "dirbuster") or contains(l, "gobuster") or contains(l, "fuzz faster") or contains(l, "acunetix") or contains(l, "nessus") or contains(l, "openvas"), "scanner_tool",
+| fieldsAdd attack = if(contains(l, "sqlmap") or contains(l, "nikto") or contains(l, "nmap scripting") or contains(l, "masscan") or contains(l, "zgrab") or contains(l, "nuclei") or contains(l, "wpscan") or contains(l, "dirbuster") or contains(l, "gobuster") or contains(l, "fuzz faster") or contains(l, "acunetix") or contains(l, "nessus") or contains(l, "openvas"), "scanner_tool",
     else: if(contains(l, "../") or contains(l, "..%2f") or contains(l, "%2e%2e") or contains(l, "union select") or contains(l, "union%20select") or contains(l, "union+select") or contains(l, "<script") or contains(l, "%3cscript") or contains(l, "${jndi") or contains(l, "%24%7bjndi") or contains(l, "/bin/sh") or contains(l, "cmd.exe") or contains(l, "etc/passwd") or contains(l, "information_schema") or contains(l, "sleep(") or contains(l, "%27%20or%20") or contains(l, "' or '1'='1"), "injection",
     else: if(contains(l, "/.env") or contains(l, "/.git/") or contains(l, "wp-login.php") or contains(l, "/wp-admin") or contains(l, "xmlrpc.php") or contains(l, "phpmyadmin") or contains(l, "/.aws/") or contains(l, "actuator/env") or contains(l, "actuator/heapdump") or contains(l, "/server-status") or contains(l, "/cgi-bin/") or contains(l, "phpunit") or contains(l, "/boaform") or contains(l, "/hnap1") or contains(l, "/.svn/") or contains(l, "/web.config") or contains(l, "/.ds_store"), "probe_path",
     else: null)))
 | parse line, "LD ']' SPACE? INT:s1"
 | parse line, "LD 'HTTP/' LD '\" ' INT:s2"
 | parse line, "LD ' - ' IPV4:cip ' ' NSPACE ' ' NSPACE ' ' INT:s3"
+// IIS by its field order: a request without a query string has "-" there, and " - " above stopped at it -
+// no status, so its 401s and 2xx answers went uncounted until 1.1.14. Then substatus and win32 status, then
+// bytes sent, bytes received and time taken - or the time alone.
+| parse line, "SPACE? NSPACE ' ' NSPACE ' ' IPADDR ' ' WORD ' ' NSPACE ' ' NSPACE ' ' INT ' ' NSPACE ' ' IPADDR:cip4 ' ' NSPACE ' ' NSPACE ' ' INT:s4 (' ' INT ' ' INT ' ' INT:b3 ' ' INT ' ' INT)?"
+| fieldsAdd cip = coalesce(toIp(cip4), toIp(cip)), s3 = coalesce(s4, s3)
 | fieldsAdd status = coalesce(if(s1 >= 100 and s1 < 600, s1), if(s2 >= 100 and s2 < 600, s2), if(s3 >= 100 and s3 < 600, s3))
-// Every other request stays, as "other", for the address's totals below: 12,000 refusals next to
-// 100,000 answered requests is a client at work, 12,000 out of 12,000 is not.
-| fieldsAdd kind = coalesce(kind, if(status == 401 or status == 403, "auth_denied"), "other")
 // The body size after the status (nginx, Apache) and the path: a site that answers every unknown
 // path with its SPA page or a WAF page answers 200 with one size - on tenant D 1230 bytes for /.env,
 // /config/env.js and /swagger alike. The page tells that from a file that really went out.
 // Parsed apart from the status: Apache writes "-" for an empty body, and one pattern would lose the status too.
 | parse line, "LD ']' SPACE? INT SPACE INT:b1"
 | parse line, "LD 'HTTP/' LD '\" ' INT SPACE INT:b2"
-| fieldsAdd bytes = if(s1 >= 100 and s1 < 600, b1, else: if(s2 >= 100 and s2 < 600, b2))
+| fieldsAdd bytes = if(s1 >= 100 and s1 < 600, b1, else: if(s2 >= 100 and s2 < 600, b2, else: b3))
 | parse line, "LD ('\"GET ' | '\"POST ' | '\"HEAD ' | '\"PUT ' | '\"DELETE ' | '\"OPTIONS ' | ' GET ' | ' POST ' | ' HEAD ') NSPACE:path"
 | fieldsAdd ok = status >= 200 and status < 300
+// Signs of success. db_error: classic ASP writes the database's error into the access line - only the
+// errors of a statement whose syntax broke; 80040e14 alone is also a wrong argument count (tenant D's
+// member API, a bug). webshell: a script answered 2xx from a folder that holds uploads, or IIS's
+// "x.asp;.jpg" - not the site's own upload and download pages there, nor GitLab's file views.
+| fieldsAdd page = lower(arrayFirst(splitString(path, "?")))
+| fieldsAdd script = arrayLast(splitString(page, "/"))
+| fieldsAdd dbError = contains(l, "ora-00933") or contains(l, "ora-01756") or contains(l, "ora-00936") or contains(l, "ora-00907") or contains(l, "ora-00920") or contains(l, "ora-00921") or contains(l, "ora-00923") or contains(l, "ora-01740") or contains(l, "ora-01789") or contains(l, "unclosed_quotation_mark") or contains(l, "incorrect_syntax_near") or contains(l, "quoted_string_not_properly_terminated") or contains(l, "구문_오류"),
+    webshell = ok and not contains(page, "/-/") and not contains(page, "/api/v4/") and not contains(page, "/repository/")
+      and (contains(page, ".asp;") or contains(page, ".aspx;") or contains(page, ".php;")
+        or ((contains(page, "/upload/") or contains(page, "/uploads/") or contains(page, "/upload_file/") or contains(page, "/userfiles/") or contains(page, "/attach/") or contains(page, "/attachments/") or contains(page, "/files/") or contains(page, "/bbs_file/") or contains(page, "/board_file/") or contains(page, "/images/") or contains(page, "/img/"))
+          and (endsWith(script, ".asp") or endsWith(script, ".aspx") or endsWith(script, ".asa") or endsWith(script, ".cer") or endsWith(script, ".php") or endsWith(script, ".jsp") or endsWith(script, ".jspx"))
+          and not contains(script, "upload") and not contains(script, "down") and not contains(script, "view") and not contains(script, "thumb") and not contains(script, "_ok.") and not contains(script, "_proc.")))
+// Every other request stays, as "other", for the address's totals below: 12,000 refusals next to
+// 100,000 answered requests is a client at work, 12,000 out of 12,000 is not.
+| fieldsAdd kind = coalesce(if(dbError, "db_error"), if(webshell, "webshell"), attack, if(status == 401 or status == 403, "auth_denied"), "other")
 | parse line, "IPADDR:ip1"
 | parse line, "'-' SPACE IPADDR:ip2"
 | parse line, "LD:beforeXff ',+'"
 | fieldsAdd ip = toString(coalesce(ip1, if(isNotNull(beforeXff), toIp(arrayLast(splitString(beforeXff, " ")))), cip, ip2))
-| summarize { count = count(), served = countIf(ok), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)),
+| summarize { count = count(), payloads = countIf(attack == "injection" or attack == "scanner_tool"), served = countIf(ok), hosts = collectDistinct(host.name, maxLength: 10), status = collectDistinct(status, maxLength: 5), sample = takeMax(substring(line, from: 0, to: 300)),
     okPaths = countDistinct(if(ok, arrayFirst(splitString(path, "?")))), okSizes = collectDistinct(if(ok, bytes), maxLength: 5), first = min(timestamp), last = max(timestamp) },
     by: { kind, ip, group = dt.host_group.id, source = log.source }
 // Single 401/403s are users mistyping or tokens expiring; 50 an IP in the window is a pattern.
-| summarize { requests = sum(count), served = sum(served), items = collectArray(if(kind != "other", record(kind, count, hosts, status, sample, okPaths, okSizes, first, last))) }, by: { ip, group, source }
+// attacks: the address's attack strings and tools in the same log - what tells a broken query apart from a bug.
+| summarize { requests = sum(count), served = sum(served), attacks = sum(payloads), items = collectArray(if(kind != "other", record(kind, count, hosts, status, sample, okPaths, okSizes, first, last))) }, by: { ip, group, source }
 | expand item = items
 | filter isNotNull(item)
 | fieldsAdd kind = item[kind], count = item[count], hosts = item[hosts], status = item[status], sample = item[sample], okPaths = item[okPaths], okSizes = item[okSizes], first = item[first], last = item[last]
@@ -51,8 +70,8 @@ fetch logs, from: "{FROM}", to: "{TO}", samplingRatio: {WEB_SAMPLING}, scanLimit
 | filter kind != "auth_denied" or count * {WEB_SAMPLING} >= 50
 // Denials last: a probe is often one or two requests, and tenant D's week had 1,541 denied addresses -
 // by count alone they pushed most of its 190 attack rows past the limit. What falls off now is the
-// smallest denials.
-| fieldsAdd denied = if(kind == "auth_denied", 1, else: 0)
+// smallest denials. Signs of success come first.
+| fieldsAdd denied = if(kind == "auth_denied", 2, else: if(kind == "db_error" or kind == "webshell", 0, else: 1))
 | sort denied asc, count desc
 | limit 1000
 | fieldsRemove denied

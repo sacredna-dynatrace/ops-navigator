@@ -76,6 +76,7 @@ const AUDIT_SSH_LOGON = `contains(content, "sshd") and contains(content, "USER_L
 const LINUX_KIND_FILTERS: Record<string, string> = {
   auth_injection: `(contains(content, "\${jndi:") or contains(content, "\${lower:") or contains(content, "\${upper:") or contains(content, "\${env:") or contains(content, "\${::-") or contains(content, "() { :;"))`,
   ssh_fail: `((contains(content, " res=failed") and contains(content, "sshd") and (contains(content, "USER_LOGIN") or contains(content, "USER_AUTH") or contains(content, "USER_ACCT"))) or (matchesPhrase(content, "Failed password") or matchesPhrase(content, "Invalid user") or matchesPhrase(content, "Failed publickey") or (contains(content, "sshd") and matchesPhrase(content, "authentication failure"))) and not matchesPhrase(content, "Connection closed") and not matchesPhrase(content, "Disconnected from") and not matchesPhrase(content, "Connection reset"))`,
+  ssh_login: `(contains(content, "sshd") and (matchesPhrase(content, "Accepted") or (${AUDIT_SSH_LOGON})))`,
   root_login: `((matchesPhrase(content, "Accepted") and matchesPhrase(content, "for root")) or (${AUDIT_SSH_LOGON} and (contains(content, " id=0 ") or contains(content, "acct=\\"root\\""))))`,
   sudo_fail: `(contains(content, "sudo") and (matchesPhrase(content, "incorrect password attempts") or matchesPhrase(content, "NOT in sudoers") or (contains(content, "USER_AUTH") and contains(content, " res=failed"))))`,
   // sudo's audit record of the command it refused: no acct=, only the uid - and the command (hex in cmd=).
@@ -142,6 +143,8 @@ const webNeedle = (finding: SecFinding) => (finding.subject.includes("/24") ? fi
 const WEB_STATUS = `| parse content, "LD ']' SPACE? INT:s1"
 | parse content, "LD 'HTTP/' LD '\\" ' INT:s2"
 | parse content, "LD ' - ' IPV4:cip ' ' NSPACE ' ' NSPACE ' ' INT:s3"
+| parse content, "SPACE? NSPACE ' ' NSPACE ' ' IPADDR ' ' WORD ' ' NSPACE ' ' NSPACE ' ' INT ' ' NSPACE ' ' IPADDR:cip4 ' ' NSPACE ' ' NSPACE ' ' INT:s4"
+| fieldsAdd s3 = coalesce(s4, s3)
 | fieldsAdd status = coalesce(if(s1 >= 100 and s1 < 600, s1), if(s2 >= 100 and s2 < 600, s2), if(s3 >= 100 and s3 < 600, s3))`;
 
 /**
@@ -149,7 +152,8 @@ const WEB_STATUS = `| parse content, "LD ']' SPACE? INT:s1"
  * A denied finding keeps its 401/403 lines; the attack kinds keep every line of the IP, since a 200
  * among them is what matters.
  */
-const webLines = (finding: SecFinding, window: EvidenceWindow) => webIpLines(finding, window) + (finding.kind === "auth_denied" ? `\n${WEB_STATUS}\n| filter status == 401 or status == 403` : "");
+const DB_ERRORS = ["ora-00933", "ora-01756", "ora-00936", "ora-00907", "ora-00920", "ora-00921", "ora-00923", "ora-01740", "ora-01789", "unclosed_quotation_mark", "incorrect_syntax_near", "quoted_string_not_properly_terminated", "구문_오류"];
+const webLines = (finding: SecFinding, window: EvidenceWindow) => webIpLines(finding, window) + (finding.kind === "db_error" ? `\n| filter ${anyContains(DB_ERRORS, "lower(content)")}` : "") + (finding.kind === "auth_denied" ? `\n${WEB_STATUS}\n| filter status == 401 or status == 403` : "");
 const webIpLines = (finding: SecFinding, window: EvidenceWindow) => {
   const needle = webNeedle(finding);
   const filter = needle ? `\n| filter contains(content, ${q(needle)})` : "";
@@ -294,6 +298,8 @@ const everyLog = (needle: string, window: EvidenceWindow, id: string): EvidenceQ
 const rawNote = (finding: SecFinding): string => {
   if (finding.kind === "new_host") return "서버가 켜진 시각과, 부팅과 상관없는 변경이 섞여 있는지";
   if (finding.kind === "new_pattern") return "처음 보는 줄의 내용과 시각. 그때 배포나 설정 변경이 있었는지 확인";
+  if (finding.kind === "db_error") return "오류가 난 페이지와 파라미터. 줄마다 값이 조금씩 바뀌면 사람이 아니라 인젝션 도구";
+  if (finding.kind === "webshell") return "업로드 폴더의 스크립트를 언제부터 어떤 메서드로 불렀는지, 그 전에 업로드(POST)가 있었는지";
   if (finding.category === "denied") return "거부된 경로와 User-Agent. 같은 요청이 일정하게 반복되면 사람이 아니라 프로그램";
   if (finding.category === "web") return "어떤 경로를 어떤 도구로 요청했고 응답 코드가 무엇인지";
   if (finding.category === "logon") return "언제 어떤 계정으로 어디서 왔는지. 간격이 일정하면 사람이 아니라 프로그램";

@@ -166,6 +166,21 @@ export function findingSection(finding: SecFinding, owner: string, mask: Masker)
  * usual), then the same closing. Every kind must have its own - `test:security` checks.
  */
 export const KIND_QUESTIONS: Record<string, string[]> = {
+  db_error: [
+    "This is a database syntax error the web server wrote into its access log: the request's input broke an SQL statement. Which page and parameter is it, and does the input look like an injection or like ordinary text with a quote in it?",
+    "Do the lines of the same source show it going further (values changing step by step, UNION or ORDER BY, answers growing in size), and did any of them succeed?",
+    "Which statement would have to change to bind variables, and what in the database audit log would show whether data was read?",
+  ],
+  webshell: [
+    "Is this script one the site ships (a thumbnail or board page that lives in the folder) or an uploaded file? Decide from its name, the methods, how many addresses call it and what else they requested.",
+    "Was there an upload (POST) shortly before the first call, and what did the same source do after it?",
+    "What to check on the server right now: the file, its owner and time, the web server's child processes, other new files?",
+  ],
+  ssh_login: [
+    "Whose logon is this - a known administrator, a partner's transfer account, git over SSH - or someone who guessed the password? Answer from the failures before it, the method (publickey or password) and the account.",
+    "What happened on the host after it (sudo, account changes, further logons), as far as the evidence shows?",
+    "Does SSH need to be open to the internet here (VPN, bastion, security group)?",
+  ],
   scanner_tool: [
     "Which tool is it, from the User-Agent and the request pattern, and is it a known internet-wide survey or something aimed at this site?",
     "Do the paths target known vulnerabilities (name the CVE or product if they do) and does this site run that product?",
@@ -291,7 +306,7 @@ export const KIND_QUESTIONS: Record<string, string[]> = {
   ],
 };
 
-const WEB_PROBES = new Set(["probe_path", "injection", "scanner_tool"]);
+const WEB_PROBES = new Set(["probe_path", "injection", "scanner_tool", "webshell"]);
 
 /** The questions the panel's facts call for. */
 export function factQuestions(finding: SecFinding): string[] {
