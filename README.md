@@ -29,7 +29,7 @@ AI 분석은 네 곳에서 씁니다. 답을 만드는 것은 모두 Dynatrace �
 ## 소개 자료
 
 [presentation/OpsNavigator소개.html](presentation/OpsNavigator%EC%86%8C%EA%B0%9C.html)에는 Ops Navigator가 왜 필요하고 무엇을 하는지 보여 주는 슬라이드형 소개 페이지가 있습니다.
-이미지와 스타일이 파일 하나에 모두 들어 있어서 브라우저로 바로 열 수 있습니다.
+이미지, 영상, 차트 라이브러리가 파일 하나에 모두 들어 있어서 인터넷 없이도 브라우저로 열 수 있습니다(글꼴만 기본 글꼴로 바뀝니다).
 
 ## 공통 기능
 
